@@ -17,6 +17,8 @@ from pyspark.ml.classification import (
     LinearSVCModel,
     LogisticRegression,
     LogisticRegressionModel,
+    RandomForestClassificationModel,
+    RandomForestClassifier,
 )
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
@@ -37,7 +39,9 @@ from pyspark.ml.regression import (
     RandomForestRegressor,
 )
 
-_TREE_ESTIMATORS = (DecisionTreeClassifier, DecisionTreeRegressor, RandomForestRegressor, GBTRegressor)
+_TREE_ESTIMATORS = (
+    DecisionTreeClassifier, DecisionTreeRegressor, RandomForestClassifier, RandomForestRegressor, GBTRegressor,
+)
 
 
 def _model_name(estimator_cls):
@@ -277,6 +281,7 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         IsotonicRegression, IsotonicRegressionModel,
         DecisionTreeRegressor, DecisionTreeRegressionModel,
         DecisionTreeClassifier, DecisionTreeClassificationModel,
+        RandomForestClassifier, RandomForestClassificationModel,
         RandomForestRegressor, RandomForestRegressionModel,
         GBTRegressor, GBTRegressionModel,
     ],
@@ -284,7 +289,7 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
 def test_copies_and_restored_state_have_current_native_params(cls):
     instance = cls().setPredictionCol("predicted")
     instance._setDefault(predictionCol="default_prediction")
-    if cls in (RandomForestRegressionModel, GBTRegressionModel):
+    if cls in (RandomForestClassificationModel, RandomForestRegressionModel, GBTRegressionModel):
         # PySpark's Params.copy reads the cached trees while enumerating params, which
         # raises for a model with no server object. Fitted ensemble copies are covered live.
         with pytest.raises(AssertionError):
@@ -543,7 +548,14 @@ importlib.import_module({(module if first == "standard" else legacy)!r})
 from {module} import {tree_cls.__name__} as Estimator, {_model_name(tree_cls)} as Model
 legacy = importlib.import_module({legacy!r})
 reference = importlib.import_module({reference!r})
-for cls in (Estimator, Model):
+standard = importlib.import_module({module!r})
+classes = [Estimator, Model]
+if Estimator.__name__ == "RandomForestClassifier":
+    classes.extend([
+        standard.RandomForestClassificationSummary, standard.RandomForestClassificationTrainingSummary,
+        standard.BinaryRandomForestClassificationSummary, standard.BinaryRandomForestClassificationTrainingSummary,
+    ])
+for cls in classes:
     assert cls is getattr(legacy, cls.__name__)
     assert cls.__module__ == {module!r}
     assert cls.__doc__ == getattr(reference, cls.__name__).__doc__
@@ -642,8 +654,9 @@ def test_tree_subclass_fit_dispatch_and_native_default_cycles(tree_cls):
     assert reference() is None
 
 
-def test_random_forest_parameter_mutations_update_native_state():
-    estimator = RandomForestRegressor(numTrees=3, seed=7, bootstrap=False)
+@pytest.mark.parametrize("forest_cls", [RandomForestClassifier, RandomForestRegressor])
+def test_random_forest_parameter_mutations_update_native_state(forest_cls):
+    estimator = forest_cls(numTrees=3, seed=7, bootstrap=False)
     _assert_native_params_match(estimator)
     assert estimator.setNumTrees(4).setFeatureSubsetStrategy("all").setSubsamplingRate(0.8) is estimator
     _assert_native_params_match(estimator)

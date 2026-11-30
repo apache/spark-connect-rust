@@ -21,6 +21,8 @@
 import pyspark.ml.classification as _pysparks
 from pyspark.ml.classification import BinaryLogisticRegressionSummary as BinaryLogisticRegressionSummary
 from pyspark.ml.classification import BinaryLogisticRegressionTrainingSummary as BinaryLogisticRegressionTrainingSummary
+from pyspark.ml.classification import BinaryRandomForestClassificationSummary as BinaryRandomForestClassificationSummary
+from pyspark.ml.classification import BinaryRandomForestClassificationTrainingSummary as BinaryRandomForestClassificationTrainingSummary
 from pyspark.ml.classification import ClassificationModel as ClassificationModel
 from pyspark.ml.classification import Classifier as Classifier
 from pyspark.ml.classification import DecisionTreeClassificationModel as DecisionTreeClassificationModel
@@ -35,6 +37,10 @@ from pyspark.ml.classification import LogisticRegressionSummary as LogisticRegre
 from pyspark.ml.classification import LogisticRegressionTrainingSummary as LogisticRegressionTrainingSummary
 from pyspark.ml.classification import ProbabilisticClassificationModel as ProbabilisticClassificationModel
 from pyspark.ml.classification import ProbabilisticClassifier as ProbabilisticClassifier
+from pyspark.ml.classification import RandomForestClassificationModel as RandomForestClassificationModel
+from pyspark.ml.classification import RandomForestClassificationSummary as RandomForestClassificationSummary
+from pyspark.ml.classification import RandomForestClassificationTrainingSummary as RandomForestClassificationTrainingSummary
+from pyspark.ml.classification import RandomForestClassifier as RandomForestClassifier
 from pyspark.ml.classification import OneVsRestReader as OneVsRestReader
 from pyspark.ml.classification import OneVsRestWriter as OneVsRestWriter
 from pyspark.ml.classification import OneVsRestModelReader as OneVsRestModelReader
@@ -42,26 +48,6 @@ from pyspark.ml.classification import OneVsRestModelWriter as OneVsRestModelWrit
 
 __all__ = ['LinearSVC', 'LinearSVCModel', 'LinearSVCSummary', 'LinearSVCTrainingSummary', 'LogisticRegression', 'LogisticRegressionModel', 'LogisticRegressionSummary', 'LogisticRegressionTrainingSummary', 'BinaryLogisticRegressionSummary', 'BinaryLogisticRegressionTrainingSummary', 'DecisionTreeClassifier', 'DecisionTreeClassificationModel', 'GBTClassifier', 'GBTClassificationModel', 'RandomForestClassifier', 'RandomForestClassificationModel', 'RandomForestClassificationSummary', 'RandomForestClassificationTrainingSummary', 'BinaryRandomForestClassificationSummary', 'BinaryRandomForestClassificationTrainingSummary', 'NaiveBayes', 'NaiveBayesModel', 'MultilayerPerceptronClassifier', 'MultilayerPerceptronClassificationModel', 'MultilayerPerceptronClassificationSummary', 'MultilayerPerceptronClassificationTrainingSummary', 'OneVsRest', 'OneVsRestModel', 'FMClassifier', 'FMClassificationModel', 'FMClassificationSummary', 'FMClassificationTrainingSummary']
 
-class RandomForestClassificationSummary(_pysparks.RandomForestClassificationSummary):
-    """Abstraction for RandomForestClassification Results for a given model.
-
-    .. versionadded:: 3.1.0
-    """
-class BinaryRandomForestClassificationSummary(RandomForestClassificationSummary, _pysparks.BinaryRandomForestClassificationSummary):
-    """BinaryRandomForestClassification results for a given model.
-
-    .. versionadded:: 3.1.0
-    """
-class RandomForestClassificationTrainingSummary(RandomForestClassificationSummary, _pysparks.RandomForestClassificationTrainingSummary):
-    """Abstraction for RandomForestClassificationTraining Training results.
-
-    .. versionadded:: 3.1.0
-    """
-class BinaryRandomForestClassificationTrainingSummary(BinaryRandomForestClassificationSummary, RandomForestClassificationTrainingSummary, _pysparks.BinaryRandomForestClassificationTrainingSummary):
-    """BinaryRandomForestClassification training results for a given model.
-
-    .. versionadded:: 3.1.0
-    """
 class FMClassificationModel(_pysparks.FMClassificationModel):
     """Model fitted by :class:`FMClassifier`.
 
@@ -484,82 +470,4 @@ class OneVsRestModel(_pysparks.OneVsRestModel):
     is picked to label the example.
 
     .. versionadded:: 2.0.0
-    """
-class RandomForestClassificationModel(_pysparks.RandomForestClassificationModel):
-    """Model fitted by RandomForestClassifier.
-
-    .. versionadded:: 1.4.0
-    """
-class RandomForestClassifier(_pysparks.RandomForestClassifier):
-    """`Random Forest <http://en.wikipedia.org/wiki/Random_forest>`_
-    learning algorithm for classification.
-    It supports both binary and multiclass labels, as well as both continuous and categorical
-    features.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> import numpy
-    >>> from numpy import allclose
-    >>> from pyspark.ml.linalg import Vectors
-    >>> from pyspark.ml.feature import StringIndexer
-    >>> df = spark.createDataFrame([
-    ...     (1.0, Vectors.dense(1.0)),
-    ...     (0.0, Vectors.sparse(1, [], []))], ["label", "features"])
-    >>> stringIndexer = StringIndexer(inputCol="label", outputCol="indexed")
-    >>> si_model = stringIndexer.fit(df)
-    >>> td = si_model.transform(df)
-    >>> rf = RandomForestClassifier(numTrees=3, maxDepth=2, labelCol="indexed", seed=42,
-    ...     leafCol="leafId")
-    >>> rf.getMinWeightFractionPerNode()
-    0.0
-    >>> model = rf.fit(td)
-    >>> model.getLabelCol()
-    'indexed'
-    >>> model.setFeaturesCol("features")
-    RandomForestClassificationModel...
-    >>> model.setRawPredictionCol("newRawPrediction")
-    RandomForestClassificationModel...
-    >>> model.getBootstrap()
-    True
-    >>> model.getRawPredictionCol()
-    'newRawPrediction'
-    >>> model.featureImportances
-    SparseVector(1, {0: 1.0})
-    >>> allclose(model.treeWeights, [1.0, 1.0, 1.0])
-    True
-    >>> test0 = spark.createDataFrame([(Vectors.dense(-1.0),)], ["features"])
-    >>> model.predict(test0.head().features)
-    0.0
-    >>> model.predictRaw(test0.head().features)
-    DenseVector([2.0, 0.0])
-    >>> model.predictProbability(test0.head().features)
-    DenseVector([1.0, 0.0])
-    >>> result = model.transform(test0).head()
-    >>> result.prediction
-    0.0
-    >>> int(numpy.argmax(result.probability))
-    0
-    >>> int(numpy.argmax(result.newRawPrediction))
-    0
-    >>> result.leafId
-    DenseVector([0.0, 0.0, 0.0])
-    >>> test1 = spark.createDataFrame([(Vectors.sparse(1, [0], [1.0]),)], ["features"])
-    >>> model.transform(test1).head().prediction
-    1.0
-    >>> model.trees
-    [DecisionTreeClassificationModel...depth=..., DecisionTreeClassificationModel...]
-    >>> rfc_path = temp_path + "/rfc"
-    >>> rf.save(rfc_path)
-    >>> rf2 = RandomForestClassifier.load(rfc_path)
-    >>> rf2.getNumTrees()
-    3
-    >>> model_path = temp_path + "/rfc_model"
-    >>> model.save(model_path)
-    >>> model2 = RandomForestClassificationModel.load(model_path)
-    >>> model.featureImportances == model2.featureImportances
-    True
-    >>> model.transform(test0).take(1) == model2.transform(test0).take(1)
-    True
     """

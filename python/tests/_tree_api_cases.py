@@ -23,8 +23,8 @@ CLASSES = {
         (_PYSPARK_ML, "DecisionTreeClassificationModel", _PYSPARK_ML),
     ],
     "RandomForest": [
-        ("pyspark.ml.connect.classification", "RandomForestClassifier", _PYSPARK_ML),
-        ("pyspark.ml.connect.classification", "RandomForestClassificationModel", _PYSPARK_ML),
+        (_PYSPARK_ML, "RandomForestClassifier", _PYSPARK_ML),
+        (_PYSPARK_ML, "RandomForestClassificationModel", _PYSPARK_ML),
     ],
     "GBT": [
         ("pyspark.ml.connect.classification", "GBTClassifier", _PYSPARK_ML),
