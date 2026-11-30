@@ -4172,6 +4172,8 @@ impl params_api::NativeInstance for PyDecisionTreeClassifier {
 pub struct PyNaiveBayes {
     inner: NaiveBayes,
     unsendable: Vec<&'static str>,
+    own_defaults: params_api::OwnDefaults,
+    gc_ready: crate::gc::GcReady,
 }
 
 const NAIVE_BAYES_PARAMS: &[(&str, Kind)] = &[
@@ -4210,6 +4212,8 @@ native_pymethods! {
         let mut this = Self {
             inner: NaiveBayes::new(),
             unsendable: Vec::new(),
+            own_defaults: Vec::new(),
+            gc_ready: crate::gc::GcReady::new(),
         };
         init_params(
             &mut this,
@@ -4221,6 +4225,19 @@ native_pymethods! {
         )?;
         Ok(this)
     }
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        params_api::visit_values(&self.own_defaults, &visit)
+    }
+
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.own_defaults.clear();
+        }
+    }
+
     #[pyo3(
         name = "setParams",
         signature = (*args, **kwargs),
@@ -4344,6 +4361,8 @@ impl params_api::NativeInstance for PyNaiveBayes {
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                gc_ready: crate::gc::GcReady::new(),
             },
         )
     }
@@ -7224,7 +7243,7 @@ native!(
     PyFMRegressor => FMRegressor { defaults: own_defaults },
     PyGeneralizedLinearRegression => GeneralizedLinearRegression { defaults: own_defaults },
     PyDecisionTreeClassifier => DecisionTreeClassifier { defaults: own_defaults },
-    PyNaiveBayes => NaiveBayes,
+    PyNaiveBayes => NaiveBayes { defaults: own_defaults },
     PyGBTClassifier => GBTClassifier { defaults: own_defaults },
     PyGBTRegressor => GBTRegressor { defaults: own_defaults },
     PyRandomForestClassifier => RandomForestClassifier { defaults: own_defaults },

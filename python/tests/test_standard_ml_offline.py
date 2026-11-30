@@ -19,6 +19,8 @@ from pyspark.ml.classification import (
     LinearSVCModel,
     LogisticRegression,
     LogisticRegressionModel,
+    NaiveBayes,
+    NaiveBayesModel,
     RandomForestClassificationModel,
     RandomForestClassifier,
 )
@@ -109,8 +111,6 @@ for name in names:
     code = code.replace("LogisticRegression", estimator_cls.__name__)
     module = estimator_cls.__module__
     code = code.replace("classification", module.rsplit(".", 1)[1])
-    if module == "pyspark.ml.classification":
-        code += "assert not issubclass(public.NaiveBayes, _pyspark.NaiveBayes)\n"
     first_module = module if first == "standard" else module.replace("pyspark.ml.", "pyspark.ml.connect.")
     code = code.replace("PERSISTENCE_FIRST", repr(persistence_first)).replace("FIRST", repr(first_module))
     subprocess.run(
@@ -277,7 +277,7 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
 @pytest.mark.parametrize(
     "cls", [
         LogisticRegression, LogisticRegressionModel, LinearSVC, LinearSVCModel,
-        LinearRegression, LinearRegressionModel,
+        NaiveBayes, NaiveBayesModel, LinearRegression, LinearRegressionModel,
         GeneralizedLinearRegression, GeneralizedLinearRegressionModel,
         AFTSurvivalRegression, AFTSurvivalRegressionModel,
         FMRegressor, FMRegressionModel,
@@ -705,3 +705,65 @@ def test_decision_tree_classifier_updates_thresholds_and_pruning_in_native_param
         assert copied.getThresholds() == [0.5, 1.0, 1.0]
         assert instance.getThresholds() == [1.0, 0.25, 1.0]
         _assert_native_params_match(copied)
+
+
+@pytest.mark.parametrize("first", ["pyspark.ml.classification", "pyspark.ml.connect.classification"])
+def test_naive_bayes_imports_without_optional_dependencies(first):
+    from _standard_ml_cases import without_optional_dependencies
+
+    without_optional_dependencies(f"""
+import importlib
+import pickle
+from pyspark import _pyspark
+importlib.import_module({first!r})
+from pyspark.ml import classification as standard
+from pyspark.ml.connect import classification as legacy
+from pyspark.ml._upstream import classification as reference
+
+for cls in (standard.NaiveBayes, standard.NaiveBayesModel):
+    assert cls is getattr(legacy, cls.__name__)
+    assert issubclass(cls, getattr(_pyspark, cls.__name__))
+    assert cls.__module__ == standard.__name__
+    assert cls.__doc__ == getattr(reference, cls.__name__).__doc__
+    assert pickle.loads(pickle.dumps(cls)) is cls
+estimator = standard.NaiveBayes(modelType="bernoulli", smoothing=0.5)
+writer = pickle.loads(pickle.dumps(estimator.write()))
+assert writer.overwrite().shouldOverwrite and writer._instance.getSmoothing() == 0.5
+assert pickle.loads(pickle.dumps(estimator.read()))._clazz is standard.NaiveBayes
+""")
+
+
+def test_naive_bayes_native_params_and_subclass_fit():
+    class RecordingBayes(NaiveBayes):
+        def _fit(self, dataset):
+            _assert_native_params_match(self)
+            return self.getSmoothing()
+
+    estimator = RecordingBayes(modelType="multinomial", smoothing=0.5)
+    _assert_native_params_match(estimator)
+    estimator.setModelType("gaussian").setWeightCol("weight").setSmoothing(2)
+    _assert_native_params_match(estimator)
+    with pytest.raises(TypeError, match='Invalid param value given for param "thresholds"'):
+        estimator._set(smoothing=1.5, thresholds=object())
+    assert estimator.getSmoothing() == 1.5
+    _assert_native_params_match(estimator)
+    assert estimator.fit(object(), {estimator.smoothing: 3.5}) == 3.5
+    assert estimator.getSmoothing() == 1.5
+    for instance in (estimator, NaiveBayesModel()):
+        instance.setThresholds([1, 0.25]).setProbabilityCol("prob").setRawPredictionCol("raw")
+        instance._setDefault(smoothing=0.25)
+        _assert_native_params_match(instance)
+        _assert_native_params_match(instance.copy())
+
+
+def test_naive_bayes_collects_cycles_in_native_defaults():
+    import gc
+    import weakref
+
+    estimator = NaiveBayes()
+    estimator.smoothing.typeConverter = lambda value: value
+    estimator._setDefault(smoothing=estimator)
+    reference = weakref.ref(estimator)
+    del estimator
+    gc.collect()
+    assert reference() is None

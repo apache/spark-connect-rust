@@ -274,6 +274,8 @@ def user_mypy(tmp_path_factory):
         "import pyspark.ml.classification as standard",
         "import pyspark.ml.connect.classification as native",
         "from pyspark.sql import DataFrame",
+        "def fit_bayes(df: DataFrame) -> standard.NaiveBayesModel:",
+        "    return standard.NaiveBayes(modelType='gaussian').setSmoothing(0.5).fit(df)",
         "def fit_classifier_gbt(df: DataFrame) -> standard.GBTClassificationModel:",
         "    return standard.GBTClassifier(stepSize=0.25).setMaxIter(3).fit(df)",
         "def fit_classifier_forest(df: DataFrame) -> standard.RandomForestClassificationModel:",
@@ -290,6 +292,7 @@ def user_mypy(tmp_path_factory):
         "LogisticRegressionTrainingSummary", "BinaryLogisticRegressionSummary",
         "BinaryLogisticRegressionTrainingSummary",
         "LinearSVC", "LinearSVCModel", "LinearSVCSummary", "LinearSVCTrainingSummary",
+        "NaiveBayes", "NaiveBayesModel",
         "DecisionTreeClassifier", "DecisionTreeClassificationModel", "GBTClassifier", "GBTClassificationModel",
         "RandomForestClassifier", "RandomForestClassificationModel", "RandomForestClassificationSummary",
         "RandomForestClassificationTrainingSummary", "BinaryRandomForestClassificationSummary",
@@ -939,8 +942,8 @@ def test_the_stubs_have_the_docstrings_of_pysparks_objects():
                     samples[key] = doc
         digests[module] = capture.digest(pairs)
     assert samples == golden["samples"]
-    assert samples["pyspark.ml.connect.classification:NaiveBayes"].startswith(
-        "Naive Bayes Classifiers."
+    assert samples["pyspark.ml.connect.classification:FMClassificationSummary"].startswith(
+        "Abstraction for FMClassifier Results"
     )
     # A stub of other docstrings than PySpark's, or of other declarations: regenerate the golden
     # with pyspark-client (see the capture script) once its docstrings are checked.
