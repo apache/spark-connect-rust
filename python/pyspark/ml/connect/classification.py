@@ -5,8 +5,6 @@ from pyspark._pyspark import (
     FMClassificationSummary,
     FMClassificationTrainingSummary,
     FMClassifier,
-    GBTClassificationModel,
-    GBTClassifier,
     MultilayerPerceptronClassificationModel,
     MultilayerPerceptronClassificationSummary,
     MultilayerPerceptronClassificationTrainingSummary,
@@ -28,6 +26,8 @@ from pyspark.ml.classification import (
     Classifier,  # noqa: F401
     DecisionTreeClassificationModel,
     DecisionTreeClassifier,
+    GBTClassificationModel,
+    GBTClassifier,
     LinearSVC,
     LinearSVCModel,
     LinearSVCSummary,

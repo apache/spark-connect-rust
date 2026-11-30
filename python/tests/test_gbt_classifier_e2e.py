@@ -40,7 +40,7 @@ def session():
 
 
 def _classifier():
-    return native_class("pyspark.ml.connect.classification", "GBTClassifier", "pyspark.ml.classification")
+    return native_class("pyspark.ml.classification", "GBTClassifier", "pyspark.ml.classification")
 
 
 def _vectors(session, sql, name="features"):
