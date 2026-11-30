@@ -1,8 +1,6 @@
 """Native regression estimators backed by Spark Connect's JVM ML API."""
 
 from pyspark._pyspark import (
-    DecisionTreeRegressionModel,
-    DecisionTreeRegressor,
     GBTRegressionModel,
     GBTRegressor,
     RandomForestRegressionModel,
@@ -14,6 +12,8 @@ from pyspark._pyspark import (
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
     AFTSurvivalRegressionModel,
+    DecisionTreeRegressionModel,
+    DecisionTreeRegressor,
     FMRegressionModel,
     FMRegressor,
     GeneralizedLinearRegression,

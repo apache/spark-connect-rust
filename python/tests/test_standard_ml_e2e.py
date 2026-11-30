@@ -743,3 +743,185 @@ try:
 finally:
     spark.stop()
 """)
+
+
+@pytest.fixture
+def decision_tree_frame(session):
+    return session.createDataFrame([
+        (y, Vectors.dense([x, 5.0]), weight)
+        for x, y, weight in [(0.0, 0.0, 1.0), (0.0, 2.0, 3.0),
+                             (1.0, 8.0, 3.0), (1.0, 10.0, 1.0)]
+    ], ["label", "features", "weight"]).coalesce(1)
+
+
+def test_decision_tree_weighted_predictions_leaves_and_persistence(
+    decision_tree_frame, tmp_path, native_operations_only,
+):
+    from pyspark import _pyspark
+    from pyspark.ml.regression import DecisionTreeRegressionModel, DecisionTreeRegressor
+
+    frame = decision_tree_frame
+    estimator = DecisionTreeRegressor(maxDepth=1, seed=7, weightCol="weight")
+    model = estimator.fit(frame)
+    assert type(model) is DecisionTreeRegressionModel
+    assert isinstance(model, _pyspark.DecisionTreeRegressionModel) and model.uid == estimator.uid
+    assert model.numFeatures == 2 and model.depth == 1 and model.numNodes == 3
+    assert list(model.featureImportances) == pytest.approx([1.0, 0.0])
+    assert "feature 0" in model.toDebugString and "depth=1" in model.toDebugString
+    assert model.supportedImpurities == ["variance"]
+    for features, prediction, leaf in [
+        (Vectors.sparse(2, [1], [5.0]), 1.5, 0.0),
+        (Vectors.dense([1.0, 5.0]), 8.5, 1.0),
+    ]:
+        assert model.predict(features) == pytest.approx(prediction)
+        assert model.predictLeaf(features) == leaf
+    model.setPredictionCol("fitted").setLeafCol("leaf").setVarianceCol("variance")
+    values = _pyspark._ml_params(model)[0]
+    assert {key: values[key] for key in ("predictionCol", "leafCol", "varianceCol")} == {
+        "predictionCol": "fitted", "leafCol": "leaf", "varianceCol": "variance",
+    }
+    rows = model.transform(frame).select("fitted", "variance", "leaf").collect()
+    assert [row.fitted for row in rows] == pytest.approx([1.5, 1.5, 8.5, 8.5])
+    assert [row.variance for row in rows] == pytest.approx([0.75] * 4)
+    assert [row.leaf for row in rows] == [0.0, 0.0, 1.0, 1.0]
+    override = model.transform(frame, {model.predictionCol: "override", model.leafCol: "other_leaf"})
+    assert override.select("override", "other_leaf").count() == 4
+    assert model.getPredictionCol() == "fitted" and model.getLeafCol() == "leaf"
+    stump = estimator.fit(frame, {estimator.maxDepth: 0})
+    assert stump.depth == 0 and stump.numNodes == 1
+    assert stump.predict(Vectors.dense([0.0, 5.0])) == pytest.approx(5.0)
+    assert estimator.getMaxDepth() == 1
+
+    path = str(tmp_path / "tree-model")
+    model.write().overwrite().save(path)
+    restored = DecisionTreeRegressionModel.load(path)
+    assert type(restored) is DecisionTreeRegressionModel and restored.uid == model.uid
+    assert restored.numNodes == 3 and restored.depth == 1
+    assert list(restored.featureImportances) == pytest.approx(list(model.featureImportances))
+    assert restored.predictLeaf(Vectors.dense([1.0, 5.0])) == 1.0
+    predictions = restored.transform(frame).select("fitted", "variance", "leaf")
+    del restored
+    gc.collect()
+    assert predictions.collect() == rows
+    path = str(tmp_path / "tree-estimator")
+    writer = estimator.write()
+    estimator.setMaxDepth(2).setLeafCol("saved_leaf")
+    writer.save(path)
+    loaded = DecisionTreeRegressor.load(path)
+    assert loaded.getMaxDepth() == 2 and loaded.getLeafCol() == "saved_leaf"
+    assert loaded.getWeightCol() == "weight" and loaded.getSeed() == 7
+
+
+@pytest.mark.parametrize("shallow", [False, True])
+def test_decision_tree_model_copy_releases_native_cache(decision_tree_frame, shallow):
+    import copy
+
+    from pyspark.ml.regression import DecisionTreeRegressor
+
+    model = DecisionTreeRegressor(maxDepth=1, seed=7).fit(decision_tree_frame)
+    reference = model._java_obj
+    assert reference._ref_count == 1
+    kept = copy.copy(model) if shallow else model.copy()
+    assert kept._java_obj is reference
+    del model
+    assert reference._ref_count == 1
+    client = decision_tree_frame.sparkSession.client
+    assert reference.ref_id in {json.loads(item)["id"] for item in client._get_ml_cache_info()}
+    del kept
+    assert reference._ref_count == 0
+    assert reference.ref_id not in {json.loads(item)["id"] for item in client._get_ml_cache_info()}
+
+
+def test_decision_tree_pipeline_tuning_and_subclass(session, decision_tree_frame, tmp_path):
+    from pyspark import _pyspark
+    from pyspark.ml import Pipeline, PipelineModel
+    from pyspark.ml.evaluation import RegressionEvaluator
+    from pyspark.ml.feature import VectorAssembler
+    from pyspark.ml.regression import DecisionTreeRegressionModel, DecisionTreeRegressor
+    from pyspark.ml.tuning import CrossValidator, ParamGridBuilder
+
+    calls = []
+
+    class RecordingEstimator(DecisionTreeRegressor):
+        def _fit(self, dataset):
+            calls.append(self.getMaxDepth())
+            return super()._fit(dataset)
+
+    estimator = RecordingEstimator(maxDepth=2, seed=7)
+    fitted = estimator.fit(decision_tree_frame, {estimator.maxDepth: 1})
+    assert type(fitted) is DecisionTreeRegressionModel and calls == [1]
+    assert estimator.getMaxDepth() == 2
+    data = session.createDataFrame([
+        (10.0 * x, x, fold) for fold in [0, 1] for x in [0.0, 1.0]
+    ], ["label", "x", "fold"])
+    estimator = DecisionTreeRegressor(seed=7)
+    pipeline = Pipeline(stages=[VectorAssembler(inputCols=["x"], outputCol="features"), estimator])
+    validator = CrossValidator(
+        estimator=pipeline,
+        estimatorParamMaps=ParamGridBuilder().addGrid(estimator.maxDepth, [0, 1]).build(),
+        evaluator=RegressionEvaluator(metricName="rmse"),
+        numFolds=2, foldCol="fold", parallelism=1,
+    )
+    model = validator.fit(data)
+    assert isinstance(model.bestModel.stages[-1], _pyspark.DecisionTreeRegressionModel)
+    assert model.bestModel.stages[-1].depth == 1
+    assert model.avgMetrics == pytest.approx([5.0, 0.0])
+    expected = [0.0, 10.0, 0.0, 10.0]
+    assert [row.prediction for row in model.transform(data).select("prediction").collect()] == expected
+    path = str(tmp_path / "tree-pipeline")
+    model.bestModel.save(path)
+    restored = PipelineModel.load(path)
+    assert isinstance(restored.stages[-1], _pyspark.DecisionTreeRegressionModel)
+    assert [row.prediction for row in restored.transform(data).select("prediction").collect()] == expected
+
+
+@pytest.mark.parametrize("name", ["RandomForestRegressor", "GBTRegressor"])
+def test_native_ensemble_trees_use_standard_regression_model(decision_tree_frame, name):
+    from pyspark import _pyspark
+    from pyspark.ml.connect import regression as native
+    from pyspark.ml.regression import DecisionTreeRegressionModel
+
+    kwargs = {"numTrees": 2} if name == "RandomForestRegressor" else {"maxIter": 2}
+    parent = getattr(native, name)(maxDepth=1, seed=7, **kwargs).fit(decision_tree_frame)
+    tree = parent.trees[0]
+    assert type(tree) is DecisionTreeRegressionModel
+    assert isinstance(tree, _pyspark.DecisionTreeRegressionModel)
+    tree.setPredictionCol("tree_prediction")
+    assert _pyspark._ml_params(tree)[0]["predictionCol"] == "tree_prediction"
+    expected = [tree.predict(row.features) for row in decision_tree_frame.select("features").collect()]
+    predictions = tree.transform(decision_tree_frame).select("tree_prediction")
+    del parent, tree
+    gc.collect()
+    assert [row.tree_prediction for row in predictions.collect()] == pytest.approx(expected)
+
+
+def test_live_decision_tree_without_optional_python_dependencies(session, tmp_path):
+    from _standard_ml_cases import without_optional_dependencies
+
+    without_optional_dependencies(f"""
+import os
+from pyspark import _pyspark
+from pyspark.sql import SparkSession
+from pyspark.ml.linalg import Vectors
+from pyspark.ml.regression import DecisionTreeRegressor, DecisionTreeRegressionModel
+
+spark = SparkSession.builder.remote(os.environ["SPARK_REMOTE"]).getOrCreate()
+try:
+    data = spark.createDataFrame([
+        (0.0, Vectors.sparse(1, [], [])), (2.0, Vectors.dense([1.0])),
+    ], ["label", "features"])
+    model = DecisionTreeRegressor(maxDepth=1, seed=7, leafCol="leaf").fit(data)
+    assert isinstance(model, _pyspark.DecisionTreeRegressionModel)
+    assert model.depth == 1 and model.numNodes == 3
+    assert list(model.featureImportances) == [1.0]
+    assert model.predict(Vectors.dense([1.0])) == 2.0
+    assert model.predictLeaf(Vectors.dense([1.0])) == 1.0
+    path = {str(tmp_path / "dependency-free-tree")!r}
+    model.save(path)
+    restored = DecisionTreeRegressionModel.load(path)
+    rows = restored.transform(data).select("prediction", "leaf").collect()
+    assert [row.prediction for row in rows] == [0.0, 2.0]
+    assert [row.leaf for row in rows] == [0.0, 1.0]
+finally:
+    spark.stop()
+""")
