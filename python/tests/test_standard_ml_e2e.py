@@ -910,7 +910,13 @@ def test_native_ensemble_trees_use_standard_regression_model(decision_tree_frame
     assert [row.tree_prediction for row in predictions.collect()] == pytest.approx(expected)
 
 
-def test_live_decision_tree_without_optional_python_dependencies(session, tmp_path):
+@pytest.mark.parametrize(("module", "estimator_name", "model_name"), [
+    ("regression", "DecisionTreeRegressor", "DecisionTreeRegressionModel"),
+    ("classification", "DecisionTreeClassifier", "DecisionTreeClassificationModel"),
+])
+def test_live_decision_tree_without_optional_python_dependencies(
+    session, tmp_path, module, estimator_name, model_name,
+):
     from _standard_ml_cases import without_optional_dependencies
 
     without_optional_dependencies(f"""
@@ -918,22 +924,22 @@ import os
 from pyspark import _pyspark
 from pyspark.sql import SparkSession
 from pyspark.ml.linalg import Vectors
-from pyspark.ml.regression import DecisionTreeRegressor, DecisionTreeRegressionModel
+from pyspark.ml.{module} import {estimator_name} as Tree, {model_name} as Model
 
 spark = SparkSession.builder.remote(os.environ["SPARK_REMOTE"]).getOrCreate()
 try:
     data = spark.createDataFrame([
         (0.0, Vectors.sparse(1, [], [])), (2.0, Vectors.dense([1.0])),
     ], ["label", "features"])
-    model = DecisionTreeRegressor(maxDepth=1, seed=7, leafCol="leaf").fit(data)
-    assert isinstance(model, _pyspark.DecisionTreeRegressionModel)
+    model = Tree(maxDepth=1, seed=7, leafCol="leaf").fit(data)
+    assert isinstance(model, _pyspark.{model_name})
     assert model.depth == 1 and model.numNodes == 3
     assert list(model.featureImportances) == [1.0]
     assert model.predict(Vectors.dense([1.0])) == 2.0
     assert model.predictLeaf(Vectors.dense([1.0])) == 1.0
     path = {str(tmp_path / "dependency-free-tree")!r}
     model.save(path)
-    restored = DecisionTreeRegressionModel.load(path)
+    restored = Model.load(path)
     rows = restored.transform(data).select("prediction", "leaf").collect()
     assert [row.prediction for row in rows] == [0.0, 2.0]
     assert [row.leaf for row in rows] == [0.0, 1.0]
@@ -1103,3 +1109,81 @@ def test_gbt_weighted_iterations_validation_and_persistence(session, tmp_path, n
     del restored
     gc.collect()
     assert pending.collect() == predictions
+
+
+@pytest.fixture
+def weighted_classes(session):
+    left = Vectors.sparse(2, [1], [5.0])
+    right = Vectors.dense([1.0, 5.0])
+    return session.createDataFrame([
+        (0, left, 0.0, 3.0), (1, left, 1.0, 1.0),
+        (2, right, 1.0, 1.0), (3, right, 2.0, 3.0),
+    ], ["id", "features", "label", "weight"]).coalesce(1)
+
+
+def test_classification_tree_thresholds_and_persistence(
+    weighted_classes, tmp_path, native_operations_only,
+):
+    from pyspark.ml.classification import DecisionTreeClassificationModel, DecisionTreeClassifier
+
+    data = weighted_classes
+    estimator = DecisionTreeClassifier(
+        maxDepth=1, seed=7, weightCol="weight", impurity="entropy", pruneTree=False, leafCol="leaf",
+    )
+    model = estimator.fit(data)
+    assert type(model) is DecisionTreeClassificationModel and model.uid == estimator.uid
+    assert (model.numClasses, model.numFeatures, model.depth, model.numNodes) == (3, 2, 1, 3)
+    assert list(model.featureImportances) == [1.0, 0.0]
+    for features, raw, probabilities, prediction, leaf in [
+        (Vectors.sparse(2, [1], [5.0]), [3, 1, 0], [0.75, 0.25, 0.0], 0.0, 0.0),
+        (Vectors.dense([1., 5.]), [0, 1, 3], [0.0, 0.25, 0.75], 2.0, 1.0),
+    ]:
+        assert list(model.predictRaw(features)) == raw
+        assert list(model.predictProbability(features)) == probabilities
+        assert model.predict(features) == prediction and model.predictLeaf(features) == leaf
+
+    thresholds = [1.0, 0.1, 1.0]
+
+    def results(frame):
+        return [
+            (row.prediction, list(row.rawPrediction), list(row.probability), row.leaf)
+            for row in frame.orderBy("id").select("prediction", "rawPrediction", "probability", "leaf").collect()
+        ]
+
+    plain = results(model.transform(data))
+    overridden = results(model.transform(data, {model.thresholds: thresholds}))
+    assert [row[0] for row in plain] == [0.0, 0.0, 2.0, 2.0]
+    assert overridden == [(1.0, *row[1:]) for row in plain]
+    assert not model.isSet(model.thresholds)
+    # PySpark's point prediction reads the fitted tree. Transform applies the copy's thresholds.
+    assert model.copy({model.thresholds: thresholds}).predict(Vectors.dense([0., 5.])) == 0.0
+
+    path = str(tmp_path / "classifier")
+    estimator.setThresholds(thresholds).save(path)
+    loaded = DecisionTreeClassifier.load(path)
+    assert type(loaded) is DecisionTreeClassifier and loaded.uid == estimator.uid
+    assert loaded.getThresholds() == thresholds and loaded.getPruneTree() is False
+    assert results(loaded.fit(data).transform(data)) == overridden
+    path = str(tmp_path / "tree-model")
+    model.setThresholds(thresholds).save(path)
+    restored = DecisionTreeClassificationModel.load(path)
+    assert type(restored) is DecisionTreeClassificationModel and restored.uid == model.uid
+    pending = restored.transform(data)
+    del restored
+    gc.collect()
+    assert results(pending) == overridden
+
+
+def test_random_forest_classifier_child_uses_standard_tree_model(weighted_classes):
+    from pyspark.ml.classification import DecisionTreeClassificationModel
+    from pyspark.ml.connect.classification import RandomForestClassifier
+
+    parent = RandomForestClassifier(
+        numTrees=1, maxDepth=1, seed=7, bootstrap=False, featureSubsetStrategy="all", weightCol="weight",
+    ).fit(weighted_classes)
+    tree = parent.trees[0]
+    assert type(tree) is DecisionTreeClassificationModel
+    predictions = tree.setThresholds([1.0, 0.1, 1.0]).transform(weighted_classes)
+    del tree, parent
+    gc.collect()
+    assert [row.prediction for row in predictions.select("prediction").collect()] == [1.0] * 4

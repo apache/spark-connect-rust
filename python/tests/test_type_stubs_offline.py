@@ -264,6 +264,8 @@ def user_mypy(tmp_path_factory):
         "import pyspark.ml.classification as standard",
         "import pyspark.ml.connect.classification as native",
         "from pyspark.sql import DataFrame",
+        "def fit_classifier_tree(df: DataFrame) -> standard.DecisionTreeClassificationModel:",
+        "    return standard.DecisionTreeClassifier(maxDepth=2).setPruneTree(False).fit(df)",
         "def fit_svc(df: DataFrame) -> standard.LinearSVCModel:",
         "    return standard.LinearSVC(maxIter=3).setRegParam(0.1).fit(df)",
         "def fit_logistic(df: DataFrame) -> standard.LogisticRegressionModel:",
@@ -274,6 +276,7 @@ def user_mypy(tmp_path_factory):
         "LogisticRegressionTrainingSummary", "BinaryLogisticRegressionSummary",
         "BinaryLogisticRegressionTrainingSummary",
         "LinearSVC", "LinearSVCModel", "LinearSVCSummary", "LinearSVCTrainingSummary",
+        "DecisionTreeClassifier", "DecisionTreeClassificationModel",
     ):
         ml_aliases += [
             f"def to_native_{name}(value: standard.{name}) -> native.{name}:",

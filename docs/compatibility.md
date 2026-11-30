@@ -1941,11 +1941,11 @@ labels below numClasses. Rust builder setters cover all 18 PySpark constructor
 parameters, including `pruneTree` (Spark 4.3.0), plus class thresholds. Unset
 parameters use Spark's defaults.
 
-The Python binding is available as
-`pyspark.ml.connect.classification.DecisionTreeClassifier` and
-`pyspark.ml.connect.DecisionTreeClassifier`. Its keyword-only constructor matches
-PySpark's parameter names and defaults; mutating `setFeaturesCol`, `setMaxDepth`,
-etc. methods and `setThresholds` return the estimator.
+The standard `pyspark.ml.classification.DecisionTreeClassifier` and
+`DecisionTreeClassificationModel` delegate fit, transform, model access and persistence
+to Rust. Python setters, including `setThresholds` and `setPruneTree` on the estimator,
+update the native parameters eagerly. The `pyspark.ml.connect.classification` and
+`pyspark.ml.connect` imports refer to the same classes.
 
 Fitted models expose DataFrame `transform`, including prediction, probability,
 raw per-leaf weighted class counts and an optional scalar double leaf index.

@@ -11,6 +11,8 @@ import pytest
 from pyspark import _pyspark
 from pyspark.ml import Estimator
 from pyspark.ml.classification import (
+    DecisionTreeClassificationModel,
+    DecisionTreeClassifier,
     LinearSVC,
     LinearSVCModel,
     LogisticRegression,
@@ -35,9 +37,12 @@ from pyspark.ml.regression import (
     RandomForestRegressor,
 )
 
+_TREE_ESTIMATORS = (DecisionTreeClassifier, DecisionTreeRegressor, RandomForestRegressor, GBTRegressor)
+
 
 def _model_name(estimator_cls):
-    return estimator_cls.__name__.replace("Regressor", "Regression") + "Model"
+    name = estimator_cls.__name__.replace("Classifier", "Classification").replace("Regressor", "Regression")
+    return name + "Model"
 
 
 @pytest.fixture(
@@ -271,6 +276,7 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         FMRegressor, FMRegressionModel,
         IsotonicRegression, IsotonicRegressionModel,
         DecisionTreeRegressor, DecisionTreeRegressionModel,
+        DecisionTreeClassifier, DecisionTreeClassificationModel,
         RandomForestRegressor, RandomForestRegressionModel,
         GBTRegressor, GBTRegressionModel,
     ],
@@ -520,27 +526,30 @@ def test_isotonic_subclass_fit_dispatch_and_native_default_cycles():
     assert reference() is None
 
 
-@pytest.mark.parametrize("first", ["pyspark.ml.regression", "pyspark.ml.connect.regression"])
-@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor, GBTRegressor])
+@pytest.mark.parametrize("first", ["standard", "compatibility"])
+@pytest.mark.parametrize("tree_cls", _TREE_ESTIMATORS)
 def test_tree_imports_and_persistence_without_optional_dependencies(first, tree_cls):
     from _standard_ml_cases import without_optional_dependencies
 
-    code = f"""
+    module = tree_cls.__module__
+    legacy = module.replace("pyspark.ml.", "pyspark.ml.connect.")
+    reference = module.replace("pyspark.ml.", "pyspark.ml._upstream.")
+    without_optional_dependencies(f"""
 import copy
 import importlib
 import pickle
 from pyspark import _pyspark
-importlib.import_module({first!r})
-from pyspark.ml.regression import DecisionTreeRegressor, DecisionTreeRegressionModel
-from pyspark.ml.connect import regression as legacy
-from pyspark.ml._upstream import regression as reference
-for cls in (DecisionTreeRegressor, DecisionTreeRegressionModel):
+importlib.import_module({(module if first == "standard" else legacy)!r})
+from {module} import {tree_cls.__name__} as Estimator, {_model_name(tree_cls)} as Model
+legacy = importlib.import_module({legacy!r})
+reference = importlib.import_module({reference!r})
+for cls in (Estimator, Model):
     assert cls is getattr(legacy, cls.__name__)
-    assert cls.__module__ == "pyspark.ml.regression"
+    assert cls.__module__ == {module!r}
     assert cls.__doc__ == getattr(reference, cls.__name__).__doc__
     assert issubclass(cls, getattr(_pyspark, cls.__name__))
     assert pickle.loads(pickle.dumps(cls)) is cls
-estimator = DecisionTreeRegressor(maxDepth=2, seed=7, leafCol="leaf")
+estimator = Estimator(maxDepth=2, seed=7, leafCol="leaf")
 for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
     restored = pickle.loads(pickle.dumps(estimator, protocol))
     assert restored.uid == estimator.uid and restored.getMaxDepth() == 2
@@ -549,16 +558,13 @@ for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
     assert writer.overwrite().shouldOverwrite
     assert writer.option("example", "value") is writer
     assert writer._instance.getLeafCol() == "leaf"
-    reader = pickle.loads(pickle.dumps(DecisionTreeRegressor.read(), protocol))
-    assert reader._clazz is DecisionTreeRegressor
+    reader = pickle.loads(pickle.dumps(Estimator.read(), protocol))
+    assert reader._clazz is Estimator
 assert copy.deepcopy(estimator).getMaxDepth() == 2
-"""
-    code = code.replace("DecisionTreeRegressionModel", _model_name(tree_cls))
-    code = code.replace("DecisionTreeRegressor", tree_cls.__name__)
-    without_optional_dependencies(code)
+""")
 
 
-@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor, GBTRegressor])
+@pytest.mark.parametrize("tree_cls", _TREE_ESTIMATORS)
 def test_tree_parameter_mutations_and_defaults_update_native_state(tree_cls):
     model_cls = getattr(sys.modules[tree_cls.__module__], _model_name(tree_cls))
     estimator = tree_cls(maxDepth=2, seed=7, weightCol="weight")
@@ -577,7 +583,7 @@ def test_tree_parameter_mutations_and_defaults_update_native_state(tree_cls):
     # Official PySpark Connect intercepts JavaParams.clear as a no-op.
     assert estimator.clear(estimator.seed) is None and estimator.getSeed() == 11
     _assert_native_params_match(estimator)
-    estimator._resetUid("eager_regression_tree")
+    estimator._resetUid("eager_tree")
     _assert_native_params_match(estimator)
     with pytest.raises(TypeError, match='Invalid param value given for param "minInfoGain"'):
         estimator._set(maxDepth=4, minInfoGain=object())
@@ -604,7 +610,7 @@ def test_tree_parameter_mutations_and_defaults_update_native_state(tree_cls):
     _assert_native_params_match(estimator)
 
 
-@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor, GBTRegressor])
+@pytest.mark.parametrize("tree_cls", _TREE_ESTIMATORS)
 def test_tree_subclass_fit_dispatch_and_native_default_cycles(tree_cls):
     import gc
     import weakref
@@ -665,3 +671,16 @@ def test_gbt_mutations_sync_boosting_and_validation_params():
         estimator._set(maxIter=2, stepSize=object())
     assert estimator.getMaxIter() == 2 and estimator.getStepSize() == 0.5
     _assert_native_params_match(estimator)
+
+
+def test_decision_tree_classifier_updates_thresholds_and_pruning_in_native_params():
+    estimator = DecisionTreeClassifier().setPruneTree(False).setImpurity("entropy")
+    _assert_native_params_match(estimator)
+    for instance in (estimator, DecisionTreeClassificationModel()):
+        assert instance.setThresholds([1, 0.25, 1]) is instance
+        instance.setProbabilityCol("prob").setRawPredictionCol("raw")
+        _assert_native_params_match(instance)
+        copied = instance.copy({instance.thresholds: [0.5, 1.0, 1.0]})
+        assert copied.getThresholds() == [0.5, 1.0, 1.0]
+        assert instance.getThresholds() == [1.0, 0.25, 1.0]
+        _assert_native_params_match(copied)
