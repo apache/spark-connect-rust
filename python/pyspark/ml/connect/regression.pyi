@@ -21,6 +21,8 @@
 import pyspark.ml.regression as _pysparks
 from pyspark.ml.regression import AFTSurvivalRegression as AFTSurvivalRegression
 from pyspark.ml.regression import AFTSurvivalRegressionModel as AFTSurvivalRegressionModel
+from pyspark.ml.regression import DecisionTreeRegressionModel as DecisionTreeRegressionModel
+from pyspark.ml.regression import DecisionTreeRegressor as DecisionTreeRegressor
 from pyspark.ml.regression import FMRegressionModel as FMRegressionModel
 from pyspark.ml.regression import FMRegressor as FMRegressor
 from pyspark.ml.regression import GeneralizedLinearRegression as GeneralizedLinearRegression
@@ -38,78 +40,6 @@ from pyspark.ml.regression import Regressor as Regressor
 
 __all__ = ['AFTSurvivalRegression', 'AFTSurvivalRegressionModel', 'DecisionTreeRegressor', 'DecisionTreeRegressionModel', 'GBTRegressor', 'GBTRegressionModel', 'GeneralizedLinearRegression', 'GeneralizedLinearRegressionModel', 'GeneralizedLinearRegressionSummary', 'GeneralizedLinearRegressionTrainingSummary', 'IsotonicRegression', 'IsotonicRegressionModel', 'LinearRegression', 'LinearRegressionModel', 'LinearRegressionSummary', 'LinearRegressionTrainingSummary', 'RandomForestRegressor', 'RandomForestRegressionModel', 'FMRegressor', 'FMRegressionModel']
 
-class DecisionTreeRegressionModel(_pysparks.DecisionTreeRegressionModel):
-    """Model fitted by :class:`DecisionTreeRegressor`.
-
-    .. versionadded:: 1.4.0
-    """
-class DecisionTreeRegressor(_pysparks.DecisionTreeRegressor):
-    """`Decision tree <http://en.wikipedia.org/wiki/Decision_tree_learning>`_
-    learning algorithm for regression.
-    It supports both continuous and categorical features.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([
-    ...     (1.0, Vectors.dense(1.0)),
-    ...     (0.0, Vectors.sparse(1, [], []))], ["label", "features"])
-    >>> dt = DecisionTreeRegressor(maxDepth=2)
-    >>> dt.setVarianceCol("variance")
-    DecisionTreeRegressor...
-    >>> model = dt.fit(df)
-    >>> model.getVarianceCol()
-    'variance'
-    >>> model.setLeafCol("leafId")
-    DecisionTreeRegressionModel...
-    >>> model.depth
-    1
-    >>> model.numNodes
-    3
-    >>> model.featureImportances
-    SparseVector(1, {0: 1.0})
-    >>> model.numFeatures
-    1
-    >>> test0 = spark.createDataFrame([(Vectors.dense(-1.0),)], ["features"])
-    >>> model.predict(test0.head().features)
-    0.0
-    >>> result = model.transform(test0).head()
-    >>> result.prediction
-    0.0
-    >>> model.predictLeaf(test0.head().features)
-    0.0
-    >>> result.leafId
-    0.0
-    >>> test1 = spark.createDataFrame([(Vectors.sparse(1, [0], [1.0]),)], ["features"])
-    >>> model.transform(test1).head().prediction
-    1.0
-    >>> dtr_path = temp_path + "/dtr"
-    >>> dt.save(dtr_path)
-    >>> dt2 = DecisionTreeRegressor.load(dtr_path)
-    >>> dt2.getMaxDepth()
-    2
-    >>> model_path = temp_path + "/dtr_model"
-    >>> model.save(model_path)
-    >>> model2 = DecisionTreeRegressionModel.load(model_path)
-    >>> model.numNodes == model2.numNodes
-    True
-    >>> model.depth == model2.depth
-    True
-    >>> model.transform(test1).head().variance
-    0.0
-    >>> model.transform(test0).take(1) == model2.transform(test0).take(1)
-    True
-    >>> df3 = spark.createDataFrame([
-    ...     (1.0, 0.2, Vectors.dense(1.0)),
-    ...     (1.0, 0.8, Vectors.dense(1.0)),
-    ...     (0.0, 1.0, Vectors.sparse(1, [], []))], ["label", "weight", "features"])
-    >>> dt3 = DecisionTreeRegressor(maxDepth=2, weightCol="weight", varianceCol="variance")
-    >>> model3 = dt3.fit(df3)
-    >>> print(model3.toDebugString)
-    DecisionTreeRegressionModel...depth=1, numNodes=3...
-    """
 class GBTRegressionModel(_pysparks.GBTRegressionModel):
     """Model fitted by :class:`GBTRegressor`.
 

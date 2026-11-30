@@ -5454,6 +5454,8 @@ impl params_api::NativeInstance for PyGBTRegressor {
 pub struct PyDecisionTreeRegressor {
     inner: DecisionTreeRegressor,
     unsendable: Vec<&'static str>,
+    own_defaults: params_api::OwnDefaults,
+    gc_ready: crate::gc::GcReady,
 }
 
 const DECISION_TREE_REGRESSOR_PARAMS: &[(&str, Kind)] = &[
@@ -5514,6 +5516,8 @@ native_pymethods! {
         let mut this = Self {
             inner: DecisionTreeRegressor::new(),
             unsendable: Vec::new(),
+            own_defaults: params_api::OwnDefaults::new(),
+            gc_ready: crate::gc::GcReady::new(),
         };
         init_params(
             &mut this,
@@ -5525,6 +5529,19 @@ native_pymethods! {
         )?;
         Ok(this)
     }
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        params_api::visit_values(&self.own_defaults, &visit)
+    }
+
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.own_defaults.clear();
+        }
+    }
+
     #[pyo3(
         name = "setParams",
         signature = (*args, **kwargs),
@@ -5718,6 +5735,8 @@ impl params_api::NativeInstance for PyDecisionTreeRegressor {
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                gc_ready: crate::gc::GcReady::new(),
             },
         )
     }
@@ -7114,7 +7133,7 @@ native!(
     PyGBTClassifier => GBTClassifier,
     PyGBTRegressor => GBTRegressor,
     PyRandomForestClassifier => RandomForestClassifier,
-    PyDecisionTreeRegressor => DecisionTreeRegressor,
+    PyDecisionTreeRegressor => DecisionTreeRegressor { defaults: own_defaults },
     PyRandomForestRegressor => RandomForestRegressor,
     PyLDA => LDA,
     PyPowerIterationClustering => PowerIterationClustering,

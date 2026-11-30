@@ -19,6 +19,8 @@ from pyspark.ml.classification import (
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
     AFTSurvivalRegressionModel,
+    DecisionTreeRegressionModel,
+    DecisionTreeRegressor,
     FMRegressionModel,
     FMRegressor,
     GeneralizedLinearRegression,
@@ -93,7 +95,7 @@ assert not issubclass(public.NaiveBayes, _pyspark.NaiveBayes)
     module = estimator_cls.__module__
     code = code.replace("classification", module.rsplit(".", 1)[1])
     if estimator_cls.__module__ == "pyspark.ml.regression":
-        code = code.replace("NaiveBayes", "DecisionTreeRegressor")
+        code = code.replace("NaiveBayes", "RandomForestRegressor")
     first_module = module if first == "standard" else module.replace("pyspark.ml.", "pyspark.ml.connect.")
     code = code.replace("PERSISTENCE_FIRST", repr(persistence_first)).replace("FIRST", repr(first_module))
     subprocess.run(
@@ -265,6 +267,7 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         AFTSurvivalRegression, AFTSurvivalRegressionModel,
         FMRegressor, FMRegressionModel,
         IsotonicRegression, IsotonicRegressionModel,
+        DecisionTreeRegressor, DecisionTreeRegressionModel,
     ],
 )
 def test_copies_and_restored_state_have_current_native_params(cls):
@@ -500,6 +503,111 @@ def test_isotonic_subclass_fit_dispatch_and_native_default_cycles():
     cyclic = IsotonicRegression()
     cyclic.featureIndex.typeConverter = lambda value: value
     cyclic._setDefault(featureIndex=cyclic)
+    reference = weakref.ref(cyclic)
+    del cyclic
+    gc.collect()
+    assert reference() is None
+
+
+@pytest.mark.parametrize("first", ["pyspark.ml.regression", "pyspark.ml.connect.regression"])
+def test_decision_tree_imports_and_persistence_without_optional_dependencies(first):
+    from _standard_ml_cases import without_optional_dependencies
+
+    without_optional_dependencies(f"""
+import copy
+import importlib
+import pickle
+from pyspark import _pyspark
+importlib.import_module({first!r})
+from pyspark.ml.regression import DecisionTreeRegressor, DecisionTreeRegressionModel
+from pyspark.ml.connect import regression as legacy
+from pyspark.ml._upstream import regression as reference
+for cls in (DecisionTreeRegressor, DecisionTreeRegressionModel):
+    assert cls is getattr(legacy, cls.__name__)
+    assert cls.__module__ == "pyspark.ml.regression"
+    assert cls.__doc__ == getattr(reference, cls.__name__).__doc__
+    assert issubclass(cls, getattr(_pyspark, cls.__name__))
+    assert pickle.loads(pickle.dumps(cls)) is cls
+estimator = DecisionTreeRegressor(maxDepth=2, seed=7, leafCol="leaf", varianceCol="variance")
+for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+    restored = pickle.loads(pickle.dumps(estimator, protocol))
+    assert restored.uid == estimator.uid and restored.getMaxDepth() == 2
+    assert restored.getSeed() == 7 and restored.getLeafCol() == "leaf"
+    writer = pickle.loads(pickle.dumps(estimator.write(), protocol))
+    assert writer.overwrite().shouldOverwrite
+    assert writer.option("example", "value") is writer
+    assert writer._instance.getVarianceCol() == "variance"
+    reader = pickle.loads(pickle.dumps(DecisionTreeRegressor.read(), protocol))
+    assert reader._clazz is DecisionTreeRegressor
+assert copy.deepcopy(estimator).getMaxDepth() == 2
+""")
+
+
+def test_decision_tree_parameter_mutations_and_defaults_update_native_state():
+    estimator = DecisionTreeRegressor(maxDepth=2, seed=7, weightCol="weight")
+    _assert_native_params_match(estimator)
+    assert estimator.setMaxDepth(3).setMaxBins(16).setMinInstancesPerNode(2) is estimator
+    _assert_native_params_match(estimator)
+    estimator.setParams(minInfoGain=0.1, minWeightFractionPerNode=0.2, leafCol="leaves")
+    _assert_native_params_match(estimator)
+    estimator.setVarianceCol("variance").setCacheNodeIds(True).setCheckpointInterval(2)
+    _assert_native_params_match(estimator)
+    assert estimator.set(estimator.seed, 11) is None
+    estimator._setDefault(seed=13)
+    _assert_native_params_match(estimator)
+    # Official PySpark Connect intercepts JavaParams.clear as a no-op.
+    assert estimator.clear(estimator.seed) is None and estimator.getSeed() == 11
+    _assert_native_params_match(estimator)
+    estimator._resetUid("eager_regression_tree")
+    _assert_native_params_match(estimator)
+    with pytest.raises(TypeError, match='Invalid param value given for param "minInfoGain"'):
+        estimator._set(maxDepth=4, minInfoGain=object())
+    assert estimator.getMaxDepth() == 4 and estimator.getMinInfoGain() == 0.1
+    _assert_native_params_match(estimator)
+    with pytest.raises(TypeError, match='Invalid default param value given for param "minInfoGain"'):
+        estimator._setDefault(maxDepth=5, minInfoGain=object())
+    _assert_native_params_match(estimator)
+    source = DecisionTreeRegressor()._setDefault(maxDepth=2, seed=17)
+    for target in (DecisionTreeRegressor(), DecisionTreeRegressionModel()):
+        assert source._copyValues(target) is target
+        assert target.getMaxDepth() == 2 and target.getSeed() == 17
+        assert not target.isSet(target.maxDepth)
+        _assert_native_params_match(target)
+    model = DecisionTreeRegressionModel().setLeafCol("leaf").setVarianceCol("variance")
+    _assert_native_params_match(model)
+    model.setFeaturesCol(None)
+    _assert_native_params_match(model)
+    estimator._paramMap[estimator.maxDepth] = 1
+    assert _pyspark._ml_params(estimator)[0]["maxDepth"] == 4
+    estimator.write()
+    _assert_native_params_match(estimator)
+
+
+def test_decision_tree_subclass_fit_dispatch_and_native_default_cycles():
+    import gc
+    import weakref
+
+    calls = []
+    dataset = object()
+
+    class RecordingEstimator(DecisionTreeRegressor):
+        def _fit(self, frame):
+            assert frame is dataset
+            _assert_native_params_match(self)
+            calls.append((type(self), self.uid, self.getMaxDepth()))
+            return self.getMaxDepth()
+
+    estimator = RecordingEstimator(maxDepth=1)
+    assert estimator.fit.__func__ is Estimator.fit
+    assert estimator.fit(dataset, {estimator.maxDepth: 2}) == 2
+    assert estimator.fit(dataset, [{estimator.maxDepth: 3}, {estimator.maxDepth: 4}]) == [3, 4]
+    assert [depth for _, _, depth in calls] == [2, 3, 4]
+    assert all(cls is RecordingEstimator and uid == estimator.uid for cls, uid, _ in calls)
+    assert estimator.getMaxDepth() == 1
+    _assert_native_params_match(estimator)
+    cyclic = DecisionTreeRegressor()
+    cyclic.maxDepth.typeConverter = lambda value: value
+    cyclic._setDefault(maxDepth=cyclic)
     reference = weakref.ref(cyclic)
     del cyclic
     gc.collect()

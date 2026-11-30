@@ -543,6 +543,9 @@ macro_rules! native_model {
                 let class = $crate::ml::object::public_class::<Self>(py)
                     .unwrap_or_else(|| py.get_type::<Self>());
                 let model = class.call0()?.cast_into::<Self>()?;
+                // Take the completed constructor's attributes. Eager parameter mutations can
+                // run before JavaWrapper.__init__ assigns _java_obj.
+                <Self as $crate::ml::params_api::NativeInstance>::apply_attributes(&model)?;
                 // The uid that PySpark's constructor gave the attributes of the object.
                 $crate::ml::params_api::sync_uid(&model)?;
                 let uid = model.try_borrow()?.core.uid();
