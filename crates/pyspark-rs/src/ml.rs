@@ -3384,6 +3384,8 @@ impl params_api::NativeInstance for PyAFTSurvivalRegression {
 pub struct PyIsotonicRegression {
     inner: IsotonicRegression,
     unsendable: Vec<&'static str>,
+    own_defaults: params_api::OwnDefaults,
+    gc_ready: crate::gc::GcReady,
 }
 
 const ISOTONIC_REGRESSION_PARAMS: &[(&str, Kind)] = &[
@@ -3412,6 +3414,8 @@ native_pymethods! {
         let mut this = Self {
             inner: IsotonicRegression::new(),
             unsendable: Vec::new(),
+            own_defaults: params_api::OwnDefaults::new(),
+            gc_ready: crate::gc::GcReady::new(),
         };
         init_params(
             &mut this,
@@ -3423,6 +3427,19 @@ native_pymethods! {
         )?;
         Ok(this)
     }
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        params_api::visit_values(&self.own_defaults, &visit)
+    }
+
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.own_defaults.clear();
+        }
+    }
+
 
     #[pyo3(
         name = "setParams",
@@ -3529,6 +3546,8 @@ impl params_api::NativeInstance for PyIsotonicRegression {
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                gc_ready: crate::gc::GcReady::new(),
             },
         )
     }
@@ -7087,7 +7106,7 @@ native!(
     PyMultilayerPerceptronClassifier => MultilayerPerceptronClassifier,
     PyLinearRegression => LinearRegression { defaults: own_defaults },
     PyAFTSurvivalRegression => AFTSurvivalRegression { defaults: own_defaults },
-    PyIsotonicRegression => IsotonicRegression,
+    PyIsotonicRegression => IsotonicRegression { defaults: own_defaults },
     PyFMRegressor => FMRegressor { defaults: own_defaults },
     PyGeneralizedLinearRegression => GeneralizedLinearRegression { defaults: own_defaults },
     PyDecisionTreeClassifier => DecisionTreeClassifier,
