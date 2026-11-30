@@ -64,8 +64,8 @@ CLASSES = {
         ("pyspark.ml.regression", "DecisionTreeRegressionModel", "pyspark.ml.regression"),
     ],
     "RandomForestRegressor": [
-        ("pyspark.ml.connect.regression", "RandomForestRegressor", "pyspark.ml.regression"),
-        ("pyspark.ml.connect.regression", "RandomForestRegressionModel", "pyspark.ml.regression"),
+        ("pyspark.ml.regression", "RandomForestRegressor", "pyspark.ml.regression"),
+        ("pyspark.ml.regression", "RandomForestRegressionModel", "pyspark.ml.regression"),
     ],
     "GBTRegressor": [
         ("pyspark.ml.connect.regression", "GBTRegressor", "pyspark.ml.regression"),

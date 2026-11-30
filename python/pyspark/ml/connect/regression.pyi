@@ -35,6 +35,8 @@ from pyspark.ml.regression import LinearRegression as LinearRegression
 from pyspark.ml.regression import LinearRegressionModel as LinearRegressionModel
 from pyspark.ml.regression import LinearRegressionSummary as LinearRegressionSummary
 from pyspark.ml.regression import LinearRegressionTrainingSummary as LinearRegressionTrainingSummary
+from pyspark.ml.regression import RandomForestRegressionModel as RandomForestRegressionModel
+from pyspark.ml.regression import RandomForestRegressor as RandomForestRegressor
 from pyspark.ml.regression import RegressionModel as RegressionModel
 from pyspark.ml.regression import Regressor as Regressor
 
@@ -115,71 +117,4 @@ class GBTRegressor(_pysparks.GBTRegressor):
     'validationIndicator'
     >>> gbt.getValidationTol()
     0.01
-    """
-class RandomForestRegressionModel(_pysparks.RandomForestRegressionModel):
-    """Model fitted by :class:`RandomForestRegressor`.
-
-    .. versionadded:: 1.4.0
-    """
-class RandomForestRegressor(_pysparks.RandomForestRegressor):
-    """`Random Forest <http://en.wikipedia.org/wiki/Random_forest>`_
-    learning algorithm for regression.
-    It supports both continuous and categorical features.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> from numpy import allclose
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([
-    ...     (1.0, Vectors.dense(1.0)),
-    ...     (0.0, Vectors.sparse(1, [], []))], ["label", "features"])
-    >>> rf = RandomForestRegressor(numTrees=2, maxDepth=2)
-    >>> rf.getMinWeightFractionPerNode()
-    0.0
-    >>> rf.setSeed(42)
-    RandomForestRegressor...
-    >>> model = rf.fit(df)
-    >>> model.getBootstrap()
-    True
-    >>> model.getSeed()
-    42
-    >>> model.setLeafCol("leafId")
-    RandomForestRegressionModel...
-    >>> model.featureImportances
-    SparseVector(1, {0: 1.0})
-    >>> allclose(model.treeWeights, [1.0, 1.0])
-    True
-    >>> test0 = spark.createDataFrame([(Vectors.dense(-1.0),)], ["features"])
-    >>> model.predict(test0.head().features)
-    0.0
-    >>> model.predictLeaf(test0.head().features)
-    DenseVector([0.0, 0.0])
-    >>> result = model.transform(test0).head()
-    >>> result.prediction
-    0.0
-    >>> result.leafId
-    DenseVector([0.0, 0.0])
-    >>> model.numFeatures
-    1
-    >>> model.trees
-    [DecisionTreeRegressionModel...depth=..., DecisionTreeRegressionModel...]
-    >>> model.getNumTrees
-    2
-    >>> test1 = spark.createDataFrame([(Vectors.sparse(1, [0], [1.0]),)], ["features"])
-    >>> model.transform(test1).head().prediction
-    0.5
-    >>> rfr_path = temp_path + "/rfr"
-    >>> rf.save(rfr_path)
-    >>> rf2 = RandomForestRegressor.load(rfr_path)
-    >>> rf2.getNumTrees()
-    2
-    >>> model_path = temp_path + "/rfr_model"
-    >>> model.save(model_path)
-    >>> model2 = RandomForestRegressionModel.load(model_path)
-    >>> model.featureImportances == model2.featureImportances
-    True
-    >>> model.transform(test0).take(1) == model2.transform(test0).take(1)
-    True
     """
