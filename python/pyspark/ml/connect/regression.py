@@ -1,12 +1,5 @@
-"""Native regression estimators backed by Spark Connect's JVM ML API."""
+"""Compatibility imports for the standard Rust-backed regression classes."""
 
-from pyspark._pyspark import (
-    GBTRegressionModel,
-    GBTRegressor,
-)
-
-# PySpark's own abstract base classes of the native classes, so that the module has the
-# names of pyspark.ml.regression.
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
     AFTSurvivalRegressionModel,
@@ -14,6 +7,8 @@ from pyspark.ml.regression import (
     DecisionTreeRegressor,
     FMRegressionModel,
     FMRegressor,
+    GBTRegressionModel,
+    GBTRegressor,
     GeneralizedLinearRegression,
     GeneralizedLinearRegressionModel,
     GeneralizedLinearRegressionSummary,
@@ -52,8 +47,3 @@ __all__ = [
     "FMRegressor",
     "FMRegressionModel",
 ]
-
-# The public classes of the native classes (see pyspark.ml._native_classes).
-from pyspark.ml._native_classes import publish as _publish  # noqa: E402
-
-_publish(globals(), "pyspark.ml.regression")

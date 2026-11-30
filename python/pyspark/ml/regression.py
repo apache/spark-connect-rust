@@ -24,6 +24,8 @@ def _load_regression():
     SourceFileLoader(__name__, str(source)).exec_module(module)
     reference = SimpleNamespace(**vars(module))
     names = (
+        "GBTRegressor",
+        "GBTRegressionModel",
         "RandomForestRegressor",
         "RandomForestRegressionModel",
         "DecisionTreeRegressor",
@@ -47,6 +49,7 @@ def _load_regression():
     publish(
         native, reference, public_module=__name__,
         eager_params=(
+            "GBTRegressor", "GBTRegressionModel",
             "RandomForestRegressor", "RandomForestRegressionModel",
             "DecisionTreeRegressor", "DecisionTreeRegressionModel",
             "IsotonicRegression", "IsotonicRegressionModel",

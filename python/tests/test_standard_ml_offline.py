@@ -23,6 +23,8 @@ from pyspark.ml.regression import (
     DecisionTreeRegressor,
     FMRegressionModel,
     FMRegressor,
+    GBTRegressionModel,
+    GBTRegressor,
     GeneralizedLinearRegression,
     GeneralizedLinearRegressionModel,
     IsotonicRegression,
@@ -82,7 +84,6 @@ for name in names:
     assert cls.__module__ == "pyspark.ml.classification"
     assert issubclass(cls, getattr(_pyspark, name))
     assert pickle.loads(pickle.dumps(cls)) is cls
-assert not issubclass(public.NaiveBayes, _pyspark.NaiveBayes)
 """
     if estimator_cls is not LogisticRegression:
         code = code.replace('"BinaryLogisticRegressionSummary",', "").replace(
@@ -96,8 +97,8 @@ assert not issubclass(public.NaiveBayes, _pyspark.NaiveBayes)
     code = code.replace("LogisticRegression", estimator_cls.__name__)
     module = estimator_cls.__module__
     code = code.replace("classification", module.rsplit(".", 1)[1])
-    if estimator_cls.__module__ == "pyspark.ml.regression":
-        code = code.replace("NaiveBayes", "GBTRegressor")
+    if module == "pyspark.ml.classification":
+        code += "assert not issubclass(public.NaiveBayes, _pyspark.NaiveBayes)\n"
     first_module = module if first == "standard" else module.replace("pyspark.ml.", "pyspark.ml.connect.")
     code = code.replace("PERSISTENCE_FIRST", repr(persistence_first)).replace("FIRST", repr(first_module))
     subprocess.run(
@@ -271,14 +272,15 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         IsotonicRegression, IsotonicRegressionModel,
         DecisionTreeRegressor, DecisionTreeRegressionModel,
         RandomForestRegressor, RandomForestRegressionModel,
+        GBTRegressor, GBTRegressionModel,
     ],
 )
 def test_copies_and_restored_state_have_current_native_params(cls):
     instance = cls().setPredictionCol("predicted")
     instance._setDefault(predictionCol="default_prediction")
-    if cls is RandomForestRegressionModel:
+    if cls in (RandomForestRegressionModel, GBTRegressionModel):
         # PySpark's Params.copy reads the cached trees while enumerating params, which
-        # raises for a model with no server object. Fitted forest copies are covered live.
+        # raises for a model with no server object. Fitted ensemble copies are covered live.
         with pytest.raises(AssertionError):
             instance.copy({instance.predictionCol: "copied_prediction"})
     else:
@@ -519,7 +521,7 @@ def test_isotonic_subclass_fit_dispatch_and_native_default_cycles():
 
 
 @pytest.mark.parametrize("first", ["pyspark.ml.regression", "pyspark.ml.connect.regression"])
-@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor])
+@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor, GBTRegressor])
 def test_tree_imports_and_persistence_without_optional_dependencies(first, tree_cls):
     from _standard_ml_cases import without_optional_dependencies
 
@@ -556,7 +558,7 @@ assert copy.deepcopy(estimator).getMaxDepth() == 2
     without_optional_dependencies(code)
 
 
-@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor])
+@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor, GBTRegressor])
 def test_tree_parameter_mutations_and_defaults_update_native_state(tree_cls):
     model_cls = getattr(sys.modules[tree_cls.__module__], _model_name(tree_cls))
     estimator = tree_cls(maxDepth=2, seed=7, weightCol="weight")
@@ -602,7 +604,7 @@ def test_tree_parameter_mutations_and_defaults_update_native_state(tree_cls):
     _assert_native_params_match(estimator)
 
 
-@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor])
+@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor, GBTRegressor])
 def test_tree_subclass_fit_dispatch_and_native_default_cycles(tree_cls):
     import gc
     import weakref
@@ -650,3 +652,16 @@ def test_random_forest_parameter_mutations_update_native_state():
     estimator._setDefault(numTrees=7, bootstrap=False, featureSubsetStrategy="onethird")
     _assert_native_params_match(estimator)
     assert estimator.supportedFeatureSubsetStrategies == ["auto", "all", "onethird", "sqrt", "log2"]
+
+
+def test_gbt_mutations_sync_boosting_and_validation_params():
+    estimator = GBTRegressor(maxIter=3, stepSize=0.25, lossType="absolute")
+    _assert_native_params_match(estimator)
+    assert estimator.setStepSize(0.5).setLossType("squared").setMaxIter(4) is estimator
+    _assert_native_params_match(estimator)
+    estimator.setValidationIndicatorCol("validation").setParams(validationTol=0.05)
+    _assert_native_params_match(estimator)
+    with pytest.raises(TypeError, match='Invalid param value given for param "stepSize"'):
+        estimator._set(maxIter=2, stepSize=object())
+    assert estimator.getMaxIter() == 2 and estimator.getStepSize() == 0.5
+    _assert_native_params_match(estimator)
