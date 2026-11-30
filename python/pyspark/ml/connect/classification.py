@@ -1,8 +1,6 @@
 """Classification estimators (pyspark.ml.connect.classification)."""
 
 from pyspark._pyspark import (
-    BinaryRandomForestClassificationSummary,
-    BinaryRandomForestClassificationTrainingSummary,
     FMClassificationModel,
     FMClassificationSummary,
     FMClassificationTrainingSummary,
@@ -17,10 +15,6 @@ from pyspark._pyspark import (
     NaiveBayesModel,
     OneVsRest,
     OneVsRestModel,
-    RandomForestClassificationModel,
-    RandomForestClassificationSummary,
-    RandomForestClassificationTrainingSummary,
-    RandomForestClassifier,
 )
 
 # PySpark's own abstract base classes of the native classes, so that the module has the
@@ -28,6 +22,8 @@ from pyspark._pyspark import (
 from pyspark.ml.classification import (
     BinaryLogisticRegressionSummary,
     BinaryLogisticRegressionTrainingSummary,
+    BinaryRandomForestClassificationSummary,
+    BinaryRandomForestClassificationTrainingSummary,
     ClassificationModel,  # noqa: F401
     Classifier,  # noqa: F401
     DecisionTreeClassificationModel,
@@ -42,6 +38,10 @@ from pyspark.ml.classification import (
     LogisticRegressionTrainingSummary,
     ProbabilisticClassificationModel,  # noqa: F401
     ProbabilisticClassifier,  # noqa: F401
+    RandomForestClassificationModel,
+    RandomForestClassificationSummary,
+    RandomForestClassificationTrainingSummary,
+    RandomForestClassifier,
 )
 
 __all__ = [

@@ -243,11 +243,21 @@ def user_mypy(tmp_path_factory):
     for i, (name, stub) in enumerate(_stubs().items()):
         members.append(f"import {name} as m{i}")
         runtime = importlib.import_module(name)
-        for cls in (s for s in ast.parse(stub.read_text()).body if isinstance(s, ast.ClassDef)):
-            # Not of a class that only PySpark's annotations need (TYPE_ONLY).
-            for member in sorted(n for n in dir(getattr(runtime, cls.name, None)) if n[0] != "_"):
-                members += [f"def c{len(members)}(x: m{i}.{cls.name}) -> None:", f"    x.{member}"]
-                member_uses[len(members)] = f"{name}.{cls.name}.{member}"
+        body = ast.parse(stub.read_text()).body
+        classes = [s.name for s in body if isinstance(s, ast.ClassDef)]
+        # Migrated ML classes are explicit re-exports from the matching standard module.
+        if name.startswith("pyspark.ml.connect."):
+            standard = name.replace(".connect.", ".")
+            for stmt in body:
+                if isinstance(stmt, ast.ImportFrom) and stmt.module == standard:
+                    classes.extend(a.name for a in stmt.names if a.asname == a.name)
+        for cls in classes:
+            public = getattr(runtime, cls, None)
+            if not isinstance(public, type):
+                continue
+            for member in sorted(n for n in dir(public) if n[0] != "_"):
+                members += [f"def c{len(members)}(x: m{i}.{cls}) -> None:", f"    x.{member}"]
+                member_uses[len(members)] = f"{name}.{cls}.{member}"
     (app / "probe_members.py").write_text("\n".join(members) + "\n")
     (app / CLASSIC_PROBE.name).write_text(CLASSIC_PROBE.read_text())
 
@@ -264,6 +274,8 @@ def user_mypy(tmp_path_factory):
         "import pyspark.ml.classification as standard",
         "import pyspark.ml.connect.classification as native",
         "from pyspark.sql import DataFrame",
+        "def fit_classifier_forest(df: DataFrame) -> standard.RandomForestClassificationModel:",
+        "    return standard.RandomForestClassifier(numTrees=3).setBootstrap(False).fit(df)",
         "def fit_classifier_tree(df: DataFrame) -> standard.DecisionTreeClassificationModel:",
         "    return standard.DecisionTreeClassifier(maxDepth=2).setPruneTree(False).fit(df)",
         "def fit_svc(df: DataFrame) -> standard.LinearSVCModel:",
@@ -277,6 +289,9 @@ def user_mypy(tmp_path_factory):
         "BinaryLogisticRegressionTrainingSummary",
         "LinearSVC", "LinearSVCModel", "LinearSVCSummary", "LinearSVCTrainingSummary",
         "DecisionTreeClassifier", "DecisionTreeClassificationModel",
+        "RandomForestClassifier", "RandomForestClassificationModel", "RandomForestClassificationSummary",
+        "RandomForestClassificationTrainingSummary", "BinaryRandomForestClassificationSummary",
+        "BinaryRandomForestClassificationTrainingSummary",
     ):
         ml_aliases += [
             f"def to_native_{name}(value: standard.{name}) -> native.{name}:",

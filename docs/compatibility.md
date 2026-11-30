@@ -1967,11 +1967,12 @@ parameters use Spark's defaults. Without a seed, the sampling uses Spark's defau
 seed (the hash of the class name), as with PySpark, so fits are reproducible either
 way.
 
-The native Python binding is available as
-`pyspark.ml.connect.classification.RandomForestClassifier` and
-`pyspark.ml.connect.RandomForestClassifier`. Its keyword-only constructor matches
-PySpark's parameter names and defaults, with mutating `setFeaturesCol`,
-`setNumTrees`, etc. methods and `setThresholds`.
+The standard `pyspark.ml.classification.RandomForestClassifier` delegates fit,
+transform, evaluation and persistence to Rust. Python setters update native
+parameters immediately, including `setNumTrees`, `setBootstrap` and
+`setThresholds`. The compatibility module `pyspark.ml.connect.classification` re-exports
+the same estimator, model and four summary classes. The estimator is also
+available from `pyspark.ml.connect`.
 
 Fitted models expose DataFrame `transform`, including prediction, probability,
 raw prediction and optional per-tree leaf index columns. Models, clones and lazy

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Standard classification APIs, with LogisticRegression and LinearSVC delegated to Rust."""
+"""Standard classification APIs with Rust-backed estimators, models and summaries."""
 
 
 from typing import TYPE_CHECKING
@@ -48,6 +48,12 @@ def _load_classification():
     SourceFileLoader(__name__, str(source)).exec_module(module)
     reference = SimpleNamespace(**vars(module))
     names = (
+        "RandomForestClassifier",
+        "RandomForestClassificationModel",
+        "RandomForestClassificationSummary",
+        "RandomForestClassificationTrainingSummary",
+        "BinaryRandomForestClassificationSummary",
+        "BinaryRandomForestClassificationTrainingSummary",
         "DecisionTreeClassifier",
         "DecisionTreeClassificationModel",
         "LinearSVC",
@@ -65,6 +71,7 @@ def _load_classification():
     publish(
         native, reference, public_module=__name__,
         eager_params=(
+            "RandomForestClassifier", "RandomForestClassificationModel",
             "DecisionTreeClassifier", "DecisionTreeClassificationModel",
             "LogisticRegression", "LogisticRegressionModel", "LinearSVC", "LinearSVCModel",
         ),
