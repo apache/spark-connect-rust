@@ -41,7 +41,7 @@ def session():
 
 
 def _classifier():
-    return native_class("pyspark.ml.connect.classification", "NaiveBayes", "pyspark.ml.classification")
+    return native_class("pyspark.ml.classification", "NaiveBayes", "pyspark.ml.classification")
 
 
 def _vectors(session, sql, name="features"):

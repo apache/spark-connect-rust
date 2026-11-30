@@ -1291,3 +1291,43 @@ def test_gbt_classifier_weighted_iterations_and_validation(session, tmp_path, na
     del restored
     gc.collect()
     assert [row.prediction for row in pending.collect()] == [1.0] * 4
+
+
+def test_naive_bayes_weighted_gaussian_model_and_persistence(session, tmp_path, native_operations_only):
+    from pyspark.ml.classification import NaiveBayes, NaiveBayesModel
+
+    train = session.createDataFrame([
+        (0.0, Vectors.sparse(2, [], []), 1.0), (0.0, Vectors.dense([2.0, 4.0]), 3.0),
+        (1.0, Vectors.dense([4.0, 1.0]), 1.0), (1.0, Vectors.dense([6.0, 3.0]), 1.0),
+    ], ["label", "features", "weight"])
+    estimator = NaiveBayes(weightCol="weight")
+    path = str(tmp_path / "bayes-estimator")
+    estimator.save(path)
+    loaded = NaiveBayes.load(path)
+    model = loaded.fit(train, {loaded.modelType: "gaussian"})
+    assert loaded.getModelType() == "multinomial"
+    assert type(model) is NaiveBayesModel and model.uid == estimator.uid
+    assert (model.numClasses, model.numFeatures) == (2, 2)
+    # Rows index classes and columns index features in both Gaussian parameter matrices.
+    assert list(model.pi) == pytest.approx([-0.4054651081, -1.0986122887])
+    assert model.theta.toArray().tolist() == [[1.5, 3.0], [5.0, 2.0]]
+    assert model.sigma.toArray().ravel().tolist() == pytest.approx([0.75, 3.0, 1.0, 1.0])
+
+    point = Vectors.dense([3.0, 2.5])
+    probabilities = [0.7049569389, 0.2950430611]
+    assert list(model.predictProbability(point)) == pytest.approx(probabilities)
+    assert list(model.predictRaw(point)) == pytest.approx([-2.3525968787, -3.2236122847])
+    assert model.predict(point) == 0.0
+    copied = model.copy({model.thresholds: [1.0, 0.1]})
+    assert not model.isSet(model.thresholds)
+    path = str(tmp_path / "bayes-model")
+    copied.save(path)
+    restored = NaiveBayesModel.load(path)
+    assert restored.uid == model.uid and restored.getModelType() == "gaussian"
+    assert restored.getThresholds() == [1.0, 0.1]
+    test = session.createDataFrame([(point,)], ["features"])
+    pending = restored.transform(test).select("prediction", "probability")
+    del restored
+    gc.collect()
+    row = pending.first()
+    assert row.prediction == 1.0 and list(row.probability) == pytest.approx(probabilities)

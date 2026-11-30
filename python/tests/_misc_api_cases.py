@@ -20,8 +20,8 @@ from _native_classes import native_class
 
 CLASSES = {
     "NaiveBayes": [
-        ("pyspark.ml.connect.classification", "NaiveBayes", "pyspark.ml.classification"),
-        ("pyspark.ml.connect.classification", "NaiveBayesModel", "pyspark.ml.classification"),
+        ("pyspark.ml.classification", "NaiveBayes", "pyspark.ml.classification"),
+        ("pyspark.ml.classification", "NaiveBayesModel", "pyspark.ml.classification"),
     ],
     "MultilayerPerceptronClassifier": [
         (

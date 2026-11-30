@@ -4896,9 +4896,12 @@ For TLS roots, including `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH`, see
 ## Native NaiveBayes
 
 The Rust `ml::NaiveBayes` and `ml::NaiveBayesModel` train and predict through Spark
-Connect's cached-model protocol. The Rust-backed Python API exports `NaiveBayes`
-from `pyspark.ml.connect` and `pyspark.ml.connect.classification`; `fit` returns the
-typed `NaiveBayesModel`, whose `transform` produces DataFrame predictions.
+Connect's cached-model protocol. The standard `pyspark.ml.classification.NaiveBayes`
+and `NaiveBayesModel` delegate fit, transform, prediction, model access and persistence
+to Rust. Python setters update native parameters immediately, including `setSmoothing`,
+`setModelType` and `setThresholds`. The compatibility module
+`pyspark.ml.connect.classification` re-exports both classes. The estimator is also
+available from `pyspark.ml.connect`.
 
 All nine PySpark constructor parameters and named setters are supported:
 `featuresCol`, `labelCol`, `predictionCol`, `probabilityCol`, `rawPredictionCol`,
@@ -4926,8 +4929,7 @@ summary. The Rust param accessors are generated from PySpark's param table: `fea
 In Python, `NaiveBayes` and its `NaiveBayesModel` follow the full API of `pyspark.ml`
 (see "Native ML classes of the full pyspark.ml API"): the Params API, `pi`, `theta`, `sigma`,
 `numClasses`, `numFeatures`, `predict`, `predictRaw` and `predictProbability` of a vector,
-and save and load. A NaiveBayes model has no training summary, as in PySpark. The vendored
-`pyspark.ml.classification` API continues to use its existing implementation.
+and save and load.
 
 ## Native BisectingKMeans
 
