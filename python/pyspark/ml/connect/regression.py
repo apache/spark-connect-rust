@@ -3,8 +3,6 @@
 from pyspark._pyspark import (
     GBTRegressionModel,
     GBTRegressor,
-    RandomForestRegressionModel,
-    RandomForestRegressor,
 )
 
 # PySpark's own abstract base classes of the native classes, so that the module has the
@@ -26,6 +24,8 @@ from pyspark.ml.regression import (
     LinearRegressionModel,
     LinearRegressionSummary,
     LinearRegressionTrainingSummary,
+    RandomForestRegressionModel,
+    RandomForestRegressor,
     RegressionModel,  # noqa: F401
     Regressor,  # noqa: F401
 )

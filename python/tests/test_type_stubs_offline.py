@@ -286,6 +286,8 @@ def user_mypy(tmp_path_factory):
         "import pyspark.ml.connect.regression as native_regression",
         "def fit_linear(df: DataFrame) -> regression.LinearRegressionModel:",
         "    return regression.LinearRegression(maxIter=3).setRegParam(0.1).fit(df)",
+        "def fit_forest(df: DataFrame) -> regression.RandomForestRegressionModel:",
+        "    return regression.RandomForestRegressor(numTrees=3).setBootstrap(False).fit(df)",
         "def fit_tree(df: DataFrame) -> regression.DecisionTreeRegressionModel:",
         "    return regression.DecisionTreeRegressor(maxDepth=2).setLeafCol(\"leaf\").fit(df)",
         "def fit_isotonic(df: DataFrame) -> regression.IsotonicRegressionModel:",
@@ -306,6 +308,7 @@ def user_mypy(tmp_path_factory):
         "FMRegressor", "FMRegressionModel",
         "IsotonicRegression", "IsotonicRegressionModel",
         "DecisionTreeRegressor", "DecisionTreeRegressionModel",
+        "RandomForestRegressor", "RandomForestRegressionModel",
     ):
         ml_aliases += [
             f"def to_native_{name}(value: regression.{name}) -> native_regression.{name}:",

@@ -29,6 +29,8 @@ from pyspark.ml.regression import (
     IsotonicRegressionModel,
     LinearRegression,
     LinearRegressionModel,
+    RandomForestRegressionModel,
+    RandomForestRegressor,
 )
 
 
@@ -95,7 +97,7 @@ assert not issubclass(public.NaiveBayes, _pyspark.NaiveBayes)
     module = estimator_cls.__module__
     code = code.replace("classification", module.rsplit(".", 1)[1])
     if estimator_cls.__module__ == "pyspark.ml.regression":
-        code = code.replace("NaiveBayes", "RandomForestRegressor")
+        code = code.replace("NaiveBayes", "GBTRegressor")
     first_module = module if first == "standard" else module.replace("pyspark.ml.", "pyspark.ml.connect.")
     code = code.replace("PERSISTENCE_FIRST", repr(persistence_first)).replace("FIRST", repr(first_module))
     subprocess.run(
@@ -268,15 +270,22 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         FMRegressor, FMRegressionModel,
         IsotonicRegression, IsotonicRegressionModel,
         DecisionTreeRegressor, DecisionTreeRegressionModel,
+        RandomForestRegressor, RandomForestRegressionModel,
     ],
 )
 def test_copies_and_restored_state_have_current_native_params(cls):
     instance = cls().setPredictionCol("predicted")
     instance._setDefault(predictionCol="default_prediction")
-    overridden = instance.copy({instance.predictionCol: "copied_prediction"})
-    assert overridden.getPredictionCol() == "copied_prediction"
+    if cls is RandomForestRegressionModel:
+        # PySpark's Params.copy reads the cached trees while enumerating params, which
+        # raises for a model with no server object. Fitted forest copies are covered live.
+        with pytest.raises(AssertionError):
+            instance.copy({instance.predictionCol: "copied_prediction"})
+    else:
+        overridden = instance.copy({instance.predictionCol: "copied_prediction"})
+        assert overridden.getPredictionCol() == "copied_prediction"
+        _assert_native_params_match(overridden)
     assert instance.getPredictionCol() == "predicted"
-    _assert_native_params_match(overridden)
     for copied in (copy.copy(instance), copy.deepcopy(instance)):
         assert copied is not instance and copied.uid == instance.uid
         _assert_native_params_match(copied)
@@ -510,10 +519,11 @@ def test_isotonic_subclass_fit_dispatch_and_native_default_cycles():
 
 
 @pytest.mark.parametrize("first", ["pyspark.ml.regression", "pyspark.ml.connect.regression"])
-def test_decision_tree_imports_and_persistence_without_optional_dependencies(first):
+@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor])
+def test_tree_imports_and_persistence_without_optional_dependencies(first, tree_cls):
     from _standard_ml_cases import without_optional_dependencies
 
-    without_optional_dependencies(f"""
+    code = f"""
 import copy
 import importlib
 import pickle
@@ -528,7 +538,7 @@ for cls in (DecisionTreeRegressor, DecisionTreeRegressionModel):
     assert cls.__doc__ == getattr(reference, cls.__name__).__doc__
     assert issubclass(cls, getattr(_pyspark, cls.__name__))
     assert pickle.loads(pickle.dumps(cls)) is cls
-estimator = DecisionTreeRegressor(maxDepth=2, seed=7, leafCol="leaf", varianceCol="variance")
+estimator = DecisionTreeRegressor(maxDepth=2, seed=7, leafCol="leaf")
 for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
     restored = pickle.loads(pickle.dumps(estimator, protocol))
     assert restored.uid == estimator.uid and restored.getMaxDepth() == 2
@@ -536,21 +546,28 @@ for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
     writer = pickle.loads(pickle.dumps(estimator.write(), protocol))
     assert writer.overwrite().shouldOverwrite
     assert writer.option("example", "value") is writer
-    assert writer._instance.getVarianceCol() == "variance"
+    assert writer._instance.getLeafCol() == "leaf"
     reader = pickle.loads(pickle.dumps(DecisionTreeRegressor.read(), protocol))
     assert reader._clazz is DecisionTreeRegressor
 assert copy.deepcopy(estimator).getMaxDepth() == 2
-""")
+"""
+    code = code.replace("DecisionTreeRegressionModel", _model_name(tree_cls))
+    code = code.replace("DecisionTreeRegressor", tree_cls.__name__)
+    without_optional_dependencies(code)
 
 
-def test_decision_tree_parameter_mutations_and_defaults_update_native_state():
-    estimator = DecisionTreeRegressor(maxDepth=2, seed=7, weightCol="weight")
+@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor])
+def test_tree_parameter_mutations_and_defaults_update_native_state(tree_cls):
+    model_cls = getattr(sys.modules[tree_cls.__module__], _model_name(tree_cls))
+    estimator = tree_cls(maxDepth=2, seed=7, weightCol="weight")
     _assert_native_params_match(estimator)
     assert estimator.setMaxDepth(3).setMaxBins(16).setMinInstancesPerNode(2) is estimator
     _assert_native_params_match(estimator)
     estimator.setParams(minInfoGain=0.1, minWeightFractionPerNode=0.2, leafCol="leaves")
     _assert_native_params_match(estimator)
-    estimator.setVarianceCol("variance").setCacheNodeIds(True).setCheckpointInterval(2)
+    estimator.setCacheNodeIds(True).setCheckpointInterval(2)
+    if tree_cls is DecisionTreeRegressor:
+        estimator.setVarianceCol("variance")
     _assert_native_params_match(estimator)
     assert estimator.set(estimator.seed, 11) is None
     estimator._setDefault(seed=13)
@@ -567,13 +584,15 @@ def test_decision_tree_parameter_mutations_and_defaults_update_native_state():
     with pytest.raises(TypeError, match='Invalid default param value given for param "minInfoGain"'):
         estimator._setDefault(maxDepth=5, minInfoGain=object())
     _assert_native_params_match(estimator)
-    source = DecisionTreeRegressor()._setDefault(maxDepth=2, seed=17)
-    for target in (DecisionTreeRegressor(), DecisionTreeRegressionModel()):
+    source = tree_cls()._setDefault(maxDepth=2, seed=17)
+    for target in (tree_cls(), model_cls()):
         assert source._copyValues(target) is target
         assert target.getMaxDepth() == 2 and target.getSeed() == 17
         assert not target.isSet(target.maxDepth)
         _assert_native_params_match(target)
-    model = DecisionTreeRegressionModel().setLeafCol("leaf").setVarianceCol("variance")
+    model = model_cls().setLeafCol("leaf").setPredictionCol("predicted")
+    if tree_cls is DecisionTreeRegressor:
+        model.setVarianceCol("variance")
     _assert_native_params_match(model)
     model.setFeaturesCol(None)
     _assert_native_params_match(model)
@@ -583,14 +602,15 @@ def test_decision_tree_parameter_mutations_and_defaults_update_native_state():
     _assert_native_params_match(estimator)
 
 
-def test_decision_tree_subclass_fit_dispatch_and_native_default_cycles():
+@pytest.mark.parametrize("tree_cls", [DecisionTreeRegressor, RandomForestRegressor])
+def test_tree_subclass_fit_dispatch_and_native_default_cycles(tree_cls):
     import gc
     import weakref
 
     calls = []
     dataset = object()
 
-    class RecordingEstimator(DecisionTreeRegressor):
+    class RecordingEstimator(tree_cls):
         def _fit(self, frame):
             assert frame is dataset
             _assert_native_params_match(self)
@@ -605,10 +625,28 @@ def test_decision_tree_subclass_fit_dispatch_and_native_default_cycles():
     assert all(cls is RecordingEstimator and uid == estimator.uid for cls, uid, _ in calls)
     assert estimator.getMaxDepth() == 1
     _assert_native_params_match(estimator)
-    cyclic = DecisionTreeRegressor()
+    cyclic = tree_cls()
     cyclic.maxDepth.typeConverter = lambda value: value
     cyclic._setDefault(maxDepth=cyclic)
     reference = weakref.ref(cyclic)
     del cyclic
     gc.collect()
     assert reference() is None
+
+
+def test_random_forest_parameter_mutations_update_native_state():
+    estimator = RandomForestRegressor(numTrees=3, seed=7, bootstrap=False)
+    _assert_native_params_match(estimator)
+    assert estimator.setNumTrees(4).setFeatureSubsetStrategy("all").setSubsamplingRate(0.8) is estimator
+    _assert_native_params_match(estimator)
+    assert estimator.setBootstrap(True) is estimator
+    _assert_native_params_match(estimator)
+    estimator.setParams(numTrees=2, bootstrap=False, featureSubsetStrategy="sqrt")
+    _assert_native_params_match(estimator)
+    with pytest.raises(TypeError, match='Invalid param value given for param "bootstrap"'):
+        estimator._set(numTrees=5, bootstrap="false")
+    assert estimator.getNumTrees() == 5 and estimator.getBootstrap() is False
+    _assert_native_params_match(estimator)
+    estimator._setDefault(numTrees=7, bootstrap=False, featureSubsetStrategy="onethird")
+    _assert_native_params_match(estimator)
+    assert estimator.supportedFeatureSubsetStrategies == ["auto", "all", "onethird", "sqrt", "log2"]
