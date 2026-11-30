@@ -27,6 +27,8 @@ from pyspark.ml.regression import GeneralizedLinearRegression as GeneralizedLine
 from pyspark.ml.regression import GeneralizedLinearRegressionModel as GeneralizedLinearRegressionModel
 from pyspark.ml.regression import GeneralizedLinearRegressionSummary as GeneralizedLinearRegressionSummary
 from pyspark.ml.regression import GeneralizedLinearRegressionTrainingSummary as GeneralizedLinearRegressionTrainingSummary
+from pyspark.ml.regression import IsotonicRegression as IsotonicRegression
+from pyspark.ml.regression import IsotonicRegressionModel as IsotonicRegressionModel
 from pyspark.ml.regression import LinearRegression as LinearRegression
 from pyspark.ml.regression import LinearRegressionModel as LinearRegressionModel
 from pyspark.ml.regression import LinearRegressionSummary as LinearRegressionSummary
@@ -183,51 +185,6 @@ class GBTRegressor(_pysparks.GBTRegressor):
     'validationIndicator'
     >>> gbt.getValidationTol()
     0.01
-    """
-class IsotonicRegression(_pysparks.IsotonicRegression):
-    """Currently implemented using parallelized pool adjacent violators algorithm.
-    Only univariate (single feature) algorithm supported.
-
-    .. versionadded:: 1.6.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([
-    ...     (1.0, Vectors.dense(1.0)),
-    ...     (0.0, Vectors.sparse(1, [], []))], ["label", "features"])
-    >>> ir = IsotonicRegression()
-    >>> model = ir.fit(df)
-    >>> model.setFeaturesCol("features")
-    IsotonicRegressionModel...
-    >>> model.numFeatures
-    1
-    >>> test0 = spark.createDataFrame([(Vectors.dense(-1.0),)], ["features"])
-    >>> model.transform(test0).head().prediction
-    0.0
-    >>> model.predict(test0.head().features[model.getFeatureIndex()])
-    0.0
-    >>> model.boundaries
-    DenseVector([0.0, 1.0])
-    >>> ir_path = temp_path + "/ir"
-    >>> ir.save(ir_path)
-    >>> ir2 = IsotonicRegression.load(ir_path)
-    >>> ir2.getIsotonic()
-    True
-    >>> model_path = temp_path + "/ir_model"
-    >>> model.save(model_path)
-    >>> model2 = IsotonicRegressionModel.load(model_path)
-    >>> model.boundaries == model2.boundaries
-    True
-    >>> model.predictions == model2.predictions
-    True
-    >>> model.transform(test0).take(1) == model2.transform(test0).take(1)
-    True
-    """
-class IsotonicRegressionModel(_pysparks.IsotonicRegressionModel):
-    """Model fitted by :class:`IsotonicRegression`.
-
-    .. versionadded:: 1.6.0
     """
 class RandomForestRegressionModel(_pysparks.RandomForestRegressionModel):
     """Model fitted by :class:`RandomForestRegressor`.

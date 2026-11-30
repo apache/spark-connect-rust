@@ -52,8 +52,8 @@ CLASSES = {
         ("pyspark.ml.regression", "AFTSurvivalRegressionModel", "pyspark.ml.regression"),
     ],
     "IsotonicRegression": [
-        ("pyspark.ml.connect.regression", "IsotonicRegression", "pyspark.ml.regression"),
-        ("pyspark.ml.connect.regression", "IsotonicRegressionModel", "pyspark.ml.regression"),
+        ("pyspark.ml.regression", "IsotonicRegression", "pyspark.ml.regression"),
+        ("pyspark.ml.regression", "IsotonicRegressionModel", "pyspark.ml.regression"),
     ],
     "FMRegressor": [
         ("pyspark.ml.regression", "FMRegressor", "pyspark.ml.regression"),

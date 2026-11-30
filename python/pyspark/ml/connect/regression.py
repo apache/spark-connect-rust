@@ -5,8 +5,6 @@ from pyspark._pyspark import (
     DecisionTreeRegressor,
     GBTRegressionModel,
     GBTRegressor,
-    IsotonicRegression,
-    IsotonicRegressionModel,
     RandomForestRegressionModel,
     RandomForestRegressor,
 )
@@ -22,6 +20,8 @@ from pyspark.ml.regression import (
     GeneralizedLinearRegressionModel,
     GeneralizedLinearRegressionSummary,
     GeneralizedLinearRegressionTrainingSummary,
+    IsotonicRegression,
+    IsotonicRegressionModel,
     LinearRegression,
     LinearRegressionModel,
     LinearRegressionSummary,

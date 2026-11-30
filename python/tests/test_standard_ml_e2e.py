@@ -588,3 +588,158 @@ try:
 finally:
     spark.stop()
 """)
+
+
+@pytest.mark.parametrize("increasing", [True, False])
+def test_isotonic_weighted_fit_interpolation_and_persistence(
+    session, tmp_path, native_operations_only, increasing,
+):
+    from pyspark import _pyspark
+    from pyspark.ml.regression import IsotonicRegression, IsotonicRegressionModel
+
+    sign = 1.0 if increasing else -1.0
+    # The adjacent labels 3 and 1 pool to (3 * 1 + 1 * 3) / 4 = 1.5.
+    frame = session.createDataFrame([
+        (sign * y, Vectors.dense([99.0, x]), weight)
+        for x, y, weight in [(0.0, 0.0, 1.0), (1.0, 3.0, 1.0),
+                             (2.0, 1.0, 3.0), (3.0, 4.0, 1.0)]
+    ], ["label", "features", "weight"])
+    estimator = IsotonicRegression(featureIndex=1, isotonic=increasing, weightCol="weight")
+    model = estimator.fit(frame)
+    assert type(model) is IsotonicRegressionModel
+    assert isinstance(model, _pyspark.IsotonicRegressionModel) and model.uid == estimator.uid
+    # Isotonic regression reports the single selected feature, as official PySpark does.
+    assert model.numFeatures == 1 and model.getFeatureIndex() == 1
+    assert list(model.boundaries) == pytest.approx([0.0, 1.0, 2.0, 3.0])
+    assert list(model.predictions) == pytest.approx([sign * y for y in [0.0, 1.5, 1.5, 4.0]])
+    for value, expected in [(-1.0, 0.0), (0.5, 0.75), (1.5, 1.5), (2.5, 2.75), (5.0, 4.0)]:
+        assert model.predict(value) == pytest.approx(sign * expected)
+    model.setPredictionCol("fitted")
+    assert _pyspark._ml_params(model)[0]["predictionCol"] == "fitted"
+    expected = [sign * y for y in [0.0, 1.5, 1.5, 4.0]]
+    assert [row.fitted for row in model.transform(frame).select("fitted").collect()] == pytest.approx(expected)
+
+    probes = session.createDataFrame([
+        (Vectors.dense([0.5, 99.0]),), (Vectors.sparse(2, [0, 1], [2.5, 99.0]),),
+    ], ["features"])
+    model.setFeatureIndex(0)
+    assert _pyspark._ml_params(model)[0]["featureIndex"] == 0
+    assert [row.fitted for row in model.transform(probes).select("fitted").collect()] == pytest.approx([
+        sign * 0.75, sign * 2.75,
+    ])
+    override = model.transform(frame, {model.featureIndex: 1, model.predictionCol: "override"})
+    assert [row.override for row in override.select("override").collect()] == pytest.approx(expected)
+    assert model.getFeatureIndex() == 0 and model.getPredictionCol() == "fitted"
+    other = estimator.fit(frame, {estimator.isotonic: not increasing})
+    assert other.getIsotonic() is not increasing and estimator.getIsotonic() is increasing
+
+    path = str(tmp_path / "isotonic-model")
+    model.write().overwrite().save(path)
+    restored = IsotonicRegressionModel.load(path)
+    assert type(restored) is IsotonicRegressionModel and restored.uid == model.uid
+    assert restored.getFeatureIndex() == 0
+    assert list(restored.boundaries) == pytest.approx(list(model.boundaries))
+    assert list(restored.predictions) == pytest.approx(list(model.predictions))
+    predictions = restored.transform(probes).select("fitted")
+    del restored
+    gc.collect()
+    assert [row.fitted for row in predictions.collect()] == pytest.approx([sign * 0.75, sign * 2.75])
+    path = str(tmp_path / "isotonic-estimator")
+    writer = estimator.write()
+    estimator.setPredictionCol("saved_prediction")
+    writer.save(path)
+    loaded = IsotonicRegression.load(path)
+    assert loaded.getPredictionCol() == "saved_prediction" and loaded.getIsotonic() is increasing
+    assert loaded.getFeatureIndex() == 1 and loaded.getWeightCol() == "weight"
+
+
+@pytest.mark.parametrize("shallow", [False, True])
+def test_isotonic_scalar_fit_and_model_cache_lifetime(session, shallow):
+    import copy
+
+    from pyspark.ml.regression import IsotonicRegression
+
+    frame = session.createDataFrame([(0.0, 0.0), (2.0, 1.0), (4.0, 2.0)], ["label", "features"])
+    model = IsotonicRegression().fit(frame)
+    assert model.predict(0.5) == pytest.approx(1.0)
+    assert [row.prediction for row in model.transform(frame).select("prediction").collect()] == [0.0, 2.0, 4.0]
+    reference = model._java_obj
+    assert reference._ref_count == 1
+    kept = copy.copy(model) if shallow else model.copy()
+    assert kept._java_obj is reference
+    del model
+    assert reference._ref_count == 1
+    client = session.client
+    assert reference.ref_id in {json.loads(item)["id"] for item in client._get_ml_cache_info()}
+    del kept
+    assert reference._ref_count == 0
+    assert reference.ref_id not in {json.loads(item)["id"] for item in client._get_ml_cache_info()}
+
+
+def test_isotonic_pipeline_tuning_and_subclass(session, tmp_path):
+    from pyspark import _pyspark
+    from pyspark.ml import Pipeline, PipelineModel
+    from pyspark.ml.evaluation import RegressionEvaluator
+    from pyspark.ml.feature import VectorAssembler
+    from pyspark.ml.regression import IsotonicRegression, IsotonicRegressionModel
+    from pyspark.ml.tuning import CrossValidator, ParamGridBuilder
+
+    frame = session.createDataFrame([
+        (2.0 * x, x, fold) for fold in [0, 1] for x in [0.0, 1.0, 2.0, 3.0]
+    ], ["label", "x", "fold"])
+    assembler = VectorAssembler(inputCols=["x"], outputCol="features")
+    calls = []
+
+    class RecordingEstimator(IsotonicRegression):
+        def _fit(self, dataset):
+            calls.append(self.getIsotonic())
+            return super()._fit(dataset)
+
+    estimator = RecordingEstimator(isotonic=False)
+    fitted = estimator.fit(assembler.transform(frame), {estimator.isotonic: True})
+    assert type(fitted) is IsotonicRegressionModel and calls == [True]
+    assert not estimator.getIsotonic()
+    estimator = IsotonicRegression()
+    validator = CrossValidator(
+        estimator=Pipeline(stages=[assembler, estimator]),
+        estimatorParamMaps=ParamGridBuilder().addGrid(estimator.isotonic, [False, True]).build(),
+        evaluator=RegressionEvaluator(metricName="rmse"),
+        numFolds=2, foldCol="fold", parallelism=1,
+    )
+    model = validator.fit(frame)
+    assert isinstance(model.bestModel.stages[-1], _pyspark.IsotonicRegressionModel)
+    assert model.bestModel.stages[-1].getIsotonic()
+    assert model.avgMetrics[0] > 0 and model.avgMetrics[1] == pytest.approx(0.0)
+    expected = [0.0, 2.0, 4.0, 6.0] * 2
+    assert [row.prediction for row in model.transform(frame).select("prediction").collect()] == expected
+    path = str(tmp_path / "isotonic-pipeline")
+    model.bestModel.save(path)
+    restored = PipelineModel.load(path)
+    assert isinstance(restored.stages[-1], _pyspark.IsotonicRegressionModel)
+    assert [row.prediction for row in restored.transform(frame).select("prediction").collect()] == expected
+
+
+def test_live_isotonic_without_optional_python_dependencies(session, tmp_path):
+    from _standard_ml_cases import without_optional_dependencies
+
+    without_optional_dependencies(f"""
+import os
+from pyspark import _pyspark
+from pyspark.sql import SparkSession
+from pyspark.ml.regression import IsotonicRegression, IsotonicRegressionModel
+
+spark = SparkSession.builder.remote(os.environ["SPARK_REMOTE"]).getOrCreate()
+try:
+    data = spark.createDataFrame([(0.0, 0.0), (2.0, 1.0), (4.0, 2.0)], ["label", "features"])
+    model = IsotonicRegression().fit(data)
+    assert isinstance(model, _pyspark.IsotonicRegressionModel)
+    assert list(model.boundaries) == [0.0, 1.0, 2.0]
+    assert list(model.predictions) == [0.0, 2.0, 4.0]
+    assert model.predict(0.5) == 1.0
+    path = {str(tmp_path / "dependency-free-isotonic")!r}
+    model.save(path)
+    restored = IsotonicRegressionModel.load(path)
+    assert [row.prediction for row in restored.transform(data).select("prediction").collect()] == [0.0, 2.0, 4.0]
+finally:
+    spark.stop()
+""")

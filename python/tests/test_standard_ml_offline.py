@@ -23,6 +23,8 @@ from pyspark.ml.regression import (
     FMRegressor,
     GeneralizedLinearRegression,
     GeneralizedLinearRegressionModel,
+    IsotonicRegression,
+    IsotonicRegressionModel,
     LinearRegression,
     LinearRegressionModel,
 )
@@ -91,7 +93,7 @@ assert not issubclass(public.NaiveBayes, _pyspark.NaiveBayes)
     module = estimator_cls.__module__
     code = code.replace("classification", module.rsplit(".", 1)[1])
     if estimator_cls.__module__ == "pyspark.ml.regression":
-        code = code.replace("NaiveBayes", "IsotonicRegression")
+        code = code.replace("NaiveBayes", "DecisionTreeRegressor")
     first_module = module if first == "standard" else module.replace("pyspark.ml.", "pyspark.ml.connect.")
     code = code.replace("PERSISTENCE_FIRST", repr(persistence_first)).replace("FIRST", repr(first_module))
     subprocess.run(
@@ -262,11 +264,12 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         GeneralizedLinearRegression, GeneralizedLinearRegressionModel,
         AFTSurvivalRegression, AFTSurvivalRegressionModel,
         FMRegressor, FMRegressionModel,
+        IsotonicRegression, IsotonicRegressionModel,
     ],
 )
 def test_copies_and_restored_state_have_current_native_params(cls):
     instance = cls().setPredictionCol("predicted")
-    instance._setDefault(maxIter=8)
+    instance._setDefault(predictionCol="default_prediction")
     overridden = instance.copy({instance.predictionCol: "copied_prediction"})
     assert overridden.getPredictionCol() == "copied_prediction"
     assert instance.getPredictionCol() == "predicted"
@@ -397,3 +400,107 @@ def test_factorization_regression_setters_and_seed_update_native_params():
     estimator.set(estimator.weightCol, "weight")
     _assert_native_params_match(estimator)
     _assert_native_params_match(estimator.copy())
+
+
+@pytest.mark.parametrize("first", ["pyspark.ml.regression", "pyspark.ml.connect.regression"])
+def test_isotonic_imports_and_pickled_persistence_without_optional_dependencies(first):
+    from _standard_ml_cases import without_optional_dependencies
+
+    without_optional_dependencies(f"""
+import copy
+import importlib
+import pickle
+from pyspark import _pyspark
+importlib.import_module({first!r})
+from pyspark.ml.regression import IsotonicRegression, IsotonicRegressionModel
+from pyspark.ml.connect import regression as legacy
+from pyspark.ml._upstream import regression as reference
+
+for cls in (IsotonicRegression, IsotonicRegressionModel):
+    assert cls is getattr(legacy, cls.__name__)
+    assert cls.__module__ == "pyspark.ml.regression"
+    assert cls.__doc__ == getattr(reference, cls.__name__).__doc__
+    assert issubclass(cls, getattr(_pyspark, cls.__name__))
+    assert pickle.loads(pickle.dumps(cls)) is cls
+estimator = IsotonicRegression(isotonic=False, featureIndex=1)
+for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+    restored = pickle.loads(pickle.dumps(estimator, protocol))
+    assert restored.uid == estimator.uid and restored.getFeatureIndex() == 1
+    writer = pickle.loads(pickle.dumps(estimator.write(), protocol))
+    assert writer.overwrite().shouldOverwrite
+    assert writer.option("example", "value") is writer
+    assert not writer._instance.getIsotonic()
+    reader = pickle.loads(pickle.dumps(IsotonicRegression.read(), protocol))
+    assert reader._clazz is IsotonicRegression
+assert copy.deepcopy(estimator).getFeatureIndex() == 1
+""")
+
+
+def test_isotonic_parameter_mutations_and_defaults_update_native_state():
+    estimator = IsotonicRegression(featureIndex=1, isotonic=False, weightCol="w")
+    _assert_native_params_match(estimator)
+    assert estimator.setFeatureIndex(0).setIsotonic(True).setWeightCol("weight") is estimator
+    _assert_native_params_match(estimator)
+    assert estimator.setParams(featureIndex=1, predictionCol="result") is estimator
+    _assert_native_params_match(estimator)
+    assert estimator.set(estimator.isotonic, False) is None
+    _assert_native_params_match(estimator)
+    estimator._setDefault(featureIndex=2)
+    _assert_native_params_match(estimator)
+    # Official PySpark Connect intercepts JavaParams.clear as a no-op.
+    assert estimator.clear(estimator.featureIndex) is None
+    assert estimator.getFeatureIndex() == 1
+    _assert_native_params_match(estimator)
+    estimator._resetUid("eager_isotonic")
+    _assert_native_params_match(estimator)
+    with pytest.raises(TypeError, match='Invalid param value given for param "isotonic"'):
+        estimator._set(featureIndex=3, isotonic=object())
+    assert estimator.getFeatureIndex() == 3 and not estimator.getIsotonic()
+    _assert_native_params_match(estimator)
+    with pytest.raises(TypeError, match='Invalid default param value given for param "isotonic"'):
+        estimator._setDefault(featureIndex=4, isotonic=object())
+    _assert_native_params_match(estimator)
+    source = IsotonicRegression()._setDefault(featureIndex=2)
+    for target in (IsotonicRegression(), IsotonicRegressionModel()):
+        assert source._copyValues(target) is target
+        assert target.getFeatureIndex() == 2 and not target.isSet(target.featureIndex)
+        _assert_native_params_match(target)
+    model = IsotonicRegressionModel().setFeatureIndex(1).setPredictionCol("predicted")
+    _assert_native_params_match(model)
+    model.setFeaturesCol(None)
+    _assert_native_params_match(model)
+    estimator._paramMap[estimator.featureIndex] = 0
+    assert _pyspark._ml_params(estimator)[0]["featureIndex"] == 3
+    estimator.write()
+    _assert_native_params_match(estimator)
+
+
+def test_isotonic_subclass_fit_dispatch_and_native_default_cycles():
+    import gc
+    import weakref
+
+    calls = []
+    dataset = object()
+
+    class RecordingEstimator(IsotonicRegression):
+        def _fit(self, frame):
+            assert frame is dataset
+            _assert_native_params_match(self)
+            calls.append((type(self), self.uid, self.getFeatureIndex()))
+            return self.getFeatureIndex()
+
+    estimator = RecordingEstimator(featureIndex=0)
+    assert estimator.fit.__func__ is Estimator.fit
+    assert estimator.fit(dataset, {estimator.featureIndex: 1}) == 1
+    assert estimator.fit(dataset, [{estimator.featureIndex: 2}, {estimator.featureIndex: 3}]) == [2, 3]
+    assert [index for _, _, index in calls] == [1, 2, 3]
+    assert all(cls is RecordingEstimator and uid == estimator.uid for cls, uid, _ in calls)
+    assert estimator.getFeatureIndex() == 0
+    _assert_native_params_match(estimator)
+    cyclic = IsotonicRegression()
+    cyclic.featureIndex.typeConverter = lambda value: value
+    cyclic._setDefault(featureIndex=cyclic)
+    reference = weakref.ref(cyclic)
+    del cyclic
+    gc.collect()
+    assert reference() is None

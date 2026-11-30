@@ -678,6 +678,13 @@ def _native_and_pysparks_classes():
         ours = importlib.import_module(f"pyspark.ml.connect.{module}")
         for name in getattr(reference, "__all__", ["Pipeline", "PipelineModel"]):
             public, pysparks = getattr(ours, name, None), getattr(reference, name)
+            native = getattr(native_module(), name, None)
+            if public is pysparks and isinstance(native, type) and issubclass(public, native):
+                # Migrated standard and compatibility imports alias the same public class.
+                # Its retained upstream base still provides an independent reference.
+                pysparks = next(
+                    base for base in public.__bases__ if base.__name__ == name and base is not native
+                )
             if isinstance(public, type) and public is not pysparks:
                 pairs.append((public, pysparks))
     return pairs
@@ -727,7 +734,11 @@ def test_the_getters_and_functions_of_every_native_class_are_of_pysparks_functio
     if native_module() is None:
         pytest.skip("of this client's native classes")
     compared = 0
-    for public, pysparks in _native_and_pysparks_classes():
+    pairs = _native_and_pysparks_classes()
+    assert {"LogisticRegression", "FMRegressor", "IsotonicRegression", "IsotonicRegressionModel"} <= {
+        public.__name__ for public, _ in pairs
+    }
+    for public, pysparks in pairs:
         for name in dir(pysparks):
             theirs = inspect.getattr_static(pysparks, name)
             ours = inspect.getattr_static(public, name)
