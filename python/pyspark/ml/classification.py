@@ -48,6 +48,8 @@ def _load_classification():
     SourceFileLoader(__name__, str(source)).exec_module(module)
     reference = SimpleNamespace(**vars(module))
     names = (
+        "GBTClassifier",
+        "GBTClassificationModel",
         "RandomForestClassifier",
         "RandomForestClassificationModel",
         "RandomForestClassificationSummary",
@@ -71,6 +73,7 @@ def _load_classification():
     publish(
         native, reference, public_module=__name__,
         eager_params=(
+            "GBTClassifier", "GBTClassificationModel",
             "RandomForestClassifier", "RandomForestClassificationModel",
             "DecisionTreeClassifier", "DecisionTreeClassificationModel",
             "LogisticRegression", "LogisticRegressionModel", "LinearSVC", "LinearSVCModel",

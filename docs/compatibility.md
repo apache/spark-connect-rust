@@ -1886,11 +1886,12 @@ setters/getters cover all 22 PySpark constructor parameters, plus probability/ra
 prediction column names and class thresholds. Unset parameters use Spark's defaults.
 A seed controls split-candidate row sampling, subsampling and feature sampling.
 
-The Python binding is available as `pyspark.ml.connect.classification.GBTClassifier`
-and `pyspark.ml.connect.GBTClassifier`. Its keyword-only constructor mirrors PySpark.
-Probability/raw prediction column names and thresholds are set through
-`setProbabilityCol`, `setRawPredictionCol` and `setThresholds`. `validationTol` is a
-constructor argument; PySpark does not provide a Python setter for it.
+The standard `pyspark.ml.classification.GBTClassifier` and `GBTClassificationModel`
+delegate fit, transform, per-iteration evaluation, tree access and persistence to
+Rust. Python setters update native parameters immediately, including `setStepSize`,
+`setValidationIndicatorCol` and `setThresholds`. Set `validationTol` in the constructor
+or through `setParams`. The compatibility module `pyspark.ml.connect.classification`
+re-exports both classes. The estimator is also available from `pyspark.ml.connect`.
 
 `maxIter` limits boosting iterations, and `stepSize` scales each tree after the
 first. With `validationIndicatorCol`, false rows train the trees and true rows
@@ -1902,11 +1903,9 @@ fitting session until the last owner is dropped. The Rust model has the typed
 accessors of PySpark's `GBTClassificationModel`: `trees` (regression tree models),
 `tree_weights`, `get_num_trees`, `total_num_nodes`, `feature_importances`,
 `to_debug_string`, `predict`, `predict_leaf`, `predict_raw`, `predict_probability`,
-`evaluate_each_iteration(&df)` and the supported-value lists. It has `load`, and
-`write().save(path)`. Unlike PySpark, the fit does not fetch the trees up front; they
-are fetched when asked. In Python, `GBTClassifier` and its `GBTClassificationModel` follow the full API of
-`pyspark.ml` (see "Native ML classes of the full pyspark.ml API"); as PySpark's, its fit reads
-the trees right after the Fit.
+`evaluate_each_iteration(&df)` and the supported-value lists. Use `load` and
+`write().save(path)` for persistence. The Rust API fetches the trees on demand.
+The Python API reads and caches the regression trees during `fit`, matching PySpark.
 
 ## Native DecisionTreeRegressor
 

@@ -27,6 +27,8 @@ from pyspark.ml.classification import ClassificationModel as ClassificationModel
 from pyspark.ml.classification import Classifier as Classifier
 from pyspark.ml.classification import DecisionTreeClassificationModel as DecisionTreeClassificationModel
 from pyspark.ml.classification import DecisionTreeClassifier as DecisionTreeClassifier
+from pyspark.ml.classification import GBTClassificationModel as GBTClassificationModel
+from pyspark.ml.classification import GBTClassifier as GBTClassifier
 from pyspark.ml.classification import LinearSVC as LinearSVC
 from pyspark.ml.classification import LinearSVCModel as LinearSVCModel
 from pyspark.ml.classification import LinearSVCSummary as LinearSVCSummary
@@ -122,114 +124,6 @@ class FMClassifier(_pysparks.FMClassifier):
     DenseMatrix(1, 2, [0.0163, -0.0051], 1)
     >>> model.transform(test0).take(1) == model2.transform(test0).take(1)
     True
-    """
-class GBTClassificationModel(_pysparks.GBTClassificationModel):
-    """Model fitted by GBTClassifier.
-
-    .. versionadded:: 1.4.0
-    """
-class GBTClassifier(_pysparks.GBTClassifier):
-    """`Gradient-Boosted Trees (GBTs) <http://en.wikipedia.org/wiki/Gradient_boosting>`_
-    learning algorithm for classification.
-    It supports binary labels, as well as both continuous and categorical features.
-
-    .. versionadded:: 1.4.0
-
-    Notes
-    -----
-    Multiclass labels are not currently supported.
-
-    The implementation is based upon: J.H. Friedman. "Stochastic Gradient Boosting." 1999.
-
-    Gradient Boosting vs. TreeBoost:
-
-    - This implementation is for Stochastic Gradient Boosting, not for TreeBoost.
-    - Both algorithms learn tree ensembles by minimizing loss functions.
-    - TreeBoost (Friedman, 1999) additionally modifies the outputs at tree leaf nodes
-      based on the loss function, whereas the original gradient boosting method does not.
-    - We expect to implement TreeBoost in the future:
-      `SPARK-4240 <https://issues.apache.org/jira/browse/SPARK-4240>`_
-
-    Examples
-    --------
-    >>> from numpy import allclose
-    >>> from pyspark.ml.linalg import Vectors
-    >>> from pyspark.ml.feature import StringIndexer
-    >>> df = spark.createDataFrame([
-    ...     (1.0, Vectors.dense(1.0)),
-    ...     (0.0, Vectors.sparse(1, [], []))], ["label", "features"])
-    >>> stringIndexer = StringIndexer(inputCol="label", outputCol="indexed")
-    >>> si_model = stringIndexer.fit(df)
-    >>> td = si_model.transform(df)
-    >>> gbt = GBTClassifier(maxIter=5, maxDepth=2, labelCol="indexed", seed=42,
-    ...     leafCol="leafId")
-    >>> gbt.setMaxIter(5)
-    GBTClassifier...
-    >>> gbt.setMinWeightFractionPerNode(0.049)
-    GBTClassifier...
-    >>> gbt.getMaxIter()
-    5
-    >>> gbt.getFeatureSubsetStrategy()
-    'all'
-    >>> model = gbt.fit(td)
-    >>> model.getLabelCol()
-    'indexed'
-    >>> model.setFeaturesCol("features")
-    GBTClassificationModel...
-    >>> model.setThresholds([0.3, 0.7])
-    GBTClassificationModel...
-    >>> model.getThresholds()
-    [0.3, 0.7]
-    >>> model.featureImportances
-    SparseVector(1, {0: 1.0})
-    >>> allclose(model.treeWeights, [1.0, 0.1, 0.1, 0.1, 0.1])
-    True
-    >>> test0 = spark.createDataFrame([(Vectors.dense(-1.0),)], ["features"])
-    >>> model.predict(test0.head().features)
-    0.0
-    >>> model.predictRaw(test0.head().features)
-    DenseVector([1.1697, -1.1697])
-    >>> model.predictProbability(test0.head().features)
-    DenseVector([0.9121, 0.0879])
-    >>> result = model.transform(test0).head()
-    >>> result.prediction
-    0.0
-    >>> result.leafId
-    DenseVector([0.0, 0.0, 0.0, 0.0, 0.0])
-    >>> test1 = spark.createDataFrame([(Vectors.sparse(1, [0], [1.0]),)], ["features"])
-    >>> model.transform(test1).head().prediction
-    1.0
-    >>> model.totalNumNodes
-    15
-    >>> print(model.toDebugString)
-    GBTClassificationModel...numTrees=5...
-    >>> gbtc_path = temp_path + "gbtc"
-    >>> gbt.save(gbtc_path)
-    >>> gbt2 = GBTClassifier.load(gbtc_path)
-    >>> gbt2.getMaxDepth()
-    2
-    >>> model_path = temp_path + "gbtc_model"
-    >>> model.save(model_path)
-    >>> model2 = GBTClassificationModel.load(model_path)
-    >>> model.featureImportances == model2.featureImportances
-    True
-    >>> model.treeWeights == model2.treeWeights
-    True
-    >>> model.transform(test0).take(1) == model2.transform(test0).take(1)
-    True
-    >>> model.trees
-    [DecisionTreeRegressionModel...depth=..., DecisionTreeRegressionModel...]
-    >>> validation = spark.createDataFrame([(0.0, Vectors.dense(-1.0),)],
-    ...              ["indexed", "features"])
-    >>> model.evaluateEachIteration(validation)
-    [0.25..., 0.23..., 0.21..., 0.19..., 0.18...]
-    >>> model.numClasses
-    2
-    >>> gbt = gbt.setValidationIndicatorCol("validationIndicator")
-    >>> gbt.getValidationIndicatorCol()
-    'validationIndicator'
-    >>> gbt.getValidationTol()
-    0.01
     """
 class MultilayerPerceptronClassificationModel(_pysparks.MultilayerPerceptronClassificationModel):
     """Model fitted by MultilayerPerceptronClassifier.

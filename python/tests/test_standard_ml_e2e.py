@@ -1023,12 +1023,16 @@ def test_random_forest_weighted_predictions_trees_and_persistence(
     ("regression", "RandomForestRegressor", {"numTrees": 2, "bootstrap": False}, 2),
     ("regression", "GBTRegressor", {"maxIter": 1}, 1),
     ("classification", "RandomForestClassifier", {"numTrees": 2, "bootstrap": False}, 2),
+    ("classification", "GBTClassifier", {"maxIter": 1}, 1),
 ])
 def test_live_ensemble_without_optional_python_dependencies(session, tmp_path, module, name, kwargs, num_trees):
     from _standard_ml_cases import without_optional_dependencies
 
     model_cls = name.replace("Regressor", "RegressionModel").replace("Classifier", "ClassificationModel")
-    tree_model_cls = "DecisionTree" + module.capitalize() + "Model"
+    # GBT fits regression trees to the gradients even for classification.
+    tree_model_cls = (
+        "DecisionTreeClassificationModel" if name == "RandomForestClassifier" else "DecisionTreeRegressionModel"
+    )
     without_optional_dependencies(f"""
 import os
 from pyspark import _pyspark
@@ -1039,7 +1043,7 @@ from pyspark.ml.{module} import {name}, {model_cls}
 spark = SparkSession.builder.remote(os.environ["SPARK_REMOTE"]).getOrCreate()
 try:
     data = spark.createDataFrame([
-        (0.0, Vectors.sparse(1, [], [])), (2.0, Vectors.dense([1.0])),
+        (0.0, Vectors.sparse(1, [], [])), (1.0, Vectors.dense([1.0])),
     ], ["label", "features"])
     model = {name}(
         maxDepth=1, seed=7, leafCol="leaves", **{kwargs!r},
@@ -1048,13 +1052,13 @@ try:
     assert model.getNumTrees == {num_trees} and model.totalNumNodes == 3 * {num_trees}
     assert all(isinstance(tree, _pyspark.{tree_model_cls}) for tree in model.trees)
     assert list(model.featureImportances) == [1.0]
-    assert model.predict(Vectors.dense([1.0])) == 2.0
+    assert model.predict(Vectors.dense([1.0])) == 1.0
     assert list(model.predictLeaf(Vectors.dense([1.0]))) == [1.0] * {num_trees}
     path = {str(tmp_path / "dependency-free-ensemble")!r}
     model.save(path)
     restored = {model_cls}.load(path)
     rows = restored.transform(data).select("prediction", "leaves").collect()
-    assert [row.prediction for row in rows] == [0.0, 2.0]
+    assert [row.prediction for row in rows] == [0.0, 1.0]
     assert [list(row.leaves) for row in rows] == [[0.0] * {num_trees}, [1.0] * {num_trees}]
 finally:
     spark.stop()
@@ -1236,6 +1240,54 @@ def test_random_forest_classifier_summaries_and_persistence(
     assert not restored.hasSummary and restored.getThresholds() == thresholds
     assert type(restored.evaluate(data)) is evaluation_cls
     pending = restored.transform(data).select("prediction")
+    del restored
+    gc.collect()
+    assert [row.prediction for row in pending.collect()] == [1.0] * 4
+
+
+def test_gbt_classifier_weighted_iterations_and_validation(session, tmp_path, native_operations_only):
+    from pyspark.ml.classification import GBTClassificationModel, GBTClassifier
+    from pyspark.ml.regression import DecisionTreeRegressionModel
+
+    left = Vectors.sparse(2, [1], [5.0])
+    right = Vectors.dense([1.0, 5.0])
+    data = session.createDataFrame([
+        (0.0, left, 3.0, False), (1.0, left, 1.0, False),
+        (0.0, right, 1.0, False), (1.0, right, 3.0, False),
+        (1.0, left, 1.0, True), (0.0, right, 1.0, True),
+    ], ["label", "features", "weight", "validation"]).coalesce(1)
+    train = data.filter("not validation")
+    estimator = GBTClassifier(maxDepth=1, maxIter=3, stepSize=0.25, weightCol="weight", seed=7)
+    model = estimator.fit(train)
+    assert type(model) is GBTClassificationModel and model.uid == estimator.uid
+    assert model.treeWeights == [1.0, 0.25, 0.25]
+    assert all(type(tree) is DecisionTreeRegressionModel for tree in model.trees)
+    # Spark 4.3.0 reference values on the weighted training rows and opposite held-out labels.
+    losses = [1.1265233750, 1.1253687725, 1.1249371976]
+    assert model.evaluateEachIteration(train) == pytest.approx(losses)
+    assert model.evaluateEachIteration(data.filter("validation")) == pytest.approx([
+        2.6265233750, 2.6821930367, 2.7164375838,
+    ])
+    assert list(model.predictRaw(left)) == pytest.approx([0.5305001287, -0.5305001287])
+    assert list(model.predictProbability(left)) == pytest.approx([0.7428816494, 0.2571183506])
+    assert list(model.predictLeaf(right)) == [1.0, 1.0, 1.0]
+
+    estimator_path = str(tmp_path / "gbt-estimator")
+    estimator.save(estimator_path)
+    loaded = GBTClassifier.load(estimator_path)
+    early = loaded.fit(data, {loaded.validationIndicatorCol: "validation"})
+    assert early.getNumTrees == 1 and early.evaluateEachIteration(train) == pytest.approx(losses[:1])
+    assert not loaded.isSet(loaded.validationIndicatorCol)
+
+    copied = model.copy({model.thresholds: [1.0, 0.1]})
+    assert copied.trees is model.trees and not model.isSet(model.thresholds)
+    assert copied.predict(left) == 0.0
+    path = str(tmp_path / "gbt-model")
+    copied.save(path)
+    restored = GBTClassificationModel.load(path)
+    assert restored.uid == model.uid and restored.getThresholds() == [1.0, 0.1]
+    assert restored.evaluateEachIteration(train) == pytest.approx(losses)
+    pending = restored.transform(train).select("prediction")
     del restored
     gc.collect()
     assert [row.prediction for row in pending.collect()] == [1.0] * 4

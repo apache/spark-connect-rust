@@ -13,6 +13,8 @@ from pyspark.ml import Estimator
 from pyspark.ml.classification import (
     DecisionTreeClassificationModel,
     DecisionTreeClassifier,
+    GBTClassificationModel,
+    GBTClassifier,
     LinearSVC,
     LinearSVCModel,
     LogisticRegression,
@@ -40,7 +42,8 @@ from pyspark.ml.regression import (
 )
 
 _TREE_ESTIMATORS = (
-    DecisionTreeClassifier, DecisionTreeRegressor, RandomForestClassifier, RandomForestRegressor, GBTRegressor,
+    DecisionTreeClassifier, DecisionTreeRegressor, RandomForestClassifier, RandomForestRegressor,
+    GBTClassifier, GBTRegressor,
 )
 
 
@@ -283,13 +286,15 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         DecisionTreeClassifier, DecisionTreeClassificationModel,
         RandomForestClassifier, RandomForestClassificationModel,
         RandomForestRegressor, RandomForestRegressionModel,
-        GBTRegressor, GBTRegressionModel,
+        GBTClassifier, GBTClassificationModel, GBTRegressor, GBTRegressionModel,
     ],
 )
 def test_copies_and_restored_state_have_current_native_params(cls):
     instance = cls().setPredictionCol("predicted")
     instance._setDefault(predictionCol="default_prediction")
-    if cls in (RandomForestClassificationModel, RandomForestRegressionModel, GBTRegressionModel):
+    if cls in (
+        RandomForestClassificationModel, RandomForestRegressionModel, GBTClassificationModel, GBTRegressionModel,
+    ):
         # PySpark's Params.copy reads the cached trees while enumerating params, which
         # raises for a model with no server object. Fitted ensemble copies are covered live.
         with pytest.raises(AssertionError):
@@ -673,10 +678,13 @@ def test_random_forest_parameter_mutations_update_native_state(forest_cls):
     assert estimator.supportedFeatureSubsetStrategies == ["auto", "all", "onethird", "sqrt", "log2"]
 
 
-def test_gbt_mutations_sync_boosting_and_validation_params():
-    estimator = GBTRegressor(maxIter=3, stepSize=0.25, lossType="absolute")
+@pytest.mark.parametrize(("gbt_cls", "loss", "updated_loss"), [
+    (GBTRegressor, "absolute", "squared"), (GBTClassifier, "logistic", "logistic"),
+])
+def test_gbt_mutations_sync_boosting_and_validation_params(gbt_cls, loss, updated_loss):
+    estimator = gbt_cls(maxIter=3, stepSize=0.25, lossType=loss)
     _assert_native_params_match(estimator)
-    assert estimator.setStepSize(0.5).setLossType("squared").setMaxIter(4) is estimator
+    assert estimator.setStepSize(0.5).setLossType(updated_loss).setMaxIter(4) is estimator
     _assert_native_params_match(estimator)
     estimator.setValidationIndicatorCol("validation").setParams(validationTol=0.05)
     _assert_native_params_match(estimator)
