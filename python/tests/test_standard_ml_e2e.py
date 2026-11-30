@@ -812,14 +812,20 @@ def test_decision_tree_weighted_predictions_leaves_and_persistence(
     assert loaded.getWeightCol() == "weight" and loaded.getSeed() == 7
 
 
-@pytest.mark.parametrize("name", ["DecisionTreeRegressor", "RandomForestRegressor"])
+_TREE_ESTIMATORS = [
+    ("DecisionTreeRegressor", {}),
+    ("RandomForestRegressor", {"numTrees": 2, "bootstrap": False}),
+    ("GBTRegressor", {"maxIter": 2}),
+]
+
+
+@pytest.mark.parametrize(("name", "params"), _TREE_ESTIMATORS)
 @pytest.mark.parametrize("shallow", [False, True])
-def test_tree_model_copy_releases_native_cache(decision_tree_frame, shallow, name):
+def test_tree_model_copy_releases_native_cache(decision_tree_frame, shallow, name, params):
     import copy
 
     from pyspark.ml import regression
 
-    params = {"numTrees": 2, "bootstrap": False} if name == "RandomForestRegressor" else {}
     model = getattr(regression, name)(maxDepth=1, seed=7, **params).fit(decision_tree_frame)
     reference = model._java_obj
     assert reference._ref_count == 1
@@ -834,8 +840,8 @@ def test_tree_model_copy_releases_native_cache(decision_tree_frame, shallow, nam
     assert reference.ref_id not in {json.loads(item)["id"] for item in client._get_ml_cache_info()}
 
 
-@pytest.mark.parametrize("name", ["DecisionTreeRegressor", "RandomForestRegressor"])
-def test_tree_pipeline_tuning_and_subclass(session, decision_tree_frame, tmp_path, name):
+@pytest.mark.parametrize(("name", "params"), _TREE_ESTIMATORS)
+def test_tree_pipeline_tuning_and_subclass(session, decision_tree_frame, tmp_path, name, params):
     from pyspark import _pyspark
     from pyspark.ml import Pipeline, PipelineModel, regression
     from pyspark.ml.evaluation import RegressionEvaluator
@@ -845,7 +851,6 @@ def test_tree_pipeline_tuning_and_subclass(session, decision_tree_frame, tmp_pat
     calls = []
     estimator_cls = getattr(regression, name)
     model_cls = getattr(regression, name.replace("Regressor", "RegressionModel"))
-    params = {"numTrees": 2, "bootstrap": False} if name == "RandomForestRegressor" else {}
 
     class RecordingEstimator(estimator_cls):
         def _fit(self, dataset):
@@ -870,8 +875,11 @@ def test_tree_pipeline_tuning_and_subclass(session, decision_tree_frame, tmp_pat
     model = validator.fit(data)
     assert isinstance(model.bestModel.stages[-1], getattr(_pyspark, model_cls.__name__))
     best = model.bestModel.stages[-1]
-    trees = best.trees if name == "RandomForestRegressor" else [best]
-    assert all(tree.depth == 1 for tree in trees)
+    trees = [best] if name == "DecisionTreeRegressor" else best.trees
+    # Further boosting iterations can fit a stump once the first tree predicts exactly.
+    assert trees[0].depth == 1
+    if name == "RandomForestRegressor":
+        assert all(tree.depth == 1 for tree in trees)
     assert model.avgMetrics == pytest.approx([5.0, 0.0])
     expected = [0.0, 10.0, 0.0, 10.0]
     assert [row.prediction for row in model.transform(data).select("prediction").collect()] == expected
@@ -1005,36 +1013,93 @@ def test_random_forest_weighted_predictions_trees_and_persistence(
     assert loaded.getSeed() == 7
 
 
-def test_live_random_forest_without_optional_python_dependencies(session, tmp_path):
+@pytest.mark.parametrize(("name", "kwargs", "num_trees"), [
+    ("RandomForestRegressor", {"numTrees": 2, "bootstrap": False}, 2),
+    ("GBTRegressor", {"maxIter": 1}, 1),
+])
+def test_live_ensemble_without_optional_python_dependencies(session, tmp_path, name, kwargs, num_trees):
     from _standard_ml_cases import without_optional_dependencies
 
+    model_cls = name.replace("Regressor", "RegressionModel")
     without_optional_dependencies(f"""
 import os
 from pyspark import _pyspark
 from pyspark.sql import SparkSession
 from pyspark.ml.linalg import Vectors
-from pyspark.ml.regression import RandomForestRegressor, RandomForestRegressionModel
+from pyspark.ml.regression import {name}, {model_cls}
 
 spark = SparkSession.builder.remote(os.environ["SPARK_REMOTE"]).getOrCreate()
 try:
     data = spark.createDataFrame([
         (0.0, Vectors.sparse(1, [], [])), (2.0, Vectors.dense([1.0])),
     ], ["label", "features"])
-    model = RandomForestRegressor(
-        numTrees=2, maxDepth=1, seed=7, bootstrap=False, leafCol="leaves",
+    model = {name}(
+        maxDepth=1, seed=7, leafCol="leaves", **{kwargs!r},
     ).fit(data)
-    assert isinstance(model, _pyspark.RandomForestRegressionModel)
-    assert model.getNumTrees == 2 and model.totalNumNodes == 6
+    assert isinstance(model, _pyspark.{model_cls})
+    assert model.getNumTrees == {num_trees} and model.totalNumNodes == 3 * {num_trees}
     assert all(isinstance(tree, _pyspark.DecisionTreeRegressionModel) for tree in model.trees)
     assert list(model.featureImportances) == [1.0]
     assert model.predict(Vectors.dense([1.0])) == 2.0
-    assert list(model.predictLeaf(Vectors.dense([1.0]))) == [1.0, 1.0]
-    path = {str(tmp_path / "dependency-free-forest")!r}
+    assert list(model.predictLeaf(Vectors.dense([1.0]))) == [1.0] * {num_trees}
+    path = {str(tmp_path / "dependency-free-ensemble")!r}
     model.save(path)
-    restored = RandomForestRegressionModel.load(path)
+    restored = {model_cls}.load(path)
     rows = restored.transform(data).select("prediction", "leaves").collect()
     assert [row.prediction for row in rows] == [0.0, 2.0]
-    assert [list(row.leaves) for row in rows] == [[0.0, 0.0], [1.0, 1.0]]
+    assert [list(row.leaves) for row in rows] == [[0.0] * {num_trees}, [1.0] * {num_trees}]
 finally:
     spark.stop()
 """)
+
+
+def test_gbt_weighted_iterations_validation_and_persistence(session, tmp_path, native_operations_only):
+    from pyspark.ml.regression import DecisionTreeRegressionModel, GBTRegressionModel, GBTRegressor
+
+    # The held-out labels equal the first tree's predictions. Training more trees improves
+    # the training loss, while the validation set selects just the first tree.
+    rows = []
+    for x, (label, weight, validation_label) in enumerate([
+        (0.0, 1.0, 1.5), (2.0, 3.0, 1.5), (6.0, 3.0, 6.5), (8.0, 1.0, 6.5),
+    ]):
+        features = Vectors.dense([float(x)])
+        rows.extend([(label, features, weight, False), (validation_label, features, weight, True)])
+    frame = session.createDataFrame(rows, ["label", "features", "weight", "validation"]).coalesce(1)
+    train = frame.filter("not validation")
+    estimator = GBTRegressor(maxDepth=1, maxIter=3, stepSize=0.25, weightCol="weight", seed=7)
+    model = estimator.fit(train)
+    assert type(model) is GBTRegressionModel and model.uid == estimator.uid
+    assert model.treeWeights == [1.0, 0.25, 0.25]
+    assert model.getNumTrees == len(model.trees) == 3 and model.totalNumNodes == 9
+    assert all(type(tree) is DecisionTreeRegressionModel for tree in model.trees)
+    assert list(model.featureImportances) == [1.0]
+    # Spark 4.3.0 reference values, including the effect of weightCol on iteration losses.
+    squared = [0.75, 0.5089285714, 0.3010659621]
+    assert model.evaluateEachIteration(train, "squared") == pytest.approx(squared)
+    absolute = [0.75, 0.6428571429, 0.5433673469]
+    assert model.evaluateEachIteration(train, "absolute") == pytest.approx(absolute)
+    model.setPredictionCol("estimate").setLeafCol("leaves")
+    predictions = model.transform(train).orderBy("label").select("estimate", "leaves").collect()
+    expected = [0.6505102041, 1.5076530612, 6.5076530612, 7.3035714286]
+    assert [r.estimate for r in predictions] == pytest.approx(expected)
+    assert [list(r.leaves) for r in predictions] == [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 1, 1]]
+    assert model.predict(Vectors.sparse(1, [], [])) == pytest.approx(predictions[0].estimate)
+    assert list(model.predictLeaf(Vectors.dense([3.0]))) == [1.0] * 3
+
+    estimator_path = str(tmp_path / "gbt-estimator")
+    estimator.save(estimator_path)
+    loaded = GBTRegressor.load(estimator_path)
+    assert type(loaded) is GBTRegressor and loaded.uid == estimator.uid
+    early = loaded.fit(frame, {loaded.validationIndicatorCol: "validation"})
+    assert early.getNumTrees == 1
+    assert early.evaluateEachIteration(train, "squared") == pytest.approx(squared[:1])
+    assert not loaded.isSet(loaded.validationIndicatorCol)
+    path = str(tmp_path / "gbt-model")
+    model.save(path)
+    restored = GBTRegressionModel.load(path)
+    assert type(restored) is GBTRegressionModel and restored.uid == model.uid
+    assert restored.evaluateEachIteration(train, "squared") == pytest.approx(squared)
+    pending = restored.transform(train).orderBy("label").select("estimate", "leaves")
+    del restored
+    gc.collect()
+    assert pending.collect() == predictions

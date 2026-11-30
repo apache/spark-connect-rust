@@ -18,13 +18,14 @@
 # pyspark.ml.regression of Apache Spark v4.3.0:
 # do not edit. Type checkers read this stub instead of the module of the drop-in.
 
-import pyspark.ml.regression as _pysparks
 from pyspark.ml.regression import AFTSurvivalRegression as AFTSurvivalRegression
 from pyspark.ml.regression import AFTSurvivalRegressionModel as AFTSurvivalRegressionModel
 from pyspark.ml.regression import DecisionTreeRegressionModel as DecisionTreeRegressionModel
 from pyspark.ml.regression import DecisionTreeRegressor as DecisionTreeRegressor
 from pyspark.ml.regression import FMRegressionModel as FMRegressionModel
 from pyspark.ml.regression import FMRegressor as FMRegressor
+from pyspark.ml.regression import GBTRegressionModel as GBTRegressionModel
+from pyspark.ml.regression import GBTRegressor as GBTRegressor
 from pyspark.ml.regression import GeneralizedLinearRegression as GeneralizedLinearRegression
 from pyspark.ml.regression import GeneralizedLinearRegressionModel as GeneralizedLinearRegressionModel
 from pyspark.ml.regression import GeneralizedLinearRegressionSummary as GeneralizedLinearRegressionSummary
@@ -41,80 +42,3 @@ from pyspark.ml.regression import RegressionModel as RegressionModel
 from pyspark.ml.regression import Regressor as Regressor
 
 __all__ = ['AFTSurvivalRegression', 'AFTSurvivalRegressionModel', 'DecisionTreeRegressor', 'DecisionTreeRegressionModel', 'GBTRegressor', 'GBTRegressionModel', 'GeneralizedLinearRegression', 'GeneralizedLinearRegressionModel', 'GeneralizedLinearRegressionSummary', 'GeneralizedLinearRegressionTrainingSummary', 'IsotonicRegression', 'IsotonicRegressionModel', 'LinearRegression', 'LinearRegressionModel', 'LinearRegressionSummary', 'LinearRegressionTrainingSummary', 'RandomForestRegressor', 'RandomForestRegressionModel', 'FMRegressor', 'FMRegressionModel']
-
-class GBTRegressionModel(_pysparks.GBTRegressionModel):
-    """Model fitted by :class:`GBTRegressor`.
-
-    .. versionadded:: 1.4.0
-    """
-class GBTRegressor(_pysparks.GBTRegressor):
-    """`Gradient-Boosted Trees (GBTs) <http://en.wikipedia.org/wiki/Gradient_boosting>`_
-    learning algorithm for regression.
-    It supports both continuous and categorical features.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> from numpy import allclose
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([
-    ...     (1.0, Vectors.dense(1.0)),
-    ...     (0.0, Vectors.sparse(1, [], []))], ["label", "features"])
-    >>> gbt = GBTRegressor(maxDepth=2, seed=42, leafCol="leafId")
-    >>> gbt.setMaxIter(5)
-    GBTRegressor...
-    >>> gbt.setMinWeightFractionPerNode(0.049)
-    GBTRegressor...
-    >>> gbt.getMaxIter()
-    5
-    >>> print(gbt.getImpurity())
-    variance
-    >>> print(gbt.getFeatureSubsetStrategy())
-    all
-    >>> model = gbt.fit(df)
-    >>> model.featureImportances
-    SparseVector(1, {0: 1.0})
-    >>> model.numFeatures
-    1
-    >>> allclose(model.treeWeights, [1.0, 0.1, 0.1, 0.1, 0.1])
-    True
-    >>> test0 = spark.createDataFrame([(Vectors.dense(-1.0),)], ["features"])
-    >>> model.predict(test0.head().features)
-    0.0
-    >>> model.predictLeaf(test0.head().features)
-    DenseVector([0.0, 0.0, 0.0, 0.0, 0.0])
-    >>> result = model.transform(test0).head()
-    >>> result.prediction
-    0.0
-    >>> result.leafId
-    DenseVector([0.0, 0.0, 0.0, 0.0, 0.0])
-    >>> test1 = spark.createDataFrame([(Vectors.sparse(1, [0], [1.0]),)], ["features"])
-    >>> model.transform(test1).head().prediction
-    1.0
-    >>> gbtr_path = temp_path + "gbtr"
-    >>> gbt.save(gbtr_path)
-    >>> gbt2 = GBTRegressor.load(gbtr_path)
-    >>> gbt2.getMaxDepth()
-    2
-    >>> model_path = temp_path + "gbtr_model"
-    >>> model.save(model_path)
-    >>> model2 = GBTRegressionModel.load(model_path)
-    >>> model.featureImportances == model2.featureImportances
-    True
-    >>> model.treeWeights == model2.treeWeights
-    True
-    >>> model.transform(test0).take(1) == model2.transform(test0).take(1)
-    True
-    >>> model.trees
-    [DecisionTreeRegressionModel...depth=..., DecisionTreeRegressionModel...]
-    >>> validation = spark.createDataFrame([(0.0, Vectors.dense(-1.0))],
-    ...              ["label", "features"])
-    >>> model.evaluateEachIteration(validation, "squared")
-    [0.0, 0.0, 0.0, 0.0, 0.0]
-    >>> gbt = gbt.setValidationIndicatorCol("validationIndicator")
-    >>> gbt.getValidationIndicatorCol()
-    'validationIndicator'
-    >>> gbt.getValidationTol()
-    0.01
-    """

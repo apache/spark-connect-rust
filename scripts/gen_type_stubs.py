@@ -2270,13 +2270,20 @@ def ml_connect_module(
             lines.append(f"from {aliases[stmt.value.value.id]} import {name} as {name}")
         else:
             raise GeneratorError(f"{where}: unexpected {type(stmt).__name__} statement")
-    if official is None or not natives:
-        raise GeneratorError(f"{module}: no native classes of a publish(globals(), <module>)")
-    official_tree = ast.parse((pyspark_src / source_path(pyspark_src, official)).read_text())
-    body = [f"import {official} as {_PUBLISHED}", *lines, ""]
+    if bool(natives) != (official is not None):
+        raise GeneratorError(
+            f"{module}: native imports and publish(globals(), <module>) must match"
+        )
+    body = lines
     if all_names is not None:
-        body += [f"__all__ = {all_names!r}", ""]
-    body += public_classes(official, official_tree, natives, docs)
+        body += ["", f"__all__ = {all_names!r}"]
+    if official is not None:
+        official_tree = ast.parse((pyspark_src / source_path(pyspark_src, official)).read_text())
+        body.insert(0, f"import {official} as {_PUBLISHED}")
+        body += ["", *public_classes(official, official_tree, natives, docs)]
+    else:
+        # A fully migrated compatibility module only re-exports the standard classes.
+        official = module.replace("pyspark.ml.connect.", "pyspark.ml.", 1)
     body = _with_module_doc(body, docs, module)
     header = HEADER_OF_DROPIN.format(source=relative.as_posix(), official=official, tag=tag)
     return relative.with_suffix(".pyi"), header + "\n" + "\n".join(body) + "\n"

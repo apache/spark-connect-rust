@@ -1858,8 +1858,10 @@ setters/getters cover all 22 PySpark constructor parameters. It supports squared
 and absolute loss, instance weights, row/feature sampling, learning rate,
 iteration limits and validation-set early stopping.
 
-The Python binding is available as `pyspark.ml.connect.regression.GBTRegressor`
-and `pyspark.ml.connect.GBTRegressor`. Its keyword-only signature and 21 named
+The standard `pyspark.ml.regression.GBTRegressor` and `GBTRegressionModel` delegate
+fit, transform, model access, and persistence to Rust. Parameter setters synchronize
+the native state eagerly. The `pyspark.ml.connect.regression` and `pyspark.ml.connect`
+imports refer to the same classes. The estimator's keyword-only signature and 21 named
 setters match PySpark. `validationTol` has no Python setter. The reference's
 signature advertises `validationTol=0.1`, but omitting it leaves the parameter
 unset and uses Spark's `0.01` default. This binding preserves that behavior;
