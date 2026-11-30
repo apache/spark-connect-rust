@@ -3,8 +3,6 @@
 from pyspark._pyspark import (
     BinaryRandomForestClassificationSummary,
     BinaryRandomForestClassificationTrainingSummary,
-    DecisionTreeClassificationModel,
-    DecisionTreeClassifier,
     FMClassificationModel,
     FMClassificationSummary,
     FMClassificationTrainingSummary,
@@ -32,6 +30,8 @@ from pyspark.ml.classification import (
     BinaryLogisticRegressionTrainingSummary,
     ClassificationModel,  # noqa: F401
     Classifier,  # noqa: F401
+    DecisionTreeClassificationModel,
+    DecisionTreeClassifier,
     LinearSVC,
     LinearSVCModel,
     LinearSVCSummary,

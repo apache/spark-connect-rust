@@ -23,6 +23,8 @@ from pyspark.ml.classification import BinaryLogisticRegressionSummary as BinaryL
 from pyspark.ml.classification import BinaryLogisticRegressionTrainingSummary as BinaryLogisticRegressionTrainingSummary
 from pyspark.ml.classification import ClassificationModel as ClassificationModel
 from pyspark.ml.classification import Classifier as Classifier
+from pyspark.ml.classification import DecisionTreeClassificationModel as DecisionTreeClassificationModel
+from pyspark.ml.classification import DecisionTreeClassifier as DecisionTreeClassifier
 from pyspark.ml.classification import LinearSVC as LinearSVC
 from pyspark.ml.classification import LinearSVCModel as LinearSVCModel
 from pyspark.ml.classification import LinearSVCSummary as LinearSVCSummary
@@ -59,90 +61,6 @@ class BinaryRandomForestClassificationTrainingSummary(BinaryRandomForestClassifi
     """BinaryRandomForestClassification training results for a given model.
 
     .. versionadded:: 3.1.0
-    """
-class DecisionTreeClassificationModel(_pysparks.DecisionTreeClassificationModel):
-    """Model fitted by DecisionTreeClassifier.
-
-    .. versionadded:: 1.4.0
-    """
-class DecisionTreeClassifier(_pysparks.DecisionTreeClassifier):
-    """`Decision tree <http://en.wikipedia.org/wiki/Decision_tree_learning>`_
-    learning algorithm for classification.
-    It supports both binary and multiclass labels, as well as both continuous and categorical
-    features.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> from pyspark.ml.feature import StringIndexer
-    >>> df = spark.createDataFrame([
-    ...     (1.0, Vectors.dense(1.0)),
-    ...     (0.0, Vectors.sparse(1, [], []))], ["label", "features"])
-    >>> stringIndexer = StringIndexer(inputCol="label", outputCol="indexed")
-    >>> si_model = stringIndexer.fit(df)
-    >>> td = si_model.transform(df)
-    >>> dt = DecisionTreeClassifier(maxDepth=2, labelCol="indexed", leafCol="leafId")
-    >>> model = dt.fit(td)
-    >>> model.getLabelCol()
-    'indexed'
-    >>> model.setFeaturesCol("features")
-    DecisionTreeClassificationModel...
-    >>> model.numNodes
-    3
-    >>> model.depth
-    1
-    >>> model.featureImportances
-    SparseVector(1, {0: 1.0})
-    >>> model.numFeatures
-    1
-    >>> model.numClasses
-    2
-    >>> print(model.toDebugString)
-    DecisionTreeClassificationModel...depth=1, numNodes=3...
-    >>> test0 = spark.createDataFrame([(Vectors.dense(-1.0),)], ["features"])
-    >>> model.predict(test0.head().features)
-    0.0
-    >>> model.predictRaw(test0.head().features)
-    DenseVector([1.0, 0.0])
-    >>> model.predictProbability(test0.head().features)
-    DenseVector([1.0, 0.0])
-    >>> result = model.transform(test0).head()
-    >>> result.prediction
-    0.0
-    >>> result.probability
-    DenseVector([1.0, 0.0])
-    >>> result.rawPrediction
-    DenseVector([1.0, 0.0])
-    >>> result.leafId
-    0.0
-    >>> test1 = spark.createDataFrame([(Vectors.sparse(1, [0], [1.0]),)], ["features"])
-    >>> model.transform(test1).head().prediction
-    1.0
-    >>> dtc_path = temp_path + "/dtc"
-    >>> dt.save(dtc_path)
-    >>> dt2 = DecisionTreeClassifier.load(dtc_path)
-    >>> dt2.getMaxDepth()
-    2
-    >>> model_path = temp_path + "/dtc_model"
-    >>> model.save(model_path)
-    >>> model2 = DecisionTreeClassificationModel.load(model_path)
-    >>> model.featureImportances == model2.featureImportances
-    True
-    >>> model.transform(test0).take(1) == model2.transform(test0).take(1)
-    True
-    >>> df3 = spark.createDataFrame([
-    ...     (1.0, 0.2, Vectors.dense(1.0)),
-    ...     (1.0, 0.8, Vectors.dense(1.0)),
-    ...     (0.0, 1.0, Vectors.sparse(1, [], []))], ["label", "weight", "features"])
-    >>> si3 = StringIndexer(inputCol="label", outputCol="indexed")
-    >>> si_model3 = si3.fit(df3)
-    >>> td3 = si_model3.transform(df3)
-    >>> dt3 = DecisionTreeClassifier(maxDepth=2, weightCol="weight", labelCol="indexed")
-    >>> model3 = dt3.fit(td3)
-    >>> print(model3.toDebugString)
-    DecisionTreeClassificationModel...depth=1, numNodes=3...
     """
 class FMClassificationModel(_pysparks.FMClassificationModel):
     """Model fitted by :class:`FMClassifier`.

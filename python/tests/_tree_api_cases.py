@@ -19,8 +19,8 @@ from _native_classes import native_class
 _PYSPARK_ML = "pyspark.ml.classification"
 CLASSES = {
     "DecisionTree": [
-        ("pyspark.ml.connect.classification", "DecisionTreeClassifier", _PYSPARK_ML),
-        ("pyspark.ml.connect.classification", "DecisionTreeClassificationModel", _PYSPARK_ML),
+        (_PYSPARK_ML, "DecisionTreeClassifier", _PYSPARK_ML),
+        (_PYSPARK_ML, "DecisionTreeClassificationModel", _PYSPARK_ML),
     ],
     "RandomForest": [
         ("pyspark.ml.connect.classification", "RandomForestClassifier", _PYSPARK_ML),
