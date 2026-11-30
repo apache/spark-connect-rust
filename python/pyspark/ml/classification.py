@@ -48,6 +48,10 @@ def _load_classification():
     SourceFileLoader(__name__, str(source)).exec_module(module)
     reference = SimpleNamespace(**vars(module))
     names = (
+        "MultilayerPerceptronClassifier",
+        "MultilayerPerceptronClassificationModel",
+        "MultilayerPerceptronClassificationSummary",
+        "MultilayerPerceptronClassificationTrainingSummary",
         "NaiveBayes",
         "NaiveBayesModel",
         "GBTClassifier",
@@ -75,6 +79,7 @@ def _load_classification():
     publish(
         native, reference, public_module=__name__,
         eager_params=(
+            "MultilayerPerceptronClassifier", "MultilayerPerceptronClassificationModel",
             "NaiveBayes", "NaiveBayesModel",
             "GBTClassifier", "GBTClassificationModel",
             "RandomForestClassifier", "RandomForestClassificationModel",

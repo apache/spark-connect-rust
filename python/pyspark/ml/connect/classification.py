@@ -5,10 +5,6 @@ from pyspark._pyspark import (
     FMClassificationSummary,
     FMClassificationTrainingSummary,
     FMClassifier,
-    MultilayerPerceptronClassificationModel,
-    MultilayerPerceptronClassificationSummary,
-    MultilayerPerceptronClassificationTrainingSummary,
-    MultilayerPerceptronClassifier,
     OneVsRest,
     OneVsRestModel,
 )
@@ -34,6 +30,10 @@ from pyspark.ml.classification import (
     LogisticRegressionModel,
     LogisticRegressionSummary,
     LogisticRegressionTrainingSummary,
+    MultilayerPerceptronClassificationModel,
+    MultilayerPerceptronClassificationSummary,
+    MultilayerPerceptronClassificationTrainingSummary,
+    MultilayerPerceptronClassifier,
     NaiveBayes,
     NaiveBayesModel,
     ProbabilisticClassificationModel,  # noqa: F401

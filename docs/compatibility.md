@@ -5067,11 +5067,12 @@ a fitted model, and `has_summary()` says whether one exists.
 `summary()` fails for a loaded model, as PySpark does. `evaluate(&df)` returns the summary of
 a DataFrame. The param accessors are generated from PySpark's param table.
 
-In Python, `MultilayerPerceptronClassifier`, its `MultilayerPerceptronClassificationModel`
-and their summaries follow the full API of `pyspark.ml` (see "Native ML classes of the full
-pyspark.ml API"): the Params API, `weights`, `numClasses`, `numFeatures`, `predict`,
-`predictRaw` and `predictProbability` of a vector, `summary()` (the training summary:
-`objectiveHistory` and `totalIterations`), `evaluate`, and save and load.
+The standard `pyspark.ml.classification.MultilayerPerceptronClassifier` and its
+model delegate fit, transform, point predictions, summaries, evaluation and
+persistence to Rust. Python setters update native parameters immediately,
+including layer sizes and initial weights. The compatibility module
+`pyspark.ml.connect.classification` re-exports the same estimator, model and two
+summary classes. The estimator is also available from `pyspark.ml.connect`.
 
 ## Native OneVsRest
 
