@@ -19,6 +19,8 @@ from pyspark.ml.classification import (
     LinearSVCModel,
     LogisticRegression,
     LogisticRegressionModel,
+    MultilayerPerceptronClassificationModel,
+    MultilayerPerceptronClassifier,
     NaiveBayes,
     NaiveBayesModel,
     RandomForestClassificationModel,
@@ -56,7 +58,7 @@ def _model_name(estimator_cls):
 
 @pytest.fixture(
     params=[
-        LogisticRegression, LinearSVC, LinearRegression,
+        LogisticRegression, LinearSVC, MultilayerPerceptronClassifier, LinearRegression,
         GeneralizedLinearRegression, AFTSurvivalRegression, FMRegressor,
     ],
     ids=lambda cls: cls.__name__,
@@ -107,7 +109,9 @@ for name in names:
         code = code.replace('"LogisticRegressionSummary",', "").replace(
             '"LogisticRegressionTrainingSummary",', "",
         )
-    code = code.replace("LogisticRegressionModel", _model_name(estimator_cls))
+    model_prefix = _model_name(estimator_cls).removesuffix("Model")
+    for suffix in ("Model", "Summary", "TrainingSummary"):
+        code = code.replace("LogisticRegression" + suffix, model_prefix + suffix)
     code = code.replace("LogisticRegression", estimator_cls.__name__)
     module = estimator_cls.__module__
     code = code.replace("classification", module.rsplit(".", 1)[1])
@@ -277,6 +281,7 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
 @pytest.mark.parametrize(
     "cls", [
         LogisticRegression, LogisticRegressionModel, LinearSVC, LinearSVCModel,
+        MultilayerPerceptronClassifier, MultilayerPerceptronClassificationModel,
         NaiveBayes, NaiveBayesModel, LinearRegression, LinearRegressionModel,
         GeneralizedLinearRegression, GeneralizedLinearRegressionModel,
         AFTSurvivalRegression, AFTSurvivalRegressionModel,
@@ -767,3 +772,23 @@ def test_naive_bayes_collects_cycles_in_native_defaults():
     del estimator
     gc.collect()
     assert reference() is None
+
+
+def test_perceptron_parameter_changes_update_native_layers_and_weights():
+    from pyspark.ml.linalg import Vectors
+
+    initial = Vectors.sparse(9, {0: 0.5, 8: -0.5})
+    estimator = MultilayerPerceptronClassifier(layers=[2, 3], initialWeights=initial)
+    _assert_native_params_match(estimator)
+    assert isinstance(_pyspark._ml_params(estimator)[0]["initialWeights"], type(initial))
+    estimator.setLayers([2, 2]).setInitialWeights(Vectors.dense([0.0] * 6))
+    estimator.setSolver("gd").setStepSize(0.2).setBlockSize(4)
+    estimator.setThresholds([0.5, 1.0])
+    _assert_native_params_match(estimator)
+    copied = estimator.copy({estimator.initialWeights: initial, estimator.layers: [2, 3]})
+    _assert_native_params_match(copied)
+    assert copied.getInitialWeights() == initial and estimator.getLayers() == [2, 2]
+    for instance in (estimator, MultilayerPerceptronClassificationModel()):
+        instance._setDefault(initialWeights=initial)
+        _assert_native_params_match(instance)
+        _assert_native_params_match(pickle.loads(pickle.dumps(instance)))

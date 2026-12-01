@@ -1331,3 +1331,62 @@ def test_naive_bayes_weighted_gaussian_model_and_persistence(session, tmp_path, 
     gc.collect()
     row = pending.first()
     assert row.prediction == 1.0 and list(row.probability) == pytest.approx(probabilities)
+
+
+def test_perceptron_weights_summaries_and_persistence(session, tmp_path, native_operations_only):
+    from pyspark.ml.classification import (
+        MultilayerPerceptronClassificationModel,
+        MultilayerPerceptronClassificationSummary,
+        MultilayerPerceptronClassificationTrainingSummary,
+        MultilayerPerceptronClassifier,
+    )
+    from pyspark.sql.functions import col
+
+    data = session.createDataFrame([
+        (0.0, Vectors.dense([-1.0, -1.0])),
+        (1.0, Vectors.sparse(2, {0: 1.0})),
+        (2.0, Vectors.sparse(2, {1: 1.0})),
+    ], ["label", "features"]).coalesce(1)
+    initial = Vectors.sparse(9, {0: -0.5, 1: 0.5, 3: -0.5, 5: 0.5})
+    estimator = MultilayerPerceptronClassifier(
+        layers=[2, 3], initialWeights=initial, maxIter=2, tol=0.0, seed=7,
+        solver="gd", blockSize=3, stepSize=0.2,
+    )
+    path = str(tmp_path / "mlp-estimator")
+    estimator.save(path)
+    loaded = MultilayerPerceptronClassifier.load(path)
+    assert loaded.uid == estimator.uid and loaded.getInitialWeights() == initial
+    model = loaded.fit(data)
+    assert type(model) is MultilayerPerceptronClassificationModel and model.uid == estimator.uid
+    assert (model.numFeatures, model.numClasses) == (2, 3)
+    # Spark 4.3.0 reference values after two gradient descent iterations.
+    assert list(model.weights) == pytest.approx([
+        -0.5640699451, 0.5846561806, -0.0205862355, -0.5640699451, -0.0205862355,
+        0.5846561806, -0.0085936933, 0.0042968466, 0.0042968466,
+    ])
+    point = Vectors.dense([1.0, 0.0])
+    assert model.predict(point) == 1.0
+    assert list(model.predictRaw(point)) == pytest.approx([-0.5726636383, 0.5889530272, -0.0162893889])
+    assert list(model.predictProbability(point)) == pytest.approx([0.1683662965, 0.5379462284, 0.2936874750])
+    assert model.hasSummary
+    training = model.summary()
+    assert type(training) is MultilayerPerceptronClassificationTrainingSummary
+    assert training.totalIterations == 2 and training.accuracy == 1.0
+    assert training.objectiveHistory == pytest.approx([0.5765068256, 0.5464731723, 0.5189975859])
+    relabeled = data.withColumn("label", (col("label") + 1.0) % 3.0)
+    evaluation = model.evaluate(relabeled)
+    assert type(evaluation) is MultilayerPerceptronClassificationSummary and evaluation.accuracy == 0.0
+
+    path = str(tmp_path / "mlp-model")
+    model.copy({model.thresholds: [1.0, 1.0, 0.1]}).save(path)
+    assert not model.isSet(model.thresholds)
+    restored = MultilayerPerceptronClassificationModel.load(path)
+    assert restored.uid == model.uid and restored.getThresholds() == [1.0, 1.0, 0.1]
+    assert not restored.hasSummary
+    with pytest.raises(RuntimeError, match="No training summary available"):
+        restored.summary()
+    assert type(restored.evaluate(data)) is MultilayerPerceptronClassificationSummary
+    pending = restored.transform(data).select("prediction")
+    del restored
+    gc.collect()
+    assert [row.prediction for row in pending.collect()] == [2.0] * 3

@@ -25,12 +25,12 @@ CLASSES = {
     ],
     "MultilayerPerceptronClassifier": [
         (
-            "pyspark.ml.connect.classification",
+            "pyspark.ml.classification",
             "MultilayerPerceptronClassifier",
             "pyspark.ml.classification",
         ),
         (
-            "pyspark.ml.connect.classification",
+            "pyspark.ml.classification",
             "MultilayerPerceptronClassificationModel",
             "pyspark.ml.classification",
         ),
@@ -795,8 +795,8 @@ def _one_vs_rest_fit_cases(rec, spark, df, base):
 
 def _one_vs_rest_plain_classifier_cases(rec, df, base):
     """OneVsRest with standard classification imports, a LogisticRegression subclass, and
-    invalid classifier values. Standard LogisticRegression can be native; the standard
-    MultilayerPerceptronClassifier still exercises the Python classifier fallback."""
+    invalid classifier values. The LogisticRegression subclass exercises Python fit dispatch;
+    the standard perceptron exercises the warning for unsupported instance weights."""
     import pyspark.ml.classification as classification
     from pyspark.sql import functions as F
 
