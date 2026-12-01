@@ -1598,3 +1598,56 @@ def test_weighted_clusters_summary_and_persistence(
     del restored
     gc.collect()
     assert [r.group for r in pending.collect()] == expected
+
+
+def test_gaussian_mixture_weighted_components_and_persistence(session, tmp_path, native_operations_only):
+    import numpy as np
+    from pyspark.ml.clustering import GaussianMixture, GaussianMixtureModel, GaussianMixtureSummary
+    from pyspark.ml.stat import MultivariateGaussian
+
+    points = [(-6.0, 1.0), (-5.0, 2.0), (-4.0, 1.0), (4.0, 1.0), (5.0, 2.0), (6.0, 5.0)]
+    data = session.createDataFrame(
+        [(i, Vectors.dense([x]), w) for i, (x, w) in enumerate(points)], ["id", "features", "weight"],
+    ).coalesce(1)
+    estimator = GaussianMixture(
+        k=2, seed=42, tol=1e-8, weightCol="weight", predictionCol="group", probabilityCol="posterior",
+    )
+    model = estimator.fit(data)
+    assert type(model) is GaussianMixtureModel and model.uid == estimator.uid and model.numFeatures == 1
+    components = model.gaussians
+    assert len(components) == 2 and all(isinstance(c, MultivariateGaussian) for c in components)
+    left, right = sorted(range(2), key=lambda i: components[i].mean[0])
+    weights = model.weights
+    for i, weight, mean in [(left, 1 / 3, -5.0), (right, 2 / 3, 5.5)]:
+        assert weights[i] == pytest.approx(weight)
+        assert components[i].mean[0] == pytest.approx(mean)
+        assert components[i].cov[0, 0] == pytest.approx(0.5)
+    assert model.gaussiansDF.columns == ["mean", "cov"]
+
+    for point, expected in [(Vectors.dense([-5.0]), left), (Vectors.sparse(1, {0: 5.0}), right)]:
+        probabilities = model.predictProbability(point)
+        assert sum(probabilities) == pytest.approx(1.0) and probabilities[expected] > 0.999
+        assert model.predict(point) == expected
+
+    summary = model.summary
+    assert model.hasSummary and type(summary) is GaussianMixtureSummary
+    assert summary.clusterSizes == [3, 3] and summary.logLikelihood == pytest.approx(-20.50654933)
+    assert summary.probabilityCol == "posterior" and summary.probability.columns == ["posterior"]
+    expected_labels = [left] * 3 + [right] * 3
+    assert [r.group for r in summary.predictions.orderBy("id").select("group").collect()] == expected_labels
+
+    estimator_path, model_path = str(tmp_path / "estimator"), str(tmp_path / "model")
+    estimator.save(estimator_path)
+    restored_estimator = GaussianMixture.load(estimator_path)
+    assert restored_estimator.uid == estimator.uid and restored_estimator.getWeightCol() == "weight"
+    model.save(model_path)
+    restored = GaussianMixtureModel.load(model_path)
+    assert restored.uid == model.uid and not restored.hasSummary
+    with pytest.raises(RuntimeError, match="No training summary available for this GaussianMixtureModel"):
+        _ = restored.summary
+    pending = restored.transform(data).orderBy("id").select("group", "posterior")
+    del restored
+    gc.collect()
+    rows = pending.collect()
+    assert [r.group for r in rows] == expected_labels
+    assert [np.argmax(r.posterior) for r in rows] == expected_labels

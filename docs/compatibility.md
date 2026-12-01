@@ -2242,8 +2242,8 @@ client:
 ## pyspark.ml
 
 The DataFrame-based `pyspark.ml` API follows Apache Spark v4.3.0. The standard
-classification and regression estimators, `pyspark.ml.clustering.KMeans`, and `BisectingKMeans`
-delegate ML operations to the Rust API. Operations implemented by the vendored
+classification and regression estimators delegate ML operations to the Rust API, as do
+`KMeans`, `BisectingKMeans` and `GaussianMixture` in `pyspark.ml.clustering`. Operations implemented by the vendored
 Python ML code build their `spark.connect` messages with
 `pyspark.sql.connect.proto`, which is the drop-in's own protobuf runtime in Rust
 (`pyspark.sql.connect.proto._rust`) in place of the generated modules of Apache Spark, whether or
@@ -4996,8 +4996,10 @@ with PySpark, the `repr` of a model whose `link` is not set fails on the server.
 
 Rust `ml::GaussianMixture` and `ml::GaussianMixtureModel` train Gaussian mixture
 models and produce cluster assignments and component probabilities through Spark
-Connect's cached-model protocol. Python exports the native estimator from
-`pyspark.ml.connect` and `pyspark.ml.connect.clustering`; `fit` returns its `GaussianMixtureModel`.
+Connect's cached-model protocol. The standard Python import,
+`from pyspark.ml.clustering import GaussianMixture`, uses Rust for fitting, model
+operations, training summaries and persistence. Python setters update native parameters
+immediately. Both compatibility imports expose the same estimator.
 
 All nine constructor parameters and named setters are supported: `featuresCol`,
 `predictionCol`, `k`, `probabilityCol`, `tol`, `maxIter`, `seed`, `aggregationDepth`
@@ -5017,8 +5019,7 @@ API of `pyspark.ml` (see "Native ML classes of the full pyspark.ml API"): the Pa
 `gaussiansDF`, `gaussians` (a `MultivariateGaussian` of each collected row of `gaussiansDF`, as
 PySpark builds them), `numFeatures`, `predict` and `predictProbability` of a vector, the training
 summary (`probability`, `probabilityCol`, `logLikelihood` and the members of a clustering summary,
-of the transform of the training dataset, as PySpark's), and save and load. The vendored
-`pyspark.ml.clustering` API is unchanged.
+of the transform of the training dataset, as PySpark's), and save and load.
 
 ## Native FMClassifier
 

@@ -28,7 +28,14 @@ from pyspark.ml.classification import (
     RandomForestClassificationModel,
     RandomForestClassifier,
 )
-from pyspark.ml.clustering import BisectingKMeans, BisectingKMeansModel, KMeans, KMeansModel
+from pyspark.ml.clustering import (
+    BisectingKMeans,
+    BisectingKMeansModel,
+    GaussianMixture,
+    GaussianMixtureModel,
+    KMeans,
+    KMeansModel,
+)
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
     AFTSurvivalRegressionModel,
@@ -62,7 +69,8 @@ def _model_name(estimator_cls):
 @pytest.fixture(
     params=[
         LogisticRegression, LinearSVC, MultilayerPerceptronClassifier, LinearRegression,
-        GeneralizedLinearRegression, AFTSurvivalRegression, FMRegressor, FMClassifier, KMeans, BisectingKMeans,
+        GeneralizedLinearRegression, AFTSurvivalRegression, FMRegressor, FMClassifier,
+        KMeans, BisectingKMeans, GaussianMixture,
     ],
     ids=lambda cls: cls.__name__,
 )
@@ -112,7 +120,7 @@ for name in names:
         code = code.replace('"LogisticRegressionSummary",', "").replace(
             '"LogisticRegressionTrainingSummary",', "",
         )
-    if estimator_cls in (KMeans, BisectingKMeans):
+    if estimator_cls in (KMeans, BisectingKMeans, GaussianMixture):
         code = code.replace('"LogisticRegressionTrainingSummary",', "")
     model_prefix = _model_name(estimator_cls).removesuffix("Model")
     for suffix in ("Model", "Summary", "TrainingSummary"):
@@ -291,7 +299,8 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         GeneralizedLinearRegression, GeneralizedLinearRegressionModel,
         AFTSurvivalRegression, AFTSurvivalRegressionModel,
         FMRegressor, FMRegressionModel, FMClassifier, FMClassificationModel,
-        IsotonicRegression, IsotonicRegressionModel, KMeans, KMeansModel, BisectingKMeans, BisectingKMeansModel,
+        IsotonicRegression, IsotonicRegressionModel, KMeans, KMeansModel,
+        BisectingKMeans, BisectingKMeansModel, GaussianMixture, GaussianMixtureModel,
         DecisionTreeRegressor, DecisionTreeRegressionModel,
         DecisionTreeClassifier, DecisionTreeClassificationModel,
         RandomForestClassifier, RandomForestClassificationModel,
@@ -355,9 +364,9 @@ def test_subclass_setters_and_fit_overrides_observe_current_native_params(estima
 
 
 def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.clustering import GaussianMixture
+    from pyspark.ml.connect.clustering import LDA
 
-    estimator = GaussianMixture()
+    estimator = LDA()
     previous = _pyspark._ml_params(estimator)
     estimator.setMaxIter(17)
     assert estimator.getMaxIter() == 17
@@ -441,6 +450,16 @@ def test_bisecting_kmeans_setters_update_native_params():
     assert estimator.getMinDivisibleClusterSize() == 0.75
     assert copied.getMinDivisibleClusterSize() == 4.0
     _assert_native_params_match(copied)
+
+
+def test_gaussian_mixture_probability_params_sync_on_estimator_and_model():
+    estimator = GaussianMixture(k=3, seed=7).setAggregationDepth(3).setWeightCol("weight")
+    for instance in (estimator, GaussianMixtureModel()):
+        instance.setProbabilityCol("posterior")
+        _assert_native_params_match(instance)
+        copied = instance.copy({instance.probabilityCol: "copied"})
+        assert copied.getProbabilityCol() == "copied" and instance.getProbabilityCol() == "posterior"
+        _assert_native_params_match(copied)
 
 
 def test_factorization_regression_setters_and_seed_update_native_params():

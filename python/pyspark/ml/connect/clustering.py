@@ -3,9 +3,6 @@
 from pyspark._pyspark import (
     LDA,
     DistributedLDAModel,
-    GaussianMixture,
-    GaussianMixtureModel,
-    GaussianMixtureSummary,
     LDAModel,
     LocalLDAModel,
     PowerIterationClustering,
@@ -17,6 +14,9 @@ from pyspark.ml.clustering import (
     BisectingKMeansModel,
     BisectingKMeansSummary,
     ClusteringSummary,  # noqa: F401
+    GaussianMixture,
+    GaussianMixtureModel,
+    GaussianMixtureSummary,
     KMeans,
     KMeansModel,
     KMeansSummary,
