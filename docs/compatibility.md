@@ -5297,7 +5297,13 @@ All 38 standard `pyspark.ml.feature` estimators and transformers have native Rus
 and Python bindings. Rust exposes them as `spark_connect::ml::<Name>`, with typed builder
 setters/getters. Python exports them from `pyspark.ml.connect` and
 `pyspark.ml.connect.feature`, with standard `pyspark.ml.feature` keyword-only constructor
-signatures and named mutating setters. The vendored `pyspark.ml.feature` module is unchanged.
+signatures and named mutating setters.
+
+The standard `pyspark.ml.feature` imports of `VectorAssembler`, `VectorSizeHint` and
+`VectorSlicer` use Rust for transformation and persistence. Their setters update native
+parameters immediately. The Python `transform(dataset, params)` method still applies
+per-call overrides to a copy and calls its `_transform` hook. The compatibility imports
+refer to the same classes.
 
 | Area | Stages |
 | --- | --- |

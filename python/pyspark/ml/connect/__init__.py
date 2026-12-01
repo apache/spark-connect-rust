@@ -70,10 +70,6 @@ from pyspark.ml.connect import feature, evaluation, tuning
 # Keep the vendored feature module intact; install the native standard-ML stages here.
 from pyspark import _pyspark as _native
 
-for _name in _native._ml_feature_names:
-    globals()[_name] = getattr(_native, _name)
-    setattr(feature, _name, globals()[_name])
-
 # The names of pyspark.ml.feature, in its order, as the native stages make the module that API.
 # They are set here, as the vendored module must stay as Apache Spark's.
 feature.__all__ = [
@@ -247,12 +243,16 @@ def _publish_native_classes() -> None:
     imported (the trees of a GBT classifier are regression models)."""
     import importlib
 
+    from pyspark.ml import feature as standard
     from pyspark.ml._native_classes import publish
 
-    # The native stages of the vendored feature module, installed above.
-    for name, public in publish(
-        {name: getattr(_native, name) for name in _native._ml_feature_names}, "pyspark.ml.feature"
-    ).items():
+    # Reuse stages already published by the standard module, including its native class registry.
+    public_stages = {name: getattr(standard, name) for name in standard._NATIVE_FEATURES}
+    remaining = {
+        name: getattr(_native, name) for name in _native._ml_feature_names if name not in public_stages
+    }
+    public_stages.update(publish(remaining, standard))
+    for name, public in public_stages.items():
         globals()[name] = public
         setattr(feature, name, public)
     for module in [

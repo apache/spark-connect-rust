@@ -97,23 +97,6 @@ macro_rules! evaluator {
     };
 }
 
-/// PySpark uses the JVM class stored on the evaluator, including one set by a Python subclass.
-pub(super) fn apply_python_class<T: PyClass>(
-    slf: &Bound<'_, T>,
-    operator: &mut spark_connect::ml::MlOperator,
-) -> PyResult<()> {
-    if let Some(class) = object::public_class::<T>(slf.py()) {
-        if slf.as_any().is_instance(&class)? {
-            let value = slf.as_any().getattr("_java_obj")?;
-            operator.name = value
-                .cast::<pyo3::types::PyString>()
-                .map_err(|_| pyo3::exceptions::PyAssertionError::new_err(()))?
-                .extract()?;
-        }
-    }
-    Ok(())
-}
-
 /// `Evaluator.evaluate(dataset, params)`, as PySpark's: a non-empty param map applies to a copy of
 /// `slf`, which evaluates `dataset`; otherwise `slf` does. The dataset is checked before the
 /// evaluation, and the evaluation waits for the server with the interrupt of the session.
@@ -137,7 +120,7 @@ where
     // it does for standard pyspark.ml.evaluation.
     let dataset = dataset_of(dataset, "evaluate")?;
     let mut operator = slf.try_borrow()?.inner().operator().clone();
-    apply_python_class(slf, &mut operator)?;
+    params_api::apply_python_class(slf, &mut operator)?;
     let evaluator = snapshot(slf)?;
     // Of the plan of the dataset, which the evaluation is built over.
     crate::interrupt::interruptible_of_values(

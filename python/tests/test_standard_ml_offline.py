@@ -1085,3 +1085,58 @@ def test_one_vs_rest_eager_params_preserve_nested_classifier_and_model_state():
     del est
     gc.collect()
     assert ref() is None
+
+
+@pytest.mark.parametrize("first", ["pyspark.ml.feature", "pyspark.ml.connect.feature"])
+def test_vector_transformer_imports_without_optional_dependencies(first):
+    from _standard_ml_cases import without_optional_dependencies
+
+    without_optional_dependencies(f"""
+import importlib
+import pickle
+importlib.import_module({first!r})
+from pyspark import _pyspark
+from pyspark.ml import feature
+from pyspark.ml import connect
+for name in ("VectorAssembler", "VectorSizeHint", "VectorSlicer"):
+    cls = getattr(feature, name)
+    assert cls is getattr(connect, name) is getattr(connect.feature, name)
+    assert cls.__module__ == "pyspark.ml.feature"
+    assert issubclass(cls, getattr(_pyspark, name))
+    assert pickle.loads(pickle.dumps(cls)) is cls
+""")
+
+
+@pytest.mark.parametrize("name,param,first,second", [
+    ("VectorAssembler", "inputCols", ["a"], ["b", "c"]),
+    ("VectorSizeHint", "size", 2, 3),
+    ("VectorSlicer", "indices", [1], [2, 0]),
+])
+def test_vector_transformer_eager_params_and_copy(name, param, first, second):
+    from pyspark.ml import feature
+
+    cls = getattr(feature, name)
+    stage = cls(**{param: first})
+    _assert_native_params_match(stage)
+    assert getattr(stage, "set" + param[0].upper() + param[1:])(second) is stage
+    _assert_native_params_match(stage)
+    copied = stage.copy({stage.getParam(param): first})
+    restored = pickle.loads(pickle.dumps(copied))
+    for obj in (copied, restored):
+        assert type(obj) is cls and obj.uid == stage.uid
+        assert obj.getOrDefault(param) == first
+        _assert_native_params_match(obj)
+    assert stage.getOrDefault(param) == second
+
+
+def test_vector_transformer_dispatches_to_subclass_on_parameter_copy():
+    from pyspark.ml.feature import VectorSlicer
+
+    class RecordingSlicer(VectorSlicer):
+        def _transform(self, dataset):
+            _assert_native_params_match(self)
+            return dataset, self.getIndices()
+
+    stage = RecordingSlicer(indices=[0])
+    assert stage.transform("input", {stage.indices: [1]}) == ("input", [1])
+    assert stage.getIndices() == [0]

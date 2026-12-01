@@ -886,6 +886,18 @@ class MLConnectTests(unittest.TestCase):
             feature,
         )
 
+    def test_standard_feature_stage_is_reexported(self):
+        tree = self.tree()
+        tree.write(
+            tree.repo,
+            "python/pyspark/ml/feature.py",
+            '_NATIVE_FEATURES = ("MaxAbsScaler",)\nclass MaxAbsScaler: ...\n',
+        )
+        feature = self.generate(tree)[Path("python/pyspark/ml/connect/feature.pyi")]
+        self.assertIn("from pyspark.ml.feature import MaxAbsScaler as MaxAbsScaler", feature)
+        self.assertNotIn("class MaxAbsScaler(", feature)
+        self.assertIn("class Binarizer(_pysparks.Binarizer)", feature)
+
     def test_what_the_generator_cannot_stub_is_an_error(self):
         tree = self.tree()
         path = "python/pyspark/ml/connect/classification.py"
