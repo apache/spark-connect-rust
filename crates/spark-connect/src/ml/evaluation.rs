@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Standard Spark ML evaluators backed by the Connect Evaluate command.
-use super::{evaluate_via_command, read_operator, Evaluator, MlOperator, OperatorType, Params};
+use super::{evaluate_operator, read_operator, Evaluator, MlOperator, OperatorType, Params};
 use crate::{DataFrame, SparkSession};
 
 macro_rules! evaluator {
@@ -67,7 +67,7 @@ macro_rules! evaluator {
                 self.is_larger_better()
             }
             fn evaluate(&self, dataset: &DataFrame) -> spark_connect_core::error::Result<f64> {
-                evaluate_via_command(&self.operator, &self.params, dataset)
+                evaluate_operator(&self.operator, &self.params, dataset)
             }
         }
     };

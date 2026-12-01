@@ -1471,7 +1471,7 @@ pub fn ml_string_array(
 /// Mirrors `pyspark.ml.util.try_remote_evaluate`: build an `MlCommand::Evaluate`
 /// carrying the evaluator operator, its params, and the dataset relation, submit
 /// it, and read the returned metric literal from the `MlCommandResult`.
-fn evaluate_via_command(
+pub fn evaluate_operator(
     operator: &MlOperator,
     params: &Params,
     df: &DataFrame,

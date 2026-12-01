@@ -408,6 +408,22 @@ def user_mypy(tmp_path_factory):
         "def to_standard_fpgrowth_model(model: native_fpm.FPGrowthModel) -> fpm.FPGrowthModel:",
         "    return model",
     ]
+    ml_aliases += [
+        "import pyspark.ml.evaluation as evaluation",
+        "import pyspark.ml.connect.evaluation as native_evaluation",
+        "def score(evaluator: evaluation.Evaluator, df: DataFrame) -> float:",
+        "    return evaluator.evaluate(df)",
+    ]
+    for name in (
+        "BinaryClassificationEvaluator", "RegressionEvaluator", "MulticlassClassificationEvaluator",
+        "MultilabelClassificationEvaluator", "ClusteringEvaluator", "RankingEvaluator",
+    ):
+        ml_aliases += [
+            f"def to_native_{name}(value: evaluation.{name}) -> native_evaluation.{name}:",
+            "    return value",
+            f"def to_standard_{name}(value: native_evaluation.{name}) -> evaluation.{name}:",
+            "    return value",
+        ]
     (app / "probe_ml_aliases.py").write_text("\n".join(ml_aliases) + "\n")
 
     diagnostics = _run_mypy(

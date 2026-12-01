@@ -27,11 +27,10 @@ def frames(session):
 
 
 def evaluator_class(name):
-    if os.environ.get("EVALUATORS_REFERENCE") == "1":
-        from pyspark.ml import evaluation
-    else:
+    from pyspark.ml import evaluation
+
+    if os.environ.get("EVALUATORS_REFERENCE") != "1":
         import pyspark._pyspark as native
-        from pyspark.ml.connect import evaluation
 
         assert issubclass(getattr(evaluation, name), getattr(native, name))
     return getattr(evaluation, name)

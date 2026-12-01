@@ -39,7 +39,6 @@ pub(crate) mod pipeline_api;
 pub(crate) mod regression_api;
 pub(crate) mod tuning_api;
 
-pub(crate) mod evaluation;
 pub use evaluation::{
     PyBinaryClassificationEvaluator, PyClusteringEvaluator, PyMulticlassClassificationEvaluator,
     PyMultilabelClassificationEvaluator, PyRankingEvaluator, PyRegressionEvaluator,
@@ -302,6 +301,7 @@ macro_rules! native {
     )*};
 }
 
+pub(crate) mod evaluation;
 pub(crate) mod fpm;
 pub(crate) mod recommendation;
 

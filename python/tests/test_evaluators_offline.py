@@ -6,7 +6,7 @@ import inspect
 
 import pytest
 from _evaluators import FIXTURE, signature_text
-from pyspark.ml.connect import evaluation
+from pyspark.ml import evaluation
 from pyspark.sql.connect import proto as pb2
 from test_ml_offline import (
     _ml_mock_server as _ml_mock_server,

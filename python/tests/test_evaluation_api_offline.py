@@ -17,8 +17,8 @@ import json
 from pathlib import Path
 
 import pytest
-from _evaluation_api_cases import EVALUATORS, MODULE, REFERENCE, params_api_cases
-from _native_classes import native_class, native_module
+from _evaluation_api_cases import EVALUATORS, _cls, params_api_cases
+from _native_classes import native_module
 from pyspark.sql.connect import proto as pb2
 from test_ml_offline import (
     _commands_but_deletes,
@@ -43,18 +43,19 @@ def test_evaluator_is_pysparks():
     # The Evaluator of the module is PySpark's own abstract base class of the native evaluators, so
     # that the module has the names of pyspark.ml.evaluation, as pyspark.ml.connect.tuning has
     # PySpark's ParamGridBuilder.
-    import importlib
-
     from pyspark.ml import evaluation
 
     if native_module() is None:
         pytest.skip("of this client's native classes")
-    module = importlib.import_module(MODULE)
+    from pyspark.ml.connect import evaluation as module
+
+    assert module.JavaEvaluator is evaluation.JavaEvaluator
     assert module.Evaluator is evaluation.Evaluator
     assert module.__all__ == evaluation.__all__
     assert sorted(name for name in module.__all__ if name != "Evaluator") == sorted(EVALUATORS)
     for name in EVALUATORS:
-        cls = native_class(MODULE, name, REFERENCE)
+        cls = _cls(name)
+        assert cls is getattr(module, name)
         assert issubclass(cls, module.Evaluator), name
         assert isinstance(cls(), module.Evaluator), name
 
@@ -73,7 +74,7 @@ def test_evaluate_of_a_param_map_evaluates_a_copy(ml_mock, name):
     # As PySpark's Evaluator.evaluate: the request of a param map is the one of the copy with that
     # map (of the same uid), and the evaluator itself sends what it sent before.
     spark, service = ml_mock
-    cls = native_class(MODULE, name, REFERENCE)
+    cls = _cls(name)
     df = spark.range(1)
     evaluator = cls()
     before = _native_sent(spark, service, evaluator, [])
@@ -89,3 +90,27 @@ def test_evaluate_of_a_param_map_evaluates_a_copy(ml_mock, name):
         spark, service, evaluator.copy(alt), []
     )
     assert _native_sent(spark, service, evaluator, []) == before
+
+
+def test_subclass_evaluates_and_saves_its_selected_jvm_class(ml_mock, tmp_path):
+    from pyspark.ml.evaluation import RegressionEvaluator
+
+    class CustomEvaluator(RegressionEvaluator):
+        pass
+
+    spark, service = ml_mock
+    evaluator = CustomEvaluator()
+    evaluator._java_obj = "com.example.CustomEvaluator"
+    service.execute_payload = _ml_result(param=pb2.Expression.Literal(double=0.75))
+    assert evaluator.evaluate(spark.range(1)) == 0.75
+    command = _commands_but_deletes(service)[-1].ml_command.evaluate
+    assert command.evaluator.name == evaluator._java_obj and command.evaluator.uid == evaluator.uid
+    writer = evaluator.write()
+    evaluator._java_obj = "com.example.OtherEvaluator"
+    writer.save(str(tmp_path / "saved"))
+    assert _commands_but_deletes(service)[-1].ml_command.write.operator.name == evaluator._java_obj
+    evaluator._java_obj = None
+    with pytest.raises(AssertionError):
+        evaluator.evaluate(spark.range(1))
+    with pytest.raises(AssertionError):
+        writer.save(str(tmp_path / "invalid"))

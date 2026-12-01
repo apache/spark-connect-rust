@@ -1889,3 +1889,29 @@ def test_als_reloaded_model_builds_lazy_recommendations_in_rust(
             schema = StructType.fromJson(expected["schema"]).toNullable()
             expected = {**expected, "schema": schema.jsonValue()}
         assert_frame(frame, expected)
+
+
+@pytest.mark.parametrize("name", [
+    "BinaryClassificationEvaluator", "RegressionEvaluator", "MulticlassClassificationEvaluator",
+    "MultilabelClassificationEvaluator", "ClusteringEvaluator", "RankingEvaluator",
+])
+def test_standard_evaluator_executes_overrides_and_persistence_in_rust(
+    session, tmp_path, native_operations_only, name,
+):
+    from _evaluators import FIXTURE, dataset
+    from pyspark.ml import evaluation
+
+    case = next(case for case in FIXTURE["cases"] if case["class"] == name)
+    frame = dataset(session, FIXTURE["datasets"][case["dataset"]])
+    cls = getattr(evaluation, name)
+    evaluator = cls()
+    override = {evaluator.getParam(k): v for k, v in case["values"].items()}
+    assert evaluator.evaluate(frame, override) == pytest.approx(case["value"])
+    assert not evaluator.isSet(evaluator.metricName)
+    evaluator.setParams(**case["values"])
+    path = str(tmp_path / "evaluator")
+    evaluator.save(path)
+    restored = cls.load(path)
+    assert type(restored) is cls and restored.uid == evaluator.uid
+    assert restored.isLargerBetter() is case["larger"]
+    assert restored.evaluate(frame) == pytest.approx(case["value"])
