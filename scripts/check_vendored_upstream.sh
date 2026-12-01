@@ -220,7 +220,6 @@ VENDORED_FILES=(
   "ml/image.py"
   "ml/model_cache.py"
   "ml/pipeline.py"
-  "ml/recommendation.py"
   # ml/stat.py is a Rust-backed shim; it is not vendored.
   "ml/tree.py"
   "ml/tuning.py"
@@ -345,6 +344,7 @@ VENDORED_MAPPED_FILES=(
   "python/pyspark/ml/_upstream/classification.py=python/pyspark/ml/classification.py"
   "python/pyspark/ml/_upstream/clustering.py=python/pyspark/ml/clustering.py"
   "python/pyspark/ml/_upstream/fpm.py=python/pyspark/ml/fpm.py"
+  "python/pyspark/ml/_upstream/recommendation.py=python/pyspark/ml/recommendation.py"
   "python/pyspark/ml/_upstream/regression.py=python/pyspark/ml/regression.py"
   # Spark's spatial reference system registry, which the Rust crate embeds (srs.rs) to map the
   # SRIDs of the spatial types to their CRS strings. Spark generates it from PROJ

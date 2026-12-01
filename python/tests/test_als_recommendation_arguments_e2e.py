@@ -24,7 +24,7 @@ METHODS = {
 
 
 def cls(name):
-    return native_class("pyspark.ml.connect.recommendation", name, "pyspark.ml.recommendation")
+    return native_class("pyspark.ml.recommendation", name, "pyspark.ml.recommendation")
 
 
 @pytest.fixture(scope="module")

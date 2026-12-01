@@ -8,7 +8,7 @@ import pytest
 from _als import GOLDEN, configured
 from _mock_connect_server import mock_connect_session
 from pyspark import _pyspark
-from pyspark.ml.connect import recommendation
+from pyspark.ml import recommendation
 from pyspark.sql import SparkSession
 from pyspark.sql.connect import proto as pb2
 from test_ml_offline import (
@@ -269,3 +269,29 @@ def test_model_setters_snapshot_transform_parameters(session):
     assert after["predictionCol"].string == "p" and after["coldStartStrategy"].string == "drop"
     assert after["blockSize"].integer == 16
     assert _relation(before).ml_relation.transform.params.params["predictionCol"].string == "score"
+
+
+def test_custom_model_factory_receives_the_fitted_reference_and_parameters(session):
+    from pyspark.ml.recommendation import ALS, ALSModel
+
+    class CustomModel(ALSModel):
+        pass
+
+    class CustomALS(ALS):
+        def _create_model(self, remote_model):
+            assert remote_model.ref_id == "custom-als"
+            return CustomModel(remote_model)
+
+        def _copyValues(self, to, extra=None):
+            return super()._copyValues(to, extra).setPredictionCol("custom_score")
+
+    spark, service = session
+    estimator = CustomALS(userCol="u")
+    service.execute_payload_queue = [_operator_info("custom-als")]
+    # PySpark's _copyValues reads the model's rank while checking for an estimator Param.
+    service.execute_payload = _ml_result(param=pb2.Expression.Literal(integer=estimator.getRank()))
+    model = estimator.fit(spark.range(1))
+    assert type(model) is CustomModel and model.uid == estimator.uid
+    assert model.getUserCol() == "u" and model.getPredictionCol() == "custom_score"
+    recommendations = model.recommendForAllUsers(2)
+    assert _relation(recommendations).ml_relation.fetch.obj_ref.id == "custom-als"

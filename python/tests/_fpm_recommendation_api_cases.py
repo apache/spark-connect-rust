@@ -28,8 +28,8 @@ CLASSES = {
         ("pyspark.ml.fpm", "PrefixSpan", "pyspark.ml.fpm"),
     ],
     "ALS": [
-        ("pyspark.ml.connect.recommendation", "ALS", "pyspark.ml.recommendation"),
-        ("pyspark.ml.connect.recommendation", "ALSModel", "pyspark.ml.recommendation"),
+        ("pyspark.ml.recommendation", "ALS", "pyspark.ml.recommendation"),
+        ("pyspark.ml.recommendation", "ALSModel", "pyspark.ml.recommendation"),
     ],
 }
 

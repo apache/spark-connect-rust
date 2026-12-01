@@ -381,6 +381,16 @@ def user_mypy(tmp_path_factory):
             "    return value",
         ]
     ml_aliases += [
+        "import pyspark.ml.recommendation as recommendation",
+        "import pyspark.ml.connect.recommendation as native_recommendation",
+        "def fit_als(est: native_recommendation.ALS, df: DataFrame) -> recommendation.ALSModel:",
+        "    return est.setNumBlocks(2).fit(df)",
+        "def recommend(model: recommendation.ALSModel, df: DataFrame) -> DataFrame:",
+        "    return model.recommendForUserSubset(df, 3)",
+        "def as_native_als(est: recommendation.ALS) -> native_recommendation.ALS:",
+        "    return est",
+        "def as_native_model(model: recommendation.ALSModel) -> native_recommendation.ALSModel:",
+        "    return model",
         "import pyspark.ml.fpm as fpm",
         "import pyspark.ml.connect.fpm as native_fpm",
         "def fit_patterns(estimator: fpm.FPGrowth, df: DataFrame) -> native_fpm.FPGrowthModel:",
