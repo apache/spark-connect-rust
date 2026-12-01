@@ -2183,6 +2183,28 @@ impl ModelCore {
         Ok(core)
     }
 
+    /// Initialize a Python JavaModel with an optional Spark Connect model reference.
+    pub(super) fn from_java_model<T: pyo3::PyTypeInfo>(
+        py: Python<'_>,
+        jvm_class: &str,
+        class: &str,
+        java_model: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Self> {
+        let core = match java_model {
+            None => Self::unbound(py, jvm_class, class)?,
+            Some(reference) => Self::of_reference(
+                py,
+                jvm_class,
+                class,
+                reference,
+                deleter_of(public_class::<T>(py).as_ref()),
+            )?,
+        };
+        // JavaWrapper.__init__ assigns _java_obj, including None for an unbound model.
+        core.made_java_obj();
+        Ok(core)
+    }
+
     /// The model of no server-side object, as PySpark's `JavaModel(java_model=None)` makes one:
     /// of the model's JVM class `jvm_class` and a new uid of the class `class`, of no set params,
     /// and of the defaults that it derives from that uid (`outputCol`, see

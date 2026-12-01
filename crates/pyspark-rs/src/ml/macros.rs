@@ -543,21 +543,7 @@ macro_rules! native_model {
                 let class = $crate::ml::object::public_class::<Self>(py)
                     .unwrap_or_else(|| py.get_type::<Self>());
                 let model = class.call0()?.cast_into::<Self>()?;
-                // Take the completed constructor's attributes. Eager parameter mutations can
-                // run before JavaWrapper.__init__ assigns _java_obj.
-                <Self as $crate::ml::params_api::NativeInstance>::apply_attributes(&model)?;
-                // The uid that PySpark's constructor gave the attributes of the object.
-                $crate::ml::params_api::sync_uid(&model)?;
-                let uid = model.try_borrow()?.core.uid();
-                let object = object(&uid)?;
-                model.try_borrow_mut()?.core.bind(object);
-                // PySpark's `_java_obj` of the object, the `RemoteModelRef` of its id, in place of
-                // the None of the constructor, as PySpark's constructor of the object and its
-                // class method set it.
-                if let Ok(attributes) = model.getattr(pyo3::intern!(py, "__dict__")) {
-                    let reference = model.try_borrow()?.core.java_obj(py)?;
-                    attributes.set_item("_java_obj", reference)?;
-                }
+                Self::__bind_constructed(&model, object)?;
                 Ok(model)
             }
 
@@ -739,6 +725,24 @@ macro_rules! native_model {
                 Ok(this)
             }
 
+            /// Bind a server-side object to a model after its Python constructor has finished.
+            fn __bind_constructed(
+                model: &Bound<'_, Self>,
+                object: impl FnOnce(&str) -> PyResult<spark_connect::ml::MlRef>,
+            ) -> PyResult<()> {
+                // Eager setters can run before JavaWrapper.__init__ assigns _java_obj.
+                <Self as $crate::ml::params_api::NativeInstance>::apply_attributes(model)?;
+                $crate::ml::params_api::sync_uid(model)?;
+                let uid = model.try_borrow()?.core.uid();
+                let object = object(&uid)?;
+                model.try_borrow_mut()?.core.bind(object);
+                if let Ok(attributes) = model.getattr(pyo3::intern!(model.py(), "__dict__")) {
+                    let reference = model.try_borrow()?.core.java_obj(model.py())?;
+                    attributes.set_item("_java_obj", reference)?;
+                }
+                Ok(())
+            }
+
             /// Read the cached members, as the `params` walk of PySpark's `_resetUid` does.
             #[allow(clippy::unused_unit, unused_variables)]
             fn __prime(&self, py: Python<'_>) -> PyResult<()> {
@@ -876,22 +880,9 @@ macro_rules! native_model {
                 #[new]
                 #[pyo3(signature = (java_model=None))]
                 fn __new__(py: Python<'_>, java_model: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
-                    let core = match java_model {
-                        None => $crate::ml::object::ModelCore::unbound(py, $jvm, $name)?,
-                        Some(reference) => $crate::ml::object::ModelCore::of_reference(
-                            py,
-                            $jvm,
-                            $name,
-                            reference,
-                            $crate::ml::object::deleter_of(
-                                $crate::ml::object::public_class::<Self>(py).as_ref(),
-                            ),
-                        )?,
-                    };
-                    // PySpark's `JavaWrapper.__init__` sets the `_java_obj` attribute, of which a
-                    // model of the constructor is: an object of none (of a subclass's `__init__` of
-                    // no `super().__init__`, or of `__new__` alone) has a deleted one.
-                    core.made_java_obj();
+                    let core = $crate::ml::object::ModelCore::from_java_model::<Self>(
+                        py, $jvm, $name, java_model,
+                    )?;
                     Ok(Self { core, make: Self::__make })
                 }
 
