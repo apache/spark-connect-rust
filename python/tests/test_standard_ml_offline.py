@@ -28,7 +28,7 @@ from pyspark.ml.classification import (
     RandomForestClassificationModel,
     RandomForestClassifier,
 )
-from pyspark.ml.clustering import KMeans, KMeansModel
+from pyspark.ml.clustering import BisectingKMeans, BisectingKMeansModel, KMeans, KMeansModel
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
     AFTSurvivalRegressionModel,
@@ -62,7 +62,7 @@ def _model_name(estimator_cls):
 @pytest.fixture(
     params=[
         LogisticRegression, LinearSVC, MultilayerPerceptronClassifier, LinearRegression,
-        GeneralizedLinearRegression, AFTSurvivalRegression, FMRegressor, FMClassifier, KMeans,
+        GeneralizedLinearRegression, AFTSurvivalRegression, FMRegressor, FMClassifier, KMeans, BisectingKMeans,
     ],
     ids=lambda cls: cls.__name__,
 )
@@ -112,7 +112,7 @@ for name in names:
         code = code.replace('"LogisticRegressionSummary",', "").replace(
             '"LogisticRegressionTrainingSummary",', "",
         )
-    if estimator_cls is KMeans:
+    if estimator_cls in (KMeans, BisectingKMeans):
         code = code.replace('"LogisticRegressionTrainingSummary",', "")
     model_prefix = _model_name(estimator_cls).removesuffix("Model")
     for suffix in ("Model", "Summary", "TrainingSummary"):
@@ -129,11 +129,11 @@ for name in names:
 
 
 def test_params_copy_and_pickle_keep_the_standard_api(estimator_cls):
-    estimator = estimator_cls(maxIter=3, tol=0.1)
+    estimator = estimator_cls(maxIter=3, predictionCol="group")
     assert isinstance(estimator, getattr(_pyspark, estimator_cls.__name__))
     assert estimator.fit.__func__ is Estimator.fit
     assert estimator.setParams(maxIter=5) is estimator
-    assert estimator.getMaxIter() == 5 and estimator.getTol() == 0.1
+    assert estimator.getMaxIter() == 5 and estimator.getPredictionCol() == "group"
     assert estimator.isSet(estimator.maxIter) and not estimator.isSet(estimator.featuresCol)
     assert estimator.getFeaturesCol() == "features"
     copied = estimator.copy({estimator.maxIter: 2})
@@ -217,8 +217,8 @@ from pyspark import _pyspark
 from pyspark.ml.classification import LogisticRegression
 estimator = LogisticRegression(maxIter=3)
 assert isinstance(estimator, _pyspark.LogisticRegression)
-estimator.setTol(0.1)
-assert copy.deepcopy(estimator).getTol() == 0.1
+estimator.setPredictionCol("group")
+assert copy.deepcopy(estimator).getPredictionCol() == "group"
 assert pickle.loads(pickle.dumps(estimator)).getMaxIter() == 3
 assert estimator.write().overwrite().shouldOverwrite
 assert LogisticRegression.read()._clazz is LogisticRegression
@@ -236,11 +236,11 @@ def _assert_native_params_match(instance):
 
 
 def test_constructor_and_parameter_mutations_update_native_estimator_immediately(estimator_cls):
-    estimator = estimator_cls(maxIter=3, tol=0.1)
+    estimator = estimator_cls(maxIter=3, predictionCol="group")
     _assert_native_params_match(estimator)
     assert estimator.setMaxIter(20) is estimator
     _assert_native_params_match(estimator)
-    assert estimator.setParams(maxIter=21, tol=0.2) is estimator
+    assert estimator.setParams(maxIter=21, predictionCol="new_prediction") is estimator
     _assert_native_params_match(estimator)
     assert estimator.set(estimator.maxIter, 22) is None
     _assert_native_params_match(estimator)
@@ -273,13 +273,13 @@ def test_model_and_estimator_threshold_setters_update_native_params(cls):
 
 
 def test_partial_mutation_keeps_native_state_and_original_conversion_error(estimator_cls):
-    estimator = estimator_cls(maxIter=3, tol=0.1)
-    with pytest.raises(TypeError, match='Invalid param value given for param "tol"'):
-        estimator._set(maxIter=9, tol=object())
-    assert estimator.getMaxIter() == 9 and estimator.getTol() == 0.1
+    estimator = estimator_cls(maxIter=3, predictionCol="group")
+    with pytest.raises(TypeError, match='Invalid param value given for param "predictionCol"'):
+        estimator._set(maxIter=9, predictionCol=object())
+    assert estimator.getMaxIter() == 9 and estimator.getPredictionCol() == "group"
     _assert_native_params_match(estimator)
-    with pytest.raises(TypeError, match='Invalid default param value given for param "tol"'):
-        estimator._setDefault(maxIter=8, tol=object())
+    with pytest.raises(TypeError, match='Invalid default param value given for param "predictionCol"'):
+        estimator._setDefault(maxIter=8, predictionCol=object())
     _assert_native_params_match(estimator)
 
 
@@ -291,7 +291,7 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         GeneralizedLinearRegression, GeneralizedLinearRegressionModel,
         AFTSurvivalRegression, AFTSurvivalRegressionModel,
         FMRegressor, FMRegressionModel, FMClassifier, FMClassificationModel,
-        IsotonicRegression, IsotonicRegressionModel, KMeans, KMeansModel,
+        IsotonicRegression, IsotonicRegressionModel, KMeans, KMeansModel, BisectingKMeans, BisectingKMeansModel,
         DecisionTreeRegressor, DecisionTreeRegressionModel,
         DecisionTreeClassifier, DecisionTreeClassificationModel,
         RandomForestClassifier, RandomForestClassificationModel,
@@ -355,9 +355,9 @@ def test_subclass_setters_and_fit_overrides_observe_current_native_params(estima
 
 
 def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.clustering import BisectingKMeans
+    from pyspark.ml.connect.clustering import GaussianMixture
 
-    estimator = BisectingKMeans()
+    estimator = GaussianMixture()
     previous = _pyspark._ml_params(estimator)
     estimator.setMaxIter(17)
     assert estimator.getMaxIter() == 17
@@ -431,6 +431,16 @@ def test_kmeans_setters_update_native_params():
     for constructor_or_set_params in (KMeans, estimator.setParams):
         with pytest.raises(TypeError, match="intermediateStorageLevel"):
             constructor_or_set_params(intermediateStorageLevel="DISK_ONLY")
+
+
+def test_bisecting_kmeans_setters_update_native_params():
+    estimator = BisectingKMeans(k=3, seed=7)
+    estimator.setMinDivisibleClusterSize(0.75).setDistanceMeasure("cosine")
+    _assert_native_params_match(estimator)
+    copied = estimator.copy({estimator.minDivisibleClusterSize: 4.0})
+    assert estimator.getMinDivisibleClusterSize() == 0.75
+    assert copied.getMinDivisibleClusterSize() == 4.0
+    _assert_native_params_match(copied)
 
 
 def test_factorization_regression_setters_and_seed_update_native_params():

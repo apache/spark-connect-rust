@@ -5314,10 +5314,10 @@ def test_the_future_warning_of_compute_cost_is_attributed_as_pysparks():
     import inspect
     import warnings
 
-    import pyspark.ml.clustering as reference
-    from pyspark.ml.connect import clustering
+    import pyspark.ml.clustering as clustering
+    from pyspark.ml._upstream.clustering import BisectingKMeansModel as UpstreamModel
 
-    function = reference.BisectingKMeansModel.computeCost
+    function = UpstreamModel.computeCost
     lines, start = inspect.getsourcelines(function)
     line = start + next(i for i, text in enumerate(lines) if "warnings.warn(" in text)
     model = clustering.BisectingKMeansModel()
@@ -5337,7 +5337,7 @@ def test_the_future_warning_of_compute_cost_is_attributed_as_pysparks():
     with warnings.catch_warnings(record=True) as caught:
         warnings.resetwarnings()
         warnings.simplefilter("default")
-        vars(reference).pop("__warningregistry__", None)
+        vars(clustering).pop("__warningregistry__", None)
         for _ in range(2):
             with pytest.raises(AssertionError):
                 model.computeCost(None)

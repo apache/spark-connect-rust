@@ -1538,19 +1538,34 @@ def test_one_vs_rest_calls_custom_classifier_fit_for_each_binary_problem(session
     assert [r.prediction for r in model.transform(data).orderBy("label").collect()] == [0.0, 1.0, 2.0]
 
 
-def test_kmeans_weighted_clusters_summary_and_persistence(session, tmp_path, native_operations_only):
+@pytest.mark.parametrize(
+    "name, options, cluster_sizes",
+    [
+        ("KMeans", {"k": 2}, [2, 2]),
+        # The divisibility threshold leaves two of the four requested clusters empty.
+        ("BisectingKMeans", {"k": 4, "minDivisibleClusterSize": 0.75}, [2, 2, 0, 0]),
+    ],
+    ids=["KMeans", "BisectingKMeans"],
+)
+def test_weighted_clusters_summary_and_persistence(
+    session, tmp_path, native_operations_only, name, options, cluster_sizes,
+):
     import numpy as np
-    from pyspark.ml.clustering import KMeans, KMeansModel, KMeansSummary
+    import pyspark.ml.clustering as ml
+
+    estimator_cls = getattr(ml, name)
+    model_cls = getattr(ml, name + "Model")
 
     points = [(0.0, 1.0), (2.0, 3.0), (10.0, 3.0), (14.0, 1.0)]
     data = session.createDataFrame(
         [(i, Vectors.dense([x]), w) for i, (x, w) in enumerate(points)],
         ["id", "features", "weight"],
     )
-    estimator = KMeans(k=2, seed=42, weightCol="weight", predictionCol="group")
+    estimator = estimator_cls(**options, seed=42, weightCol="weight", predictionCol="group")
     model = estimator.fit(data)
-    assert type(model) is KMeansModel and model.uid == estimator.uid and model.numFeatures == 1
+    assert type(model) is model_cls and model.uid == estimator.uid and model.numFeatures == 1
     centers = model.clusterCenters()
+    assert len(centers) == 2
     assert all(isinstance(c, np.ndarray) and c.shape == (1,) for c in centers)
     left = model.predict(Vectors.sparse(1, {}))
     right = model.predict(Vectors.dense([14.0]))
@@ -1558,23 +1573,26 @@ def test_kmeans_weighted_clusters_summary_and_persistence(session, tmp_path, nat
 
     assert model.hasSummary
     summary = model.summary
-    assert type(summary) is KMeansSummary and summary.k == 2
+    assert type(summary) is getattr(ml, name + "Summary") and summary.k == estimator.getK()
     assert summary.featuresCol == "features" and summary.predictionCol == "group"
-    assert summary.clusterSizes == [2, 2] and 0 < summary.numIter <= estimator.getMaxIter()
+    assert summary.clusterSizes == cluster_sizes and 0 < summary.numIter <= estimator.getMaxIter()
     assert summary.trainingCost == pytest.approx(15.0)
+    if name == "BisectingKMeans":
+        with pytest.warns(FutureWarning, match="Deprecated in 3.0.0"):
+            assert model.computeCost(data) == pytest.approx(12.5)
     assert summary.cluster.columns == ["group"]
     expected = [left, left, right, right]
     assert [r.group for r in summary.predictions.orderBy("id").select("group").collect()] == expected
 
     estimator_path = str(tmp_path / "estimator")
     estimator.save(estimator_path)
-    restored_estimator = KMeans.load(estimator_path)
+    restored_estimator = estimator_cls.load(estimator_path)
     assert restored_estimator.uid == estimator.uid and restored_estimator.getWeightCol() == "weight"
     model_path = str(tmp_path / "model")
     model.save(model_path)
-    restored = KMeansModel.load(model_path)
+    restored = model_cls.load(model_path)
     assert restored.uid == model.uid and not restored.hasSummary
-    with pytest.raises(RuntimeError, match="No training summary available for this KMeansModel"):
+    with pytest.raises(RuntimeError, match=f"No training summary available for this {name}Model"):
         _ = restored.summary
     pending = restored.transform(data).orderBy("id").select("group")
     del restored

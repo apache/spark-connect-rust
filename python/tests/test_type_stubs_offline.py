@@ -355,10 +355,15 @@ def user_mypy(tmp_path_factory):
     ml_aliases += [
         "import pyspark.ml.clustering as clustering",
         "import pyspark.ml.connect.clustering as native_clustering",
+        "def fit_bisecting(df: DataFrame) -> clustering.BisectingKMeansModel:",
+        "    return native_clustering.BisectingKMeans(k=4).setMinDivisibleClusterSize(0.75).fit(df)",
         "def fit_kmeans(df: DataFrame) -> clustering.KMeansModel:",
         "    return native_clustering.KMeans(k=2).setIntermediateStorageLevel('DISK_ONLY').fit(df)",
     ]
-    for name in ("KMeans", "KMeansModel", "KMeansSummary"):
+    for name in (
+        "KMeans", "KMeansModel", "KMeansSummary",
+        "BisectingKMeans", "BisectingKMeansModel", "BisectingKMeansSummary",
+    ):
         ml_aliases += [
             f"def to_native_{name}(value: clustering.{name}) -> native_clustering.{name}:",
             "    return value",

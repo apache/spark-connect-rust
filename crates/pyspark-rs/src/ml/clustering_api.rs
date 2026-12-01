@@ -144,8 +144,7 @@ native_model! {
         let py = slf.py();
         let pysparks = py
             .import("pyspark.ml.clustering")?
-            .getattr("BisectingKMeansModel")?
-            .getattr("computeCost")?;
+            .getattr("_upstream_bisecting_kmeans_compute_cost")?;
         py.import("pyspark.ml._native_classes")?.call_method1(
             "_warn_as",
             (

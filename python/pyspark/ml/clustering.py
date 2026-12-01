@@ -22,9 +22,17 @@ def _load_clustering():
     source = Path(__file__).with_name("_upstream") / "clustering.py"
     SourceFileLoader(__name__, str(source)).exec_module(module)
     reference = SimpleNamespace(**vars(module))
-    names = ("KMeans", "KMeansModel", "KMeansSummary")
+    # Keep the original warning location and the public module's warning registry for computeCost.
+    module._upstream_bisecting_kmeans_compute_cost = reference.BisectingKMeansModel.computeCost
+    names = (
+        "KMeans", "KMeansModel", "KMeansSummary",
+        "BisectingKMeans", "BisectingKMeansModel", "BisectingKMeansSummary",
+    )
     native = {name: getattr(_pyspark, name) for name in names}
-    publish(native, reference, public_module=__name__, eager_params=("KMeans", "KMeansModel"))
+    publish(
+        native, reference, public_module=__name__,
+        eager_params=("KMeans", "KMeansModel", "BisectingKMeans", "BisectingKMeansModel"),
+    )
     vars(module).update(native)
 
 
