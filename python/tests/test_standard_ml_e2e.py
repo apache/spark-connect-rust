@@ -1819,3 +1819,29 @@ def test_fpgrowth_subclass_creates_its_model_after_native_fit(session, native_op
     native_operations_only.undo()
     del predictions, result
     gc.collect()
+
+
+def test_prefixspan_subclass_getters_are_captured_in_lazy_patterns(
+    session, monkeypatch, native_operations_only,
+):
+    from pyspark.ml import fpm
+
+    def python_helper(*args):
+        pytest.fail("PrefixSpan used the Python helper relation")
+
+    monkeypatch.setattr(fpm, "invoke_helper_relation", python_helper)
+
+    class LongerPatterns(fpm.PrefixSpan):
+        def getMaxPatternLength(self):
+            return super().getMaxPatternLength() + 1
+
+    events = session.sql(
+        "SELECT array(array('a'), array('b')) AS events "
+        "UNION ALL SELECT array(array('a'), array('b'), array('c')) AS events"
+    )
+    miner = LongerPatterns(minSupport=1.0, maxPatternLength=1, sequenceCol="events")
+    patterns = miner.findFrequentSequentialPatterns(events)
+    miner.setSequenceCol("changed")
+    assert sorted((row.sequence, row.freq) for row in patterns.collect()) == [
+        ([["a"]], 2), ([["a"], ["b"]], 2), ([["b"]], 2),
+    ]

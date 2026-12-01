@@ -18,52 +18,8 @@
 # pyspark.ml.fpm of Apache Spark v4.3.0:
 # do not edit. Type checkers read this stub instead of the module of the drop-in.
 
-import pyspark.ml.fpm as _pysparks
 from pyspark.ml.fpm import FPGrowth as FPGrowth
 from pyspark.ml.fpm import FPGrowthModel as FPGrowthModel
+from pyspark.ml.fpm import PrefixSpan as PrefixSpan
 
 __all__ = ['FPGrowth', 'FPGrowthModel', 'PrefixSpan']
-
-class PrefixSpan(_pysparks.PrefixSpan):
-    """A parallel PrefixSpan algorithm to mine frequent sequential patterns.
-    The PrefixSpan algorithm is described in J. Pei, et al., PrefixSpan: Mining Sequential Patterns
-    Efficiently by Prefix-Projected Pattern Growth
-    (see `here <https://doi.org/10.1109/ICDE.2001.914830>`_).
-    This class is not yet an Estimator/Transformer, use :py:func:`findFrequentSequentialPatterns`
-    method to run the PrefixSpan algorithm.
-
-    .. versionadded:: 2.4.0
-
-    Notes
-    -----
-    See `Sequential Pattern Mining (Wikipedia)       <https://en.wikipedia.org/wiki/Sequential_Pattern_Mining>`_
-
-    Examples
-    --------
-    >>> from pyspark.ml.fpm import PrefixSpan
-    >>> from pyspark.sql import Row
-    >>> df = sc.parallelize([Row(sequence=[[1, 2], [3]]),
-    ...                      Row(sequence=[[1], [3, 2], [1, 2]]),
-    ...                      Row(sequence=[[1, 2], [5]]),
-    ...                      Row(sequence=[[6]])]).toDF()
-    >>> prefixSpan = PrefixSpan()
-    >>> prefixSpan.getMaxLocalProjDBSize()
-    32000000
-    >>> prefixSpan.getSequenceCol()
-    'sequence'
-    >>> prefixSpan.setMinSupport(0.5)
-    PrefixSpan...
-    >>> prefixSpan.setMaxPatternLength(5)
-    PrefixSpan...
-    >>> prefixSpan.findFrequentSequentialPatterns(df).sort("sequence").show(truncate=False)
-    +----------+----+
-    |sequence  |freq|
-    +----------+----+
-    |[[1]]     |3   |
-    |[[1], [3]]|2   |
-    |[[2]]     |3   |
-    |[[2, 1]]  |3   |
-    |[[3]]     |2   |
-    +----------+----+
-    ...
-    """

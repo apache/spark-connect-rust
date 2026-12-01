@@ -169,54 +169,41 @@ impl PrefixSpan {
         dataset: &DataFrame,
     ) -> spark_connect_core::error::Result<DataFrame> {
         use proto::expression::literal::LiteralType as L;
-        use proto::fetch::method::args::ArgsType;
         let mut params = self.params.to_proto().params;
-        let defaults = [
-            ("minSupport", L::Double(0.1)),
-            ("maxPatternLength", L::Integer(10)),
-            ("maxLocalProjDBSize", L::Integer(32000000)),
-            ("sequenceCol", L::String("sequence".into())),
-        ];
-        let mut args = vec![proto::fetch::method::Args {
-            args_type: Some(ArgsType::Input(dataset.relation()?)),
-        }];
-        for (name, default) in defaults {
-            let value = params
-                .remove(name)
-                .unwrap_or_else(|| proto::expression::Literal {
-                    literal_type: Some(default),
-                    ..Default::default()
-                });
-            args.push(proto::fetch::method::Args {
-                args_type: Some(ArgsType::Param(value)),
+        let args =
+            [
+                ("minSupport", L::Double(0.1)),
+                ("maxPatternLength", L::Integer(10)),
+                ("maxLocalProjDBSize", L::Integer(32000000)),
+                ("sequenceCol", L::String("sequence".into())),
+            ]
+            .map(|(name, default)| {
+                FetchArg::Literal(params.remove(name).unwrap_or_else(|| {
+                    proto::expression::Literal {
+                        literal_type: Some(default),
+                        ..Default::default()
+                    }
+                }))
             });
-        }
-        let relation = proto::Relation {
-            rel_type: Some(proto::relation::RelType::MlRelation(Box::new(
-                proto::MlRelation {
-                    ml_type: Some(proto::ml_relation::MlType::Fetch(proto::Fetch {
-                        obj_ref: Some(proto::ObjectRef {
-                            id: "______ML_CONNECT_HELPER______".into(),
-                        }),
-                        methods: vec![proto::fetch::Method {
-                            method: "prefixSpanFindFrequentSequentialPatterns".into(),
-                            args,
-                        }],
-                    })),
-                    ..Default::default()
-                },
-            ))),
-            ..Default::default()
-        };
-        Ok(DataFrame::new(
-            dataset.session.clone(),
-            LogicalPlan::MlTransform {
-                ml_relation: Box::new(relation),
-                input: dataset.plan.clone(),
-                owner: None,
-                input_at: crate::plan::MlInputAt::Nowhere,
-            },
-        ))
+        Self::find_frequent_sequential_patterns_with_args(
+            &dataset.session,
+            FetchArg::Input(dataset.clone()),
+            args,
+        )
+    }
+
+    /// Build the helper relation for clients that resolve their own parameter getters.
+    /// The parameters are minSupport, maxPatternLength, maxLocalProjDBSize and sequenceCol, in order.
+    pub fn find_frequent_sequential_patterns_with_args(
+        session: &SparkSession,
+        input: FetchArg,
+        params: impl IntoIterator<Item = FetchArg>,
+    ) -> spark_connect_core::error::Result<DataFrame> {
+        attribute_relation(
+            &MlTarget::helper(session),
+            "prefixSpanFindFrequentSequentialPatterns",
+            std::iter::once(input).chain(params).collect(),
+        )
     }
 }
 

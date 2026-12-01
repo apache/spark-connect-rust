@@ -8,7 +8,7 @@ import pytest
 from _frequent_patterns import GOLDEN, configured
 from _mock_connect_server import mock_connect_session
 from pyspark import _pyspark
-from pyspark.ml.connect import fpm
+from pyspark.ml import fpm
 from pyspark.sql import SparkSession
 from pyspark.sql.connect import proto as pb2
 from test_ml_offline import _commands_but_deletes, _operator_info, _relation, _requests_but_deletes
