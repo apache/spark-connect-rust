@@ -99,22 +99,14 @@ impl PyOneVsRestModel {
 /// The defaults of the classifier `classifier`, which PySpark's submodels have as the classifier's
 /// copy has them (see `params_api::fit_defaults`).
 fn classifier_defaults(classifier: &Bound<'_, PyAny>) -> PyResult<params_api::OwnDefaults> {
-    if let Ok(value) = classifier.cast::<crate::ml::PyLinearSVC>() {
-        return params_api::fit_defaults(value);
+    let (_, values) = object::ml_params(classifier)?;
+    let mut defaults = Vec::with_capacity(values.len());
+    for param in params_api::params_of(classifier)? {
+        if let Some(value) = values.get_item(&param.name)? {
+            defaults.push((param.name.as_str(), value.unbind()));
+        }
     }
-    if let Ok(value) = classifier.cast::<crate::ml::PyNaiveBayes>() {
-        return params_api::fit_defaults(value);
-    }
-    if let Ok(value) = classifier.cast::<crate::ml::PyFMClassifier>() {
-        return params_api::fit_defaults(value);
-    }
-    if let Ok(value) = classifier.cast::<crate::ml::PyMultilayerPerceptronClassifier>() {
-        return params_api::fit_defaults(value);
-    }
-    if let Ok(value) = classifier.cast::<crate::ml::PyLogisticRegression>() {
-        return params_api::fit_defaults(value);
-    }
-    Ok(Vec::new())
+    Ok(defaults)
 }
 
 /// A generic model of a submodel of a classifier without a typed class.
@@ -732,44 +724,14 @@ fn save_one_vs_rest_model(
     Ok(())
 }
 
-/// The static name of the param `name` of a OneVsRest, as the table of its params has it.
-fn static_param_name(name: &str) -> PyResult<&'static str> {
-    ONE_VS_REST_PARAMS
-        .iter()
-        .find(|(param, _)| *param == name)
-        .map(|(param, _)| *param)
-        .ok_or_else(|| PyValueError::new_err(format!("Cannot find param with name {name}.")))
-}
-
-/// Set the params of the `paramMap` of the metadata `metadata` in `target`, as
-/// `DefaultParamsReader.getAndSetParams` does, without the classifier. A null of a param is set as
-/// it is.
-fn set_metadata_params<T: params_api::ParamsHolder>(
-    target: &Bound<'_, T>,
-    metadata: &Bound<'_, PyAny>,
-) -> PyResult<()> {
-    let py = target.py();
-    let param_map = metadata.get_item("paramMap")?;
-    for item in param_map.call_method0("items")?.try_iter()? {
-        let item = item?;
-        let name = item.get_item(0)?;
-        let name_text: String = name.extract()?;
-        if name_text == "classifier" {
-            continue;
-        }
-        let value = item.get_item(1)?;
-        if value.is_none() {
-            let name = static_param_name(&name_text)?;
-            params_api::ParamsHolder::put(
-                &mut *target.try_borrow_mut()?,
-                py,
-                name,
-                Converted::Null,
-            )?;
-        } else {
-            params_api::set_by_name(target, &name_text, &value)?;
-        }
-    }
+/// Apply the saved values and defaults with the same conversions and metadata-version rules
+/// as the standard readers. The classifier has already been loaded from its own directory.
+fn set_metadata_params(target: &Bound<'_, PyAny>, metadata: &Bound<'_, PyAny>) -> PyResult<()> {
+    target
+        .py()
+        .import("pyspark.ml.util")?
+        .getattr("DefaultParamsReader")?
+        .call_method1("getAndSetParams", (target, metadata, ["classifier"]))?;
     Ok(())
 }
 
@@ -782,25 +744,15 @@ pub(crate) fn load_one_vs_rest(
 ) -> PyResult<Py<PyAny>> {
     let metadata = load_metadata_dict(py, session, path)?;
     let classifier = load_params_instance(py, spark, session, &join_path(path, "classifier"))?;
-    let estimator = crate::ml::object::new_object(
-        py,
-        PyOneVsRest {
-            inner: OneVsRest::new(),
-            raw: Vec::new(),
-            set_order: params_api::SetOrder::default(),
-            gc_ready: crate::gc::GcReady::new(),
-        },
-    )?;
-    params_api::ParamsHolder::put(
-        &mut *estimator.try_borrow_mut()?,
-        py,
-        "classifier",
-        Converted::Raw(classifier.unbind()),
-    )?;
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("classifier", classifier)?;
+    let estimator = py
+        .import("pyspark.ml.classification")?
+        .getattr("OneVsRest")?
+        .call((), Some(&kwargs))?;
+    estimator.call_method1("_resetUid", (metadata.get_item("uid")?,))?;
     set_metadata_params(&estimator, &metadata)?;
-    let uid = metadata_str(&metadata.get_item("uid")?)?;
-    params_api::NativeInstance::set_uid(&mut *estimator.try_borrow_mut()?, &uid);
-    Ok(estimator.into_any().unbind())
+    Ok(estimator.unbind())
 }
 
 /// The core model of the loaded model `model`, of one of the native classification models that the
@@ -885,6 +837,6 @@ fn load_one_vs_rest_model(
     let model = crate::ml::object::new_object(py, model)?;
     let uid = metadata_str(&metadata.get_item("uid")?)?;
     params_api::NativeInstance::set_uid(&mut *model.try_borrow_mut()?, &uid);
-    set_metadata_params(&model, &metadata)?;
+    set_metadata_params(model.as_any(), &metadata)?;
     Ok(model.into_any().unbind())
 }

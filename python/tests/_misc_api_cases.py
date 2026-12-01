@@ -40,8 +40,8 @@ CLASSES = {
         ("pyspark.ml.classification", "FMClassificationModel", "pyspark.ml.classification"),
     ],
     "OneVsRest": [
-        ("pyspark.ml.connect.classification", "OneVsRest", "pyspark.ml.classification"),
-        ("pyspark.ml.connect.classification", "OneVsRestModel", "pyspark.ml.classification"),
+        ("pyspark.ml.classification", "OneVsRest", "pyspark.ml.classification"),
+        ("pyspark.ml.classification", "OneVsRestModel", "pyspark.ml.classification"),
     ],
 }
 

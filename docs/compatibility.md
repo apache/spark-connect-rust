@@ -5075,7 +5075,7 @@ summary classes. The estimator is also available from `pyspark.ml.connect`.
 
 ## Native OneVsRest
 
-`spark_connect::ml::OneVsRest` and `pyspark.ml.connect.classification.OneVsRest`
+`spark_connect::ml::OneVsRest` and `pyspark.ml.classification.OneVsRest`
 implement the multiclass reduction in Rust. Supply a native binary classifier,
 for example `OneVsRest::new().set_classifier(LinearSVC::new())` in Rust or
 `OneVsRest(classifier=LinearSVC())` in Python. The `Classifier` enum accepts all
@@ -5084,14 +5084,11 @@ DecisionTreeClassifier, RandomForestClassifier, GBTClassifier, NaiveBayes,
 FMClassifier and MultilayerPerceptronClassifier. Perceptron base classifiers need
 a two-unit output layer.
 
-In Python, the classifier can be any other object, as in PySpark. The native fit is that of a
-classifier of exactly a native class. Any other classifier, such as PySpark's own classes of
-`pyspark.ml.classification`, or a Python subclass of them or of a native class, is fit by PySpark's
-own `OneVsRest._fit` over the estimator's params, which runs the classifier's own `fit` and `_fit`
-for each class (`classifier.fit(trainingDataset, paramMap)`), overrides of a subclass too. Its
-model is PySpark's `OneVsRestModel` of the classifier's own models. A None classifier is fit there
-too, and fails at its first use. So is a dataset that is not a Spark DataFrame: a pandas DataFrame
-raises the `KeyError` of PySpark's pandas aggregate of its max label.
+The standard and compatibility imports expose the same estimator and model. Python setters
+update their native parameters immediately. Built-in classifiers use the Rust class fits.
+For custom classifiers, Python subclasses and instance-specific fit hooks, PySpark calls
+the classifier's `fit` once per class. The resulting `OneVsRestModel` composes the transforms
+of its current submodels, including user overrides and replacements in `model.models`.
 
 All seven PySpark constructor parameters have named setters. Rust exposes scalar
 parameter getters and the configured classifier. Fits clone the base classifier

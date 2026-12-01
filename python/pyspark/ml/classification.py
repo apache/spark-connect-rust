@@ -47,7 +47,11 @@ def _load_classification():
     source = Path(__file__).with_name("_upstream") / "classification.py"
     SourceFileLoader(__name__, str(source)).exec_module(module)
     reference = SimpleNamespace(**vars(module))
+    # Custom base classifiers run PySpark's fit loop with their Python overrides. Its
+    # globals resolve OneVsRestModel to the public class published below.
+    module._one_vs_rest_fit = reference.OneVsRest._fit
     names = (
+        "OneVsRest", "OneVsRestModel",
         "FMClassifier",
         "FMClassificationModel",
         "FMClassificationSummary",
@@ -83,6 +87,7 @@ def _load_classification():
     publish(
         native, reference, public_module=__name__,
         eager_params=(
+            "OneVsRest", "OneVsRestModel",
             "FMClassifier", "FMClassificationModel",
             "MultilayerPerceptronClassifier", "MultilayerPerceptronClassificationModel",
             "NaiveBayes", "NaiveBayesModel",

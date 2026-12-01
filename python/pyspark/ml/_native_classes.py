@@ -244,11 +244,12 @@ def _sync(obj, synced=None):
 def _sync_values(value, synced):
     """Sync (`_sync`) each object of native params of `value`, of its lists, tuples and dicts (a
     grid's param maps) too."""
-    if isinstance(value, dict):
-        for item in value.values():
-            _sync_values(item, synced)
-    elif isinstance(value, (list, tuple)):
-        for item in value:
+    if isinstance(value, (dict, list, tuple)):
+        if id(value) in synced:
+            return
+        synced.add(id(value))
+        items = value.values() if isinstance(value, dict) else value
+        for item in items:
             _sync_values(item, synced)
     elif not isinstance(value, type) and _has_params(type(value)):
         _sync(value, synced)

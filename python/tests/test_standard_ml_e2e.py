@@ -1450,3 +1450,89 @@ def test_fm_classifier_interaction_weighted_summaries_and_persistence(
     del restored
     gc.collect()
     assert [row.prediction for row in pending.collect()] == [1.0, 1.0]
+
+
+def test_one_vs_rest_native_class_fits_and_model_order(session, tmp_path, monkeypatch):
+    import pyspark.ml.classification as classification
+    from pyspark.ml.classification import (
+        DecisionTreeClassificationModel,
+        DecisionTreeClassifier,
+        OneVsRest,
+        OneVsRestModel,
+    )
+
+    def unexpected_python_fit(*args, **kwargs):
+        pytest.fail("OneVsRest used the Python fit loop for a built-in classifier")
+
+    monkeypatch.setattr(classification, "_one_vs_rest_fit", unexpected_python_fit)
+    rows = [(float(i), Vectors.sparse(3, {i: 1.0})) for i in range(3)]
+    data = session.createDataFrame(rows, ["label", "features"])
+    base = DecisionTreeClassifier(maxDepth=1, seed=7)
+    est = OneVsRest(classifier=base, parallelism=2, predictionCol="pred")
+    est_path = str(tmp_path / "ovr")
+    est._setDefault(parallelism=5)
+    est.save(est_path)
+    loaded = OneVsRest.load(est_path)
+    assert loaded._defaultParamMap[loaded.parallelism] == 5 and loaded.getParallelism() == 2
+    assert loaded.uid == est.uid and loaded.getClassifier().uid == base.uid
+    model = loaded.fit(data)
+    assert type(model) is OneVsRestModel and model.uid != est.uid
+    assert len(model.models) == 3
+    assert all(type(m) is DecisionTreeClassificationModel and m.uid == base.uid for m in model.models)
+
+    def predictions(model):
+        return [r.pred for r in model.transform(data).orderBy("label").select("pred").collect()]
+
+    assert predictions(model) == [0.0, 1.0, 2.0]
+    model_path = str(tmp_path / "model")
+    model.save(model_path)
+    restored = OneVsRestModel.load(model_path)
+    assert restored.uid == model.uid
+    assert predictions(restored) == [0.0, 1.0, 2.0]
+    restored.models.reverse()
+    assert predictions(restored) == [2.0, 1.0, 0.0]
+
+    base._setDefault(impurity="entropy")
+    defaults = OneVsRest()._setDefault(
+        classifier=base, labelCol="target", featuresCol="input", predictionCol="result",
+    )
+    renamed = data.toDF("target", "input")
+    default_model = defaults.fit(renamed)
+    assert default_model.getClassifier() is base and not default_model.isSet("classifier")
+    assert default_model.getFeaturesCol() == "input" and not default_model.isSet("featuresCol")
+    assert [m.getImpurity() for m in default_model.models] == ["entropy"] * 3
+    assert [r.result for r in default_model.transform(renamed).orderBy("target").collect()] == [0.0, 1.0, 2.0]
+
+
+@pytest.mark.parametrize("instance_hook", [False, True], ids=["subclass", "instance"])
+def test_one_vs_rest_calls_custom_classifier_fit_for_each_binary_problem(session, instance_hook):
+    from pyspark.ml.classification import DecisionTreeClassifier, OneVsRest, OneVsRestModel
+
+    calls = []
+
+    def record(estimator, dataset):
+        label = estimator.getLabelCol()
+        calls.append([r[0] for r in dataset.orderBy("label").select(label).collect()])
+
+    class RecordingTree(DecisionTreeClassifier):
+        def _fit(self, dataset):
+            record(self, dataset)
+            return super()._fit(dataset)
+
+    rows = [(float(i), Vectors.sparse(3, {i: 1.0})) for i in range(3)]
+    data = session.createDataFrame(rows, ["label", "features"])
+    if instance_hook:
+        classifier = DecisionTreeClassifier(maxDepth=1, seed=7)
+        original_fit = classifier.fit
+
+        def fit(dataset, params):
+            record(classifier.copy(params), dataset)
+            return original_fit(dataset, params)
+
+        classifier.fit = fit
+    else:
+        classifier = RecordingTree(maxDepth=1, seed=7)
+    model = OneVsRest(classifier=classifier, parallelism=1).fit(data)
+    assert calls == [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+    assert type(model) is OneVsRestModel and model.getClassifier() is classifier
+    assert [r.prediction for r in model.transform(data).orderBy("label").collect()] == [0.0, 1.0, 2.0]
