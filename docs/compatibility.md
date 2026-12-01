@@ -5332,6 +5332,11 @@ Spark Connect operations. A fitted discretizer returns a new `Bucketizer` with
 its own UID and the learned `splits` or `splitsArray`. It can transform data and
 be saved and loaded independently of the estimator.
 
+Standard `DCT`, `ElementwiseProduct`, `Interaction`, and `PolynomialExpansion`
+use Rust for transformation and persistence. `ElementwiseProduct` accepts dense
+and sparse scaling vectors. `Interaction` uses the input column metadata to
+encode nominal features and name the output vector attributes.
+
 | Area | Stages |
 | --- | --- |
 | Text and categorical features | CountVectorizer, HashingTF, IDF, Word2Vec, Tokenizer, RegexTokenizer, NGram, StopWordsRemover, StringIndexer, IndexToString, OneHotEncoder, TargetEncoder, FeatureHasher |

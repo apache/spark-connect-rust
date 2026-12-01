@@ -11,10 +11,11 @@ if TYPE_CHECKING:
 
 
 _NATIVE_FEATURES = (
-    "Binarizer", "Bucketizer", "CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
-    "IndexToString", "MaxAbsScaler", "MaxAbsScalerModel", "MinMaxScaler", "MinMaxScalerModel",
-    "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "QuantileDiscretizer", "RegexTokenizer",
-    "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
+    "Binarizer", "Bucketizer", "CountVectorizer", "CountVectorizerModel", "DCT",
+    "ElementwiseProduct", "HashingTF", "IDF", "IDFModel", "IndexToString", "Interaction",
+    "MaxAbsScaler", "MaxAbsScalerModel", "MinMaxScaler", "MinMaxScalerModel",
+    "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PolynomialExpansion",
+    "QuantileDiscretizer", "RegexTokenizer", "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
     "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
     "VectorAssembler", "VectorSizeHint", "VectorSlicer",
 )

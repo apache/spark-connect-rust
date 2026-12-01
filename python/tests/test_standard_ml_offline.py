@@ -410,12 +410,12 @@ def test_standard_evaluator_subclass_dispatches_on_the_parameter_copy():
 
 
 def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.feature import DCT
+    from pyspark.ml.connect.feature import SQLTransformer
 
-    stage = DCT()
+    stage = SQLTransformer()
     previous = _pyspark._ml_params(stage)
-    stage.setInverse(True)
-    assert stage.getInverse() is True
+    stage.setStatement("SELECT * FROM __THIS__")
+    assert stage.getStatement() == "SELECT * FROM __THIS__"
     assert _pyspark._ml_params(stage) == previous
     stage.write()
     _assert_native_params_match(stage)
@@ -1099,10 +1099,11 @@ from pyspark import _pyspark
 from pyspark.ml import feature
 from pyspark.ml import connect
 assert pickle.loads(pickle.dumps(feature.invoke_helper_attr)) is feature.invoke_helper_attr
-for name in ("Binarizer", "Bucketizer", "CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
-             "IndexToString", "MaxAbsScaler", "MaxAbsScalerModel", "MinMaxScaler", "MinMaxScalerModel",
-             "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "QuantileDiscretizer", "RegexTokenizer",
-             "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
+for name in ("Binarizer", "Bucketizer", "CountVectorizer", "CountVectorizerModel", "DCT",
+             "ElementwiseProduct", "HashingTF", "IDF", "IDFModel", "IndexToString", "Interaction",
+             "MaxAbsScaler", "MaxAbsScalerModel", "MinMaxScaler", "MinMaxScalerModel",
+             "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PolynomialExpansion",
+             "QuantileDiscretizer", "RegexTokenizer", "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
              "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
              "VectorAssembler", "VectorSizeHint", "VectorSlicer"):
     cls = getattr(feature, name)
@@ -1117,6 +1118,9 @@ for name in ("Binarizer", "Bucketizer", "CountVectorizer", "CountVectorizerModel
     ("Binarizer", "thresholds", [0.5], [-1.0, 1.0]),
     ("Bucketizer", "splitsArray", [[0, 1, 2]], [[-1, 0, 1], [0, 2, 4]]),
     ("QuantileDiscretizer", "numBucketsArray", [2], [2, 3]),
+    ("DCT", "inverse", True, False),
+    ("Interaction", "inputCols", ["x", "y"], ["v", "category"]),
+    ("PolynomialExpansion", "degree", 3, 2),
     ("CountVectorizer", "vocabSize", 8, 4),
     ("HashingTF", "binary", False, True),
     ("IDF", "minDocFreq", 1, 2),
@@ -1150,6 +1154,26 @@ def test_standard_feature_eager_params_and_copy(name, param, first, second):
         assert obj.getOrDefault(param) == first
         _assert_native_params_match(obj)
     assert stage.getOrDefault(param) == second
+
+
+def test_standard_elementwise_product_eager_vector_parameter():
+    from pyspark.ml.feature import ElementwiseProduct
+    from pyspark.ml.linalg import DenseVector, SparseVector, Vectors
+
+    stage = ElementwiseProduct(scalingVec=[1.0, 0.0, -1.0])
+    assert isinstance(stage.getScalingVec(), DenseVector)
+    _assert_native_params_match(stage)
+
+    weights = Vectors.sparse(3, {1: 2.0})
+    assert stage.setScalingVec(weights) is stage
+    native_weights = _pyspark._ml_params(stage)[0]["scalingVec"]
+    assert isinstance(native_weights, SparseVector) and native_weights == weights
+    copied = stage.copy({stage.scalingVec: [2.0, 3.0, 4.0]})
+    for obj in (copied, pickle.loads(pickle.dumps(copied))):
+        assert obj.uid == stage.uid and isinstance(obj.getScalingVec(), DenseVector)
+        assert list(obj.getScalingVec()) == [2.0, 3.0, 4.0]
+        _assert_native_params_match(obj)
+    assert stage.getScalingVec() == weights
 
 
 def test_vector_transformer_dispatches_to_subclass_on_parameter_copy():

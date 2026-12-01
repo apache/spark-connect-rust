@@ -96,10 +96,13 @@ from pyspark.ml.feature import Binarizer as Binarizer
 from pyspark.ml.feature import Bucketizer as Bucketizer
 from pyspark.ml.feature import CountVectorizer as CountVectorizer
 from pyspark.ml.feature import CountVectorizerModel as CountVectorizerModel
+from pyspark.ml.feature import DCT as DCT
+from pyspark.ml.feature import ElementwiseProduct as ElementwiseProduct
 from pyspark.ml.feature import HashingTF as HashingTF
 from pyspark.ml.feature import IDF as IDF
 from pyspark.ml.feature import IDFModel as IDFModel
 from pyspark.ml.feature import IndexToString as IndexToString
+from pyspark.ml.feature import Interaction as Interaction
 from pyspark.ml.feature import MaxAbsScaler as MaxAbsScaler
 from pyspark.ml.feature import MaxAbsScalerModel as MaxAbsScalerModel
 from pyspark.ml.feature import MinMaxScaler as MinMaxScaler
@@ -108,6 +111,7 @@ from pyspark.ml.feature import NGram as NGram
 from pyspark.ml.feature import Normalizer as Normalizer
 from pyspark.ml.feature import OneHotEncoder as OneHotEncoder
 from pyspark.ml.feature import OneHotEncoderModel as OneHotEncoderModel
+from pyspark.ml.feature import PolynomialExpansion as PolynomialExpansion
 from pyspark.ml.feature import QuantileDiscretizer as QuantileDiscretizer
 from pyspark.ml.feature import RegexTokenizer as RegexTokenizer
 from pyspark.ml.feature import RobustScaler as RobustScaler
@@ -271,74 +275,6 @@ class ChiSqSelectorModel(_pysparks.ChiSqSelectorModel):
     """Model fitted by :py:class:`ChiSqSelector`.
 
     .. versionadded:: 2.0.0
-    """
-class DCT(_pysparks.DCT):
-    """A feature transformer that takes the 1D discrete cosine transform
-    of a real vector. No zero padding is performed on the input vector.
-    It returns a real vector of the same length representing the DCT.
-    The return vector is scaled such that the transform matrix is
-    unitary (aka scaled DCT-II).
-
-    .. versionadded:: 1.6.0
-
-    Notes
-    -----
-    `More information on Wikipedia       <https://en.wikipedia.org/wiki/Discrete_cosine_transform#DCT-II Wikipedia>`_.
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df1 = spark.createDataFrame([(Vectors.dense([5.0, 8.0, 6.0]),)], ["vec"])
-    >>> dct = DCT( )
-    >>> dct.setInverse(False)
-    DCT...
-    >>> dct.setInputCol("vec")
-    DCT...
-    >>> dct.setOutputCol("resultVec")
-    DCT...
-    >>> df2 = dct.transform(df1)
-    >>> df2.head().resultVec
-    DenseVector([10.969..., -0.707..., -2.041...])
-    >>> df3 = DCT(inverse=True, inputCol="resultVec", outputCol="origVec").transform(df2)
-    >>> df3.head().origVec
-    DenseVector([5.0, 8.0, 6.0])
-    >>> dctPath = temp_path + "/dct"
-    >>> dct.save(dctPath)
-    >>> loadedDtc = DCT.load(dctPath)
-    >>> loadedDtc.transform(df1).take(1) == dct.transform(df1).take(1)
-    True
-    >>> loadedDtc.getInverse()
-    False
-    """
-class ElementwiseProduct(_pysparks.ElementwiseProduct):
-    """Outputs the Hadamard product (i.e., the element-wise product) of each input vector
-    with a provided "weight" vector. In other words, it scales each column of the dataset
-    by a scalar multiplier.
-
-    .. versionadded:: 1.5.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([(Vectors.dense([2.0, 1.0, 3.0]),)], ["values"])
-    >>> ep = ElementwiseProduct()
-    >>> ep.setScalingVec(Vectors.dense([1.0, 2.0, 3.0]))
-    ElementwiseProduct...
-    >>> ep.setInputCol("values")
-    ElementwiseProduct...
-    >>> ep.setOutputCol("eprod")
-    ElementwiseProduct...
-    >>> ep.transform(df).head().eprod
-    DenseVector([2.0, 2.0, 9.0])
-    >>> ep.setParams(scalingVec=Vectors.dense([2.0, 3.0, 5.0])).transform(df).head().eprod
-    DenseVector([4.0, 3.0, 15.0])
-    >>> elementwiseProductPath = temp_path + "/elementwise-product"
-    >>> ep.save(elementwiseProductPath)
-    >>> loadedEp = ElementwiseProduct.load(elementwiseProductPath)
-    >>> loadedEp.getScalingVec() == ep.getScalingVec()
-    True
-    >>> loadedEp.transform(df).take(1) == ep.transform(df).take(1)
-    True
     """
 class FeatureHasher(_pysparks.FeatureHasher):
     """Feature hashing projects a set of categorical or numerical features into a feature vector of
@@ -513,40 +449,6 @@ class ImputerModel(_pysparks.ImputerModel):
 
     .. versionadded:: 2.2.0
     """
-class Interaction(_pysparks.Interaction):
-    """Implements the feature interaction transform. This transformer takes in Double and Vector type
-    columns and outputs a flattened vector of their feature interactions. To handle interaction,
-    we first one-hot encode any nominal features. Then, a vector of the feature cross-products is
-    produced.
-
-    For example, given the input feature values `Double(2)` and `Vector(3, 4)`, the output would be
-    `Vector(6, 8)` if all input features were numeric. If the first feature was instead nominal
-    with four categories, the output would then be `Vector(0, 0, 0, 0, 3, 4, 0, 0)`.
-
-    .. versionadded:: 3.0.0
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame([(0.0, 1.0), (2.0, 3.0)], ["a", "b"])
-    >>> interaction = Interaction()
-    >>> interaction.setInputCols(["a", "b"])
-    Interaction...
-    >>> interaction.setOutputCol("ab")
-    Interaction...
-    >>> interaction.transform(df).show()
-    +---+---+-----+
-    |  a|  b|   ab|
-    +---+---+-----+
-    |0.0|1.0|[0.0]|
-    |2.0|3.0|[6.0]|
-    +---+---+-----+
-    ...
-    >>> interactionPath = temp_path + "/interaction"
-    >>> interaction.save(interactionPath)
-    >>> loadedInteraction = Interaction.load(interactionPath)
-    >>> loadedInteraction.transform(df).head().ab == interaction.transform(df).head().ab
-    True
-    """
 class MinHashLSH(_pysparks.MinHashLSH):
     """LSH class for Jaccard distance.
     The input can be dense or sparse vectors, but it is more efficient if it is sparse.
@@ -667,36 +569,6 @@ class PCAModel(_pysparks.PCAModel):
     """Model fitted by :py:class:`PCA`. Transforms vectors to a lower dimensional space.
 
     .. versionadded:: 1.5.0
-    """
-class PolynomialExpansion(_pysparks.PolynomialExpansion):
-    """Perform feature expansion in a polynomial space. As said in `wikipedia of Polynomial Expansion
-    <http://en.wikipedia.org/wiki/Polynomial_expansion>`_, "In mathematics, an
-    expansion of a product of sums expresses it as a sum of products by using the fact that
-    multiplication distributes over addition". Take a 2-variable feature vector as an example:
-    `(x, y)`, if we want to expand it with degree 2, then we get `(x, x * x, y, x * y, y * y)`.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([(Vectors.dense([0.5, 2.0]),)], ["dense"])
-    >>> px = PolynomialExpansion(degree=2)
-    >>> px.setInputCol("dense")
-    PolynomialExpansion...
-    >>> px.setOutputCol("expanded")
-    PolynomialExpansion...
-    >>> px.transform(df).head().expanded
-    DenseVector([0.5, 0.25, 2.0, 1.0, 4.0])
-    >>> px.setParams(outputCol="test").transform(df).head().test
-    DenseVector([0.5, 0.25, 2.0, 1.0, 4.0])
-    >>> polyExpansionPath = temp_path + "/poly-expansion"
-    >>> px.save(polyExpansionPath)
-    >>> loadedPx = PolynomialExpansion.load(polyExpansionPath)
-    >>> loadedPx.getDegree() == px.getDegree()
-    True
-    >>> loadedPx.transform(df).take(1) == px.transform(df).take(1)
-    True
     """
 class RFormula(_pysparks.RFormula):
     """Implements the transforms required for fitting a dataset against an

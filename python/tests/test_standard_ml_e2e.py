@@ -2300,3 +2300,78 @@ def test_standard_discretizer_model_factory_and_getters(session, native_operatio
     native_operations_only.undo()
     del predictions
     gc.collect()
+
+
+def test_standard_dct_inverse_and_elementwise_weights(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import DCT, ElementwiseProduct
+    from pyspark.ml.linalg import DenseVector, SparseVector
+
+    frame = session.createDataFrame([
+        (0, Vectors.dense([1.0, 0.0, -1.0])),
+        (1, Vectors.sparse(3, {1: 3.0})),
+        (2, Vectors.sparse(3, {})),
+    ], ["id", "v"])
+    dct = DCT(inputCol="v", outputCol="frequency")
+    frequencies = dct.transform(frame)
+    restored = dct.transform(frequencies, {
+        dct.inverse: True, dct.inputCol: "frequency", dct.outputCol: "restored",
+    })
+    rows = restored.orderBy("id").collect()
+    assert list(rows[0].frequency) == pytest.approx([0, 2 ** 0.5, 0])
+    for row in rows:
+        assert list(row.restored) == pytest.approx(list(row.v))
+    assert not dct.getInverse()
+
+    weights = Vectors.sparse(3, {0: 2.0, 1: -2.0})
+    product = ElementwiseProduct(inputCol="v", outputCol="scaled", scalingVec=weights)
+    path = str(tmp_path / "elementwise")
+    product.save(path)
+    loaded = ElementwiseProduct.load(path)
+    assert type(loaded) is ElementwiseProduct and loaded.uid == product.uid
+    scaled = loaded.transform(frame)
+    alternate = loaded.transform(scaled, {
+        loaded.scalingVec: Vectors.dense([-1, 2, 3]), loaded.outputCol: "alternate",
+    })
+    dense, sparse, zero = alternate.orderBy("id").collect()
+    assert isinstance(dense.scaled, DenseVector) and list(dense.scaled) == [2, 0, 0]
+    assert isinstance(sparse.scaled, SparseVector) and sparse.scaled == Vectors.sparse(3, {1: -6})
+    assert isinstance(zero.scaled, SparseVector) and len(zero.scaled.indices) == 0
+    assert [list(r.alternate) for r in (dense, sparse, zero)] == [[-1, 0, -3], [0, 6, 0], [0, 0, 0]]
+    assert isinstance(loaded.getScalingVec(), SparseVector) and loaded.getScalingVec() == weights
+
+
+def test_standard_interaction_metadata_and_polynomial_expansion(session, native_operations_only):
+    from pyspark.ml.feature import Interaction, PolynomialExpansion
+    from pyspark.ml.linalg import SparseVector
+
+    frame = session.createDataFrame([
+        (0, Vectors.dense([2.0, -1.0]), 0.0),
+        (1, Vectors.sparse(2, {1: 3.0}), 1.0),
+        (2, Vectors.sparse(2, {}), 0.0),
+    ], ["id", "v", "category"])
+    frame = frame.withMetadata("v", {"ml_attr": {"num_attrs": 2, "attrs": {
+        "numeric": [{"idx": 0, "name": "x"}, {"idx": 1, "name": "y"}],
+    }}})
+    frame = frame.withMetadata("category", {"ml_attr": {
+        "type": "nominal", "name": "category", "vals": ["red", "blue"],
+    }})
+    interaction = Interaction(inputCols=["category", "v"], outputCol="cross")
+    crossed = interaction.transform(frame)
+    attrs = crossed.schema["cross"].metadata["ml_attr"]["attrs"]["numeric"]
+    assert [attr["name"] for attr in attrs] == [
+        "category_red:v_x", "category_red:v_y", "category_blue:v_x", "category_blue:v_y",
+    ]
+
+    poly = PolynomialExpansion(degree=2, inputCol="v", outputCol="quadratic")
+    expanded = poly.transform(crossed)
+    result = poly.transform(expanded, {poly.degree: 1, poly.outputCol: "linear"})
+    dense, sparse, zero = result.orderBy("id").collect()
+    assert list(dense.cross) == [2, -1, 0, 0] and list(dense.quadratic) == [2, 4, -1, -2, 1]
+    for row, cross, quadratic in [
+        (sparse, Vectors.sparse(4, {3: 3}), Vectors.sparse(5, {2: 3, 4: 9})),
+        (zero, Vectors.sparse(4, {}), Vectors.sparse(5, {})),
+    ]:
+        assert isinstance(row.cross, SparseVector) and row.cross == cross
+        assert isinstance(row.quadratic, SparseVector) and row.quadratic == quadratic
+    assert all(r.linear == r.v for r in (dense, sparse, zero))
+    assert poly.getDegree() == 2
