@@ -727,47 +727,48 @@ feature_estimator!(PyQuantileDiscretizer, QuantileDiscretizer, "QuantileDiscreti
     (set_relative_error, "setRelativeError", "relativeError", Float),
 ],
 {
-    /// Fit the discretizer, as PySpark's `QuantileDiscretizer.fit`: of its `_create_model`, a
-    /// `Bucketizer` of the splits, `inputCol(s)`, `outputCol(s)` and `handleInvalid` of the
-    /// discretizer (see `QuantileDiscretizer::fit_bucketizer`). As PySpark's, the Bucketizer is of
-    /// its keyword constructor, of a new uid and of PySpark's param maps (the keywords in the order
-    /// of its call), and then the `_copyValues` of `try_remote_fit` gives it the params and the
-    /// defaults of the discretizer that it has (the `outputCol` default of the discretizer's uid).
+    /// Fit and read the learned splits through Rust. PySpark's factory constructs a fresh
+    /// Bucketizer from those splits and the estimator's getters, then returns _copyValues.
     #[pyo3(signature = (dataset, params=None))]
     fn fit(
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<PyBucketizer>>> {
+    ) -> PyResult<Fitted<Py<PyAny>>> {
         fit_with(slf, dataset, params, || {
             let py = slf.py();
             let df = dataset_of(dataset, "fit")?;
-            let mut estimator = snapshot(slf)?;
             let session = df.spark_session();
-            let bucketizer = crate::interrupt::interruptible_of_values(
-                py,
-                &session,
-                df.held_parts(),
-                || estimator.fit_bucketizer(&df).map_err(Box::new),
-            )?;
-            let names = if bucketizer.params().get_param("splits").is_some() {
-                ["splits", "inputCol", "outputCol", "handleInvalid"]
-            } else {
-                ["splitsArray", "inputCols", "outputCols", "handleInvalid"]
-            };
-            let kwargs = PyDict::new(py);
-            for name in names {
-                if let Some(value) = params_api::literal_value(py, bucketizer.params(), name)? {
-                    kwargs.set_item(name, value)?;
-                }
+            let mut estimator = snapshot(slf)?;
+            params_api::apply_python_class(slf, estimator.operator_mut())?;
+            let trained = crate::interrupt::interruptible_of_values(py, &session, df.held_parts(), || {
+                estimator.fit(&df).map_err(Box::new)
+            })?;
+            if has_custom_model_hooks(slf, &["_create_model"])? {
+                return finish_custom_fit(slf, &trained);
             }
-            let class = crate::ml::object::public_class::<PyBucketizer>(py)
+
+            let kwargs = PyDict::new(py);
+            let single = slf.call_method1("isSet", (slf.getattr("inputCol")?,))?.is_truthy()?;
+            if single {
+                let splits = crate::interrupt::interruptible_without_parts(py, &session, || trained.splits())?;
+                kwargs.set_item("splits", splits)?;
+                kwargs.set_item("inputCol", slf.call_method0("getInputCol")?)?;
+                kwargs.set_item("outputCol", slf.call_method0("getOutputCol")?)?;
+            } else {
+                let splits = crate::interrupt::interruptible_without_parts(py, &session, || trained.splits_array())?;
+                kwargs.set_item("splitsArray", splits)?;
+                kwargs.set_item("inputCols", slf.call_method0("getInputCols")?)?;
+                kwargs.set_item("outputCols", slf.call_method0("getOutputCols")?)?;
+            }
+            kwargs.set_item("handleInvalid", slf.call_method0("getHandleInvalid")?)?;
+            let class = object::public_class::<PyBucketizer>(py)
                 .unwrap_or_else(|| py.get_type::<PyBucketizer>());
             let model = class.call((), Some(&kwargs))?;
-            if slf.as_any().hasattr("_copyValues")? {
-                slf.as_any().call_method1("_copyValues", (&model,))?;
+            match slf.getattr_opt("_copyValues")? {
+                Some(copy) => Ok(copy.call1((model,))?.unbind()),
+                None => Ok(model.unbind()),
             }
-            Ok(model.cast_into::<PyBucketizer>()?.unbind())
         })
     }
 });

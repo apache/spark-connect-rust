@@ -92,6 +92,8 @@ class ArrayAssembler(Transformer, HasInputCols, HasOutputCol, HasFeatureSizes, H
 # names: the public classes of PySpark's classes of pyspark.ml.feature (see
 # pyspark.ml._native_classes.publish).
 import pyspark.ml.feature as _pysparks
+from pyspark.ml.feature import Binarizer as Binarizer
+from pyspark.ml.feature import Bucketizer as Bucketizer
 from pyspark.ml.feature import CountVectorizer as CountVectorizer
 from pyspark.ml.feature import CountVectorizerModel as CountVectorizerModel
 from pyspark.ml.feature import HashingTF as HashingTF
@@ -106,6 +108,7 @@ from pyspark.ml.feature import NGram as NGram
 from pyspark.ml.feature import Normalizer as Normalizer
 from pyspark.ml.feature import OneHotEncoder as OneHotEncoder
 from pyspark.ml.feature import OneHotEncoderModel as OneHotEncoderModel
+from pyspark.ml.feature import QuantileDiscretizer as QuantileDiscretizer
 from pyspark.ml.feature import RegexTokenizer as RegexTokenizer
 from pyspark.ml.feature import RobustScaler as RobustScaler
 from pyspark.ml.feature import RobustScalerModel as RobustScalerModel
@@ -118,51 +121,6 @@ from pyspark.ml.feature import Tokenizer as Tokenizer
 from pyspark.ml.feature import VectorAssembler as VectorAssembler
 from pyspark.ml.feature import VectorSizeHint as VectorSizeHint
 from pyspark.ml.feature import VectorSlicer as VectorSlicer
-class Binarizer(_pysparks.Binarizer):
-    """Binarize a column of continuous features given a threshold. Since 3.0.0,
-    :py:class:`Binarize` can map multiple columns at once by setting the :py:attr:`inputCols`
-    parameter. Note that when both the :py:attr:`inputCol` and :py:attr:`inputCols` parameters
-    are set, an Exception will be thrown. The :py:attr:`threshold` parameter is used for
-    single column usage, and :py:attr:`thresholds` is for multiple columns.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame([(0.5,)], ["values"])
-    >>> binarizer = Binarizer(threshold=1.0, inputCol="values", outputCol="features")
-    >>> binarizer.setThreshold(1.0)
-    Binarizer...
-    >>> binarizer.setInputCol("values")
-    Binarizer...
-    >>> binarizer.setOutputCol("features")
-    Binarizer...
-    >>> binarizer.transform(df).head().features
-    0.0
-    >>> binarizer.setParams(outputCol="freqs").transform(df).head().freqs
-    0.0
-    >>> params = {binarizer.threshold: -0.5, binarizer.outputCol: "vector"}
-    >>> binarizer.transform(df, params).head().vector
-    1.0
-    >>> binarizerPath = temp_path + "/binarizer"
-    >>> binarizer.save(binarizerPath)
-    >>> loadedBinarizer = Binarizer.load(binarizerPath)
-    >>> loadedBinarizer.getThreshold() == binarizer.getThreshold()
-    True
-    >>> loadedBinarizer.transform(df).take(1) == binarizer.transform(df).take(1)
-    True
-    >>> df2 = spark.createDataFrame([(0.5, 0.3)], ["values1", "values2"])
-    >>> binarizer2 = Binarizer(thresholds=[0.0, 1.0])
-    >>> binarizer2.setInputCols(["values1", "values2"]).setOutputCols(["output1", "output2"])
-    Binarizer...
-    >>> binarizer2.transform(df2).show()
-    +-------+-------+-------+-------+
-    |values1|values2|output1|output2|
-    +-------+-------+-------+-------+
-    |    0.5|    0.3|    1.0|    0.0|
-    +-------+-------+-------+-------+
-    ...
-    """
 class BucketedRandomProjectionLSH(_pysparks.BucketedRandomProjectionLSH):
     """LSH class for Euclidean distance metrics.
     The input is dense or sparse vectors, each of which represents a point in the Euclidean
@@ -248,70 +206,6 @@ class BucketedRandomProjectionLSHModel(_pysparks.BucketedRandomProjectionLSHMode
     bucketLength`.
 
     .. versionadded:: 2.2.0
-    """
-class Bucketizer(_pysparks.Bucketizer):
-    """Maps a column of continuous features to a column of feature buckets. Since 3.0.0,
-    :py:class:`Bucketizer` can map multiple columns at once by setting the :py:attr:`inputCols`
-    parameter. Note that when both the :py:attr:`inputCol` and :py:attr:`inputCols` parameters
-    are set, an Exception will be thrown. The :py:attr:`splits` parameter is only used for single
-    column usage, and :py:attr:`splitsArray` is for multiple columns.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> values = [(0.1, 0.0), (0.4, 1.0), (1.2, 1.3), (1.5, float("nan")),
-    ...     (float("nan"), 1.0), (float("nan"), 0.0)]
-    >>> df = spark.createDataFrame(values, ["values1", "values2"])
-    >>> bucketizer = Bucketizer()
-    >>> bucketizer.setSplits([-float("inf"), 0.5, 1.4, float("inf")])
-    Bucketizer...
-    >>> bucketizer.setInputCol("values1")
-    Bucketizer...
-    >>> bucketizer.setOutputCol("buckets")
-    Bucketizer...
-    >>> bucketed = bucketizer.setHandleInvalid("keep").transform(df).collect()
-    >>> bucketed = bucketizer.setHandleInvalid("keep").transform(df.select("values1"))
-    >>> bucketed.show(truncate=False)
-    +-------+-------+
-    |values1|buckets|
-    +-------+-------+
-    |0.1    |0.0    |
-    |0.4    |0.0    |
-    |1.2    |1.0    |
-    |1.5    |2.0    |
-    |NaN    |3.0    |
-    |NaN    |3.0    |
-    +-------+-------+
-    ...
-    >>> bucketizer.setParams(outputCol="b").transform(df).head().b
-    0.0
-    >>> bucketizerPath = temp_path + "/bucketizer"
-    >>> bucketizer.save(bucketizerPath)
-    >>> loadedBucketizer = Bucketizer.load(bucketizerPath)
-    >>> loadedBucketizer.getSplits() == bucketizer.getSplits()
-    True
-    >>> loadedBucketizer.transform(df).take(1) == bucketizer.transform(df).take(1)
-    True
-    >>> bucketed = bucketizer.setHandleInvalid("skip").transform(df).collect()
-    >>> len(bucketed)
-    4
-    >>> bucketizer2 = Bucketizer(splitsArray=
-    ...     [[-float("inf"), 0.5, 1.4, float("inf")], [-float("inf"), 0.5, float("inf")]],
-    ...     inputCols=["values1", "values2"], outputCols=["buckets1", "buckets2"])
-    >>> bucketed2 = bucketizer2.setHandleInvalid("keep").transform(df)
-    >>> bucketed2.show(truncate=False)
-    +-------+-------+--------+--------+
-    |values1|values2|buckets1|buckets2|
-    +-------+-------+--------+--------+
-    |0.1    |0.0    |0.0     |0.0     |
-    |0.4    |1.0    |0.0     |1.0     |
-    |1.2    |1.3    |1.0     |1.0     |
-    |1.5    |NaN    |2.0     |2.0     |
-    |NaN    |1.0    |3.0     |1.0     |
-    |NaN    |0.0    |3.0     |0.0     |
-    +-------+-------+--------+--------+
-    ...
     """
 class ChiSqSelector(_pysparks.ChiSqSelector):
     """Chi-Squared feature selection, which selects categorical features to use for predicting a
@@ -803,98 +697,6 @@ class PolynomialExpansion(_pysparks.PolynomialExpansion):
     True
     >>> loadedPx.transform(df).take(1) == px.transform(df).take(1)
     True
-    """
-class QuantileDiscretizer(_pysparks.QuantileDiscretizer):
-    """:py:class:`QuantileDiscretizer` takes a column with continuous features and outputs a column
-    with binned categorical features. The number of bins can be set using the :py:attr:`numBuckets`
-    parameter. It is possible that the number of buckets used will be less than this value, for
-    example, if there are too few distinct values of the input to create enough distinct quantiles.
-    Since 3.0.0, :py:class:`QuantileDiscretizer` can map multiple columns at once by setting the
-    :py:attr:`inputCols` parameter. If both of the :py:attr:`inputCol` and :py:attr:`inputCols`
-    parameters are set, an Exception will be thrown. To specify the number of buckets for each
-    column, the :py:attr:`numBucketsArray` parameter can be set, or if the number of buckets
-    should be the same across columns, :py:attr:`numBuckets` can be set as a convenience.
-
-    .. versionadded:: 2.0.0
-
-    Notes
-    -----
-    NaN handling: Note also that
-    :py:class:`QuantileDiscretizer` will raise an error when it finds NaN values in the dataset,
-    but the user can also choose to either keep or remove NaN values within the dataset by setting
-    :py:attr:`handleInvalid` parameter. If the user chooses to keep NaN values, they will be
-    handled specially and placed into their own bucket, for example, if 4 buckets are used, then
-    non-NaN data will be put into buckets[0-3], but NaNs will be counted in a special bucket[4].
-
-    Algorithm: The bin ranges are chosen using an approximate algorithm (see the documentation for
-    :py:meth:`pyspark.sql.DataFrameStatFunctions.approxQuantile` for a detailed description).
-    The precision of the approximation can be controlled with the
-    :py:attr:`relativeError` parameter.
-    The lower and upper bin bounds will be `-Infinity` and `+Infinity`, covering all real values.
-
-    Examples
-    --------
-    >>> values = [(0.1,), (0.4,), (1.2,), (1.5,), (float("nan"),), (float("nan"),)]
-    >>> df1 = spark.createDataFrame(values, ["values"])
-    >>> qds1 = QuantileDiscretizer(inputCol="values", outputCol="buckets")
-    >>> qds1.setNumBuckets(2)
-    QuantileDiscretizer...
-    >>> qds1.setRelativeError(0.01)
-    QuantileDiscretizer...
-    >>> qds1.setHandleInvalid("error")
-    QuantileDiscretizer...
-    >>> qds1.getRelativeError()
-    0.01
-    >>> bucketizer = qds1.fit(df1)
-    >>> qds1.setHandleInvalid("keep").fit(df1).transform(df1).count()
-    6
-    >>> qds1.setHandleInvalid("skip").fit(df1).transform(df1).count()
-    4
-    >>> splits = bucketizer.getSplits()
-    >>> splits[0]
-    -inf
-    >>> print("%2.1f" % round(splits[1], 1))
-    0.4
-    >>> bucketed = bucketizer.transform(df1).head()
-    >>> bucketed.buckets
-    0.0
-    >>> quantileDiscretizerPath = temp_path + "/quantile-discretizer"
-    >>> qds1.save(quantileDiscretizerPath)
-    >>> loadedQds = QuantileDiscretizer.load(quantileDiscretizerPath)
-    >>> loadedQds.getNumBuckets() == qds1.getNumBuckets()
-    True
-    >>> inputs = [(0.1, 0.0), (0.4, 1.0), (1.2, 1.3), (1.5, 1.5),
-    ...     (float("nan"), float("nan")), (float("nan"), float("nan"))]
-    >>> df2 = spark.createDataFrame(inputs, ["input1", "input2"])
-    >>> qds2 = QuantileDiscretizer(relativeError=0.01, handleInvalid="error", numBuckets=2,
-    ...     inputCols=["input1", "input2"], outputCols=["output1", "output2"])
-    >>> qds2.getRelativeError()
-    0.01
-    >>> qds2.setHandleInvalid("keep").fit(df2).transform(df2).show()
-    +------+------+-------+-------+
-    |input1|input2|output1|output2|
-    +------+------+-------+-------+
-    |   0.1|   0.0|    0.0|    0.0|
-    |   0.4|   1.0|    1.0|    1.0|
-    |   1.2|   1.3|    1.0|    1.0|
-    |   1.5|   1.5|    1.0|    1.0|
-    |   NaN|   NaN|    2.0|    2.0|
-    |   NaN|   NaN|    2.0|    2.0|
-    +------+------+-------+-------+
-    ...
-    >>> qds3 = QuantileDiscretizer(relativeError=0.01, handleInvalid="error",
-    ...      numBucketsArray=[5, 10], inputCols=["input1", "input2"],
-    ...      outputCols=["output1", "output2"])
-    >>> qds3.setHandleInvalid("skip").fit(df2).transform(df2).show()
-    +------+------+-------+-------+
-    |input1|input2|output1|output2|
-    +------+------+-------+-------+
-    |   0.1|   0.0|    1.0|    1.0|
-    |   0.4|   1.0|    2.0|    2.0|
-    |   1.2|   1.3|    3.0|    3.0|
-    |   1.5|   1.5|    4.0|    4.0|
-    +------+------+-------+-------+
-    ...
     """
 class RFormula(_pysparks.RFormula):
     """Implements the transforms required for fitting a dataset against an

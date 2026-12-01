@@ -427,9 +427,9 @@ def user_mypy(tmp_path_factory):
             "    return value",
         ]
     for name in (
-        "CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
+        "Binarizer", "Bucketizer", "CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
         "IndexToString", "MaxAbsScaler", "MaxAbsScalerModel", "MinMaxScaler", "MinMaxScalerModel",
-        "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "RegexTokenizer",
+        "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "QuantileDiscretizer", "RegexTokenizer",
         "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
         "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
         "VectorAssembler", "VectorSizeHint", "VectorSlicer",

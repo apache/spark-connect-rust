@@ -410,12 +410,12 @@ def test_standard_evaluator_subclass_dispatches_on_the_parameter_copy():
 
 
 def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.feature import Binarizer
+    from pyspark.ml.connect.feature import DCT
 
-    stage = Binarizer()
+    stage = DCT()
     previous = _pyspark._ml_params(stage)
-    stage.setThreshold(0.5)
-    assert stage.getThreshold() == 0.5
+    stage.setInverse(True)
+    assert stage.getInverse() is True
     assert _pyspark._ml_params(stage) == previous
     stage.write()
     _assert_native_params_match(stage)
@@ -1099,9 +1099,9 @@ from pyspark import _pyspark
 from pyspark.ml import feature
 from pyspark.ml import connect
 assert pickle.loads(pickle.dumps(feature.invoke_helper_attr)) is feature.invoke_helper_attr
-for name in ("CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
+for name in ("Binarizer", "Bucketizer", "CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
              "IndexToString", "MaxAbsScaler", "MaxAbsScalerModel", "MinMaxScaler", "MinMaxScalerModel",
-             "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "RegexTokenizer",
+             "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "QuantileDiscretizer", "RegexTokenizer",
              "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
              "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
              "VectorAssembler", "VectorSizeHint", "VectorSlicer"):
@@ -1114,6 +1114,9 @@ for name in ("CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDF
 
 
 @pytest.mark.parametrize("name,param,first,second", [
+    ("Binarizer", "thresholds", [0.5], [-1.0, 1.0]),
+    ("Bucketizer", "splitsArray", [[0, 1, 2]], [[-1, 0, 1], [0, 2, 4]]),
+    ("QuantileDiscretizer", "numBucketsArray", [2], [2, 3]),
     ("CountVectorizer", "vocabSize", 8, 4),
     ("HashingTF", "binary", False, True),
     ("IDF", "minDocFreq", 1, 2),

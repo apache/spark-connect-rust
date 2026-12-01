@@ -77,7 +77,14 @@ def wire(stage, name, spark, service):
         if name == "QuantileDiscretizer":
             _splits_payloads(service)
         sent = len(service.execute_requests)
-        model = stage.fit(frame)
+        if name == "QuantileDiscretizer" and not stage.isSet(stage.inputCol) and not stage.isSet(stage.inputCols):
+            # The mock accepts an empty fit request. PySpark then reads the unset inputCols
+            # when it constructs the Bucketizer. The fit command is still available to compare.
+            with pytest.raises(KeyError) as exc:
+                stage.fit(frame)
+            assert exc.value.args == (stage.inputCols,)
+        else:
+            model = stage.fit(frame)
         params = _commands_but_deletes(service, sent)[0].ml_command.fit.params
         if name == "QuantileDiscretizer":
             # Its model is a Bucketizer of the splits, which a transform of it is not checked by.
@@ -176,6 +183,7 @@ def test_feature_stages_take_the_params_argument_of_pyspark_ml(ml_mock, name):
         # A QuantileDiscretizer's fit fetches the splits of its Bucketizer as well.
         per_fit = 2 if name == "QuantileDiscretizer" else 1
         if name == "QuantileDiscretizer":
+            stage.setInputCol("id")
             _splits_payloads(service)
         for value in [None, {}]:
             sent = len(service.execute_requests)
@@ -210,6 +218,7 @@ def test_feature_stages_and_fitted_models_reject_pandas_before_requests(ml_mock,
     if estimator:
         service.execute_payload = _operator_info("pandas-rejection-model")
         if name == "QuantileDiscretizer":
+            stage.setInputCol("id")
             _splits_payloads(service)
         model = stage.fit(spark.range(1))
         sent = _requests_but_deletes(service)
