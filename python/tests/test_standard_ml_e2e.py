@@ -1712,3 +1712,41 @@ def test_lda_topics_model_type_and_persistence(session, tmp_path, native_operati
     # A reloaded EM model creates a local inference model with a fresh random seed.
     np.testing.assert_allclose(posterior, original, atol=1e-4 if distributed else 0.0)
     np.testing.assert_allclose(posterior.sum(axis=1), [1, 1, 1, 1, 0])
+
+
+def test_power_iteration_clustering_assignments_and_persistence(
+    session, tmp_path, native_operations_only, monkeypatch,
+):
+    from pyspark.ml import clustering
+
+    def python_helper(*args):
+        pytest.fail("assignClusters used the Python helper relation")
+
+    monkeypatch.setattr(clustering, "invoke_helper_relation", python_helper)
+    edges = [
+        (src, dst, 4.0 if (src < 2) == (dst < 2) else 0.01)
+        for src in range(1, 6) for dst in range(src)
+    ]
+    graph = session.createDataFrame(edges, ["source", "destination", "affinity"]).coalesce(1)
+    pic = clustering.PowerIterationClustering(
+        k=2, maxIter=40, initMode="degree", srcCol="source", dstCol="destination",
+    )
+    unweighted = pic.assignClusters(graph)
+    pic.setWeightCol("affinity")
+    weighted = pic.assignClusters(graph)
+    path = str(tmp_path / "pic")
+    pic.save(path)
+    restored = clustering.PowerIterationClustering.load(path)
+    assert type(restored) is type(pic) and restored.uid == pic.uid
+    assert restored.getWeightCol() == "affinity"
+
+    def groups(assignments):
+        assert assignments.schema.simpleString() == "struct<id:bigint,cluster:int>"
+        by_cluster = {}
+        for row in assignments.collect():
+            by_cluster.setdefault(row.cluster, []).append(row.id)
+        return sorted(sorted(vertices) for vertices in by_cluster.values())
+
+    # Compare vertex groups independently of the cluster labels that Spark assigns.
+    assert groups(unweighted) == [[0, 1, 2, 3, 4, 5]]
+    assert groups(weighted) == groups(restored.assignClusters(graph)) == [[0, 1], [2, 3, 4, 5]]

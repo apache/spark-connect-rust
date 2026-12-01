@@ -39,6 +39,7 @@ from pyspark.ml.clustering import (
     KMeansModel,
     LDAModel,
     LocalLDAModel,
+    PowerIterationClustering,
 )
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
@@ -355,12 +356,12 @@ def test_subclass_setters_and_fit_overrides_observe_current_native_params(estima
 
 
 def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.clustering import PowerIterationClustering
+    from pyspark.ml.connect.fpm import FPGrowth
 
-    estimator = PowerIterationClustering()
+    estimator = FPGrowth()
     previous = _pyspark._ml_params(estimator)
-    estimator.setMaxIter(17)
-    assert estimator.getMaxIter() == 17
+    estimator.setMinSupport(0.25)
+    assert estimator.getMinSupport() == 0.25
     assert _pyspark._ml_params(estimator) == previous
     estimator.write()
     _assert_native_params_match(estimator)
@@ -463,6 +464,37 @@ def test_lda_params_sync_across_estimator_and_model_hierarchy(cls):
     assert type(copied) is cls and copied.getTopicDistributionCol() == "copied"
     assert instance.getTopicDistributionCol() == "posterior"
     for other in (copied, pickle.loads(pickle.dumps(instance)), copy.deepcopy(instance)):
+        _assert_native_params_match(other)
+
+
+@pytest.mark.parametrize("first", ["pyspark.ml.clustering", "pyspark.ml.connect.clustering"])
+def test_power_iteration_clustering_imports_without_optional_dependencies(first):
+    from _standard_ml_cases import without_optional_dependencies
+
+    without_optional_dependencies(f"""
+import importlib
+import pickle
+from pyspark import _pyspark
+cls = importlib.import_module({first!r}).PowerIterationClustering
+from pyspark.ml.clustering import PowerIterationClustering
+from pyspark.ml.connect.clustering import PowerIterationClustering as compatibility
+assert cls is compatibility is PowerIterationClustering
+assert issubclass(cls, _pyspark.PowerIterationClustering)
+assert cls.__module__ == "pyspark.ml.clustering"
+assert pickle.loads(pickle.dumps(cls)) is cls
+assert cls.read()._clazz is cls and cls().write().overwrite().shouldOverwrite
+""")
+
+
+def test_power_iteration_clustering_syncs_parameters_and_copies():
+    pic = PowerIterationClustering(k=3).setSrcCol("source").setDstCol("destination")
+    pic.setParams(maxIter=7, initMode="degree")
+    pic._setDefault(weightCol="affinity")
+    assert pic.getWeightCol() == "affinity" and not pic.isSet(pic.weightCol)
+    _assert_native_params_match(pic)
+    copied = pic.copy({pic.weightCol: "other"})
+    assert copied.getWeightCol() == "other" and pic.getWeightCol() == "affinity"
+    for other in (copied, copy.deepcopy(pic), pickle.loads(pickle.dumps(pic))):
         _assert_native_params_match(other)
 
 

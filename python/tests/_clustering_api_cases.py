@@ -29,7 +29,7 @@ CLASSES = {
         ("pyspark.ml.clustering", "LDAModel", "pyspark.ml.clustering"),
     ],
     "PowerIterationClustering": [
-        ("pyspark.ml.connect.clustering", "PowerIterationClustering", "pyspark.ml.clustering"),
+        ("pyspark.ml.clustering", "PowerIterationClustering", "pyspark.ml.clustering"),
     ],
 }
 

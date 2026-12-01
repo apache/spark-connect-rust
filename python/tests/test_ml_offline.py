@@ -6175,7 +6175,7 @@ def test_pic_helper_request_matches_official_and_is_lazy(ml_mock):
     import json
     from pathlib import Path
 
-    from pyspark.ml.connect import PowerIterationClustering
+    from pyspark.ml.clustering import PowerIterationClustering
 
     spark, service = ml_mock
     fixture = json.loads((Path(__file__).parents[2] / "tests/golden/remaining_clustering.json").read_text())
@@ -6190,8 +6190,29 @@ def test_pic_helper_request_matches_official_and_is_lazy(ml_mock):
     assert (_requests_but_deletes(service), len(service.analyze_requests), len(service.config_requests)) == sent
 
 
+def test_pic_assignment_uses_python_getters_and_defaults(ml_mock):
+    from pyspark.ml.clustering import PowerIterationClustering
+
+    class GraphClustering(PowerIterationClustering):
+        def getK(self):
+            return super().getK() + 1
+
+    spark, _ = ml_mock
+    pic = GraphClustering(k=2)
+    pic._setDefault(srcCol="source", weightCol="affinity")
+    assignments = pic.assignClusters(spark.range(1))
+    pic.setWeightCol("other")
+    args = _relation(assignments).ml_relation.fetch.methods[0].args[1:]
+    assert [_literal_value(arg.param)[1] for arg in args] == [
+        3, 20, "random", "source", "dst", "affinity",
+    ]
+    pic._java_obj = None
+    with pytest.raises(AssertionError):
+        pic.assignClusters(spark.range(1))
+
+
 def test_pic_parameter_converters_and_deferred_overflow(ml_mock):
-    from pyspark.ml.connect import PowerIterationClustering
+    from pyspark.ml.clustering import PowerIterationClustering
 
     spark, service = ml_mock
     names = ["k", "maxIter", "initMode", "srcCol", "dstCol", "weightCol"]

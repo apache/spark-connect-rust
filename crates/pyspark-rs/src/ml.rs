@@ -575,14 +575,6 @@ fn check_params(params: Option<&Bound<'_, PyAny>>) -> PyResult<()> {
 /// of a list param without elements, whose element type PySpark cannot infer, and the error of a
 /// value of no literal.
 fn snapshot<T: Native + PyClass>(slf: &Bound<'_, T>) -> PyResult<T::Core> {
-    core_of(slf, true)
-}
-
-/// The core object of `slf` (see [`snapshot`]), of the params of a Python subclass that its
-/// `_paramMap` holds if `subclass_params`: a helper call that sends some of the params of the
-/// object, rather than its `_paramMap`, sends none of them (PowerIterationClustering's
-/// `assignClusters`).
-fn core_of<T: Native + PyClass>(slf: &Bound<'_, T>, subclass_params: bool) -> PyResult<T::Core> {
     let py = slf.py();
     let (mut core, unsendable, raw) = {
         let this = slf.try_borrow()?;
@@ -599,11 +591,7 @@ fn core_of<T: Native + PyClass>(slf: &Bound<'_, T>, subclass_params: bool) -> Py
     };
     // The serialization of the params runs Python code: of the copies, after the borrow.
     let params = T::core_params_mut(&mut core);
-    let map = if subclass_params {
-        params_api::param_map_items(slf.as_any())?
-    } else {
-        None
-    };
+    let map = params_api::param_map_items(slf.as_any())?;
     let sent = params_api::sent_params(slf.as_any(), params, &unsendable, &raw, map)?;
     for (name, literal) in sent {
         *params = std::mem::take(params).set_param_literal(&name, literal);
@@ -6800,6 +6788,8 @@ impl params_api::NativeInstance for PyLDA {
 pub struct PyPowerIterationClustering {
     inner: PowerIterationClustering,
     unsendable: Vec<&'static str>,
+    own_defaults: params_api::OwnDefaults,
+    gc_ready: crate::gc::GcReady,
     uid: String,
 }
 
@@ -6829,6 +6819,8 @@ native_pymethods! {
         let mut this = Self {
             inner: PowerIterationClustering::new(),
             unsendable: Vec::new(),
+            own_defaults: Vec::new(),
+            gc_ready: crate::gc::GcReady::new(),
             uid: spark_connect::ml::MlOperator::new(
                 "org.apache.spark.ml.clustering.PowerIterationClustering",
                 spark_connect::ml::OperatorType::Transformer,
@@ -6844,6 +6836,19 @@ native_pymethods! {
             kwargs,
         )?;
         Ok(this)
+    }
+
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        params_api::visit_values(&self.own_defaults, &visit)
+    }
+
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.own_defaults.clear();
+        }
     }
 
     #[pyo3(
@@ -6917,28 +6922,33 @@ native_pymethods! {
     /// collected (a value that cannot be one raises PySpark's error of its conversion).
     #[pyo3(name = "assignClusters")]
     fn assign_clusters(slf: &Bound<'_, Self>, dataset: &Bound<'_, PyAny>) -> PyResult<crate::dataframe::NewDataFrame> {
-        use spark_connect::ml::{attribute_relation, FetchArg, MlTarget};
         let py = slf.py();
-        let algorithm = core_of(slf, false)?;
+        if let Some(class) = object::public_class::<Self>(py) {
+            if slf.is_instance(&class)? && slf.getattr("_java_obj")?.is_none() {
+                return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+            }
+        }
+        // PySpark calls the individual getters, including Python subclass overrides, before
+        // asking for the active session and serializing the arguments to the helper.
+        let mut values = Vec::with_capacity(6);
+        for getter in ["getK", "getMaxIter", "getInitMode", "getSrcCol", "getDstCol"] {
+            values.push(slf.call_method0(getter)?);
+        }
+        let weight_col = slf.getattr("weightCol")?;
+        values.push(if slf.call_method1("isDefined", (weight_col,))?.is_truthy()? {
+            slf.call_method0("getWeightCol")?
+        } else {
+            pyo3::types::PyString::new(py, "").into_any()
+        });
         let session = crate::session::active_session(py)
             .ok_or_else(|| pyo3::exceptions::PyAssertionError::new_err(()))?
             .borrow(py)
             .session
             .clone();
-        let mut args = vec![object::fetch_arg_of(dataset)?];
-        args.extend(
-            algorithm
-                .assign_clusters_arguments()
-                .into_iter()
-                .map(FetchArg::Literal),
-        );
+        let input = object::fetch_arg_of(dataset)?;
+        let args = values.iter().map(object::fetch_arg_of).collect::<PyResult<Vec<_>>>()?;
         Ok(PyDataFrame::new(
-            attribute_relation(
-                &MlTarget::helper(&session),
-                "powerIterationClusteringAssignClusters",
-                args,
-            )
-            .to_pyerr()?,
+            PowerIterationClustering::assign_clusters_with_args(&session, input, args).to_pyerr()?,
         ))
     }
 }
@@ -6950,6 +6960,8 @@ impl params_api::NativeInstance for PyPowerIterationClustering {
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                gc_ready: crate::gc::GcReady::new(),
                 uid: self.uid.clone(),
             },
         )
@@ -7404,7 +7416,7 @@ native!(
     PyDecisionTreeRegressor => DecisionTreeRegressor { defaults: own_defaults },
     PyRandomForestRegressor => RandomForestRegressor { defaults: own_defaults },
     PyLDA => LDA { defaults: own_defaults },
-    PyPowerIterationClustering => PowerIterationClustering,
+    PyPowerIterationClustering => PowerIterationClustering { defaults: own_defaults },
     PyGaussianMixture => GaussianMixture { defaults: own_defaults },
     PyKMeans => KMeans { defaults: own_defaults },
     PyBisectingKMeans => BisectingKMeans { defaults: own_defaults },
