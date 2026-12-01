@@ -98,10 +98,19 @@ from pyspark.ml.feature import HashingTF as HashingTF
 from pyspark.ml.feature import IDF as IDF
 from pyspark.ml.feature import IDFModel as IDFModel
 from pyspark.ml.feature import IndexToString as IndexToString
+from pyspark.ml.feature import MaxAbsScaler as MaxAbsScaler
+from pyspark.ml.feature import MaxAbsScalerModel as MaxAbsScalerModel
+from pyspark.ml.feature import MinMaxScaler as MinMaxScaler
+from pyspark.ml.feature import MinMaxScalerModel as MinMaxScalerModel
 from pyspark.ml.feature import NGram as NGram
+from pyspark.ml.feature import Normalizer as Normalizer
 from pyspark.ml.feature import OneHotEncoder as OneHotEncoder
 from pyspark.ml.feature import OneHotEncoderModel as OneHotEncoderModel
 from pyspark.ml.feature import RegexTokenizer as RegexTokenizer
+from pyspark.ml.feature import RobustScaler as RobustScaler
+from pyspark.ml.feature import RobustScalerModel as RobustScalerModel
+from pyspark.ml.feature import StandardScaler as StandardScaler
+from pyspark.ml.feature import StandardScalerModel as StandardScalerModel
 from pyspark.ml.feature import StopWordsRemover as StopWordsRemover
 from pyspark.ml.feature import StringIndexer as StringIndexer
 from pyspark.ml.feature import StringIndexerModel as StringIndexerModel
@@ -644,51 +653,6 @@ class Interaction(_pysparks.Interaction):
     >>> loadedInteraction.transform(df).head().ab == interaction.transform(df).head().ab
     True
     """
-class MaxAbsScaler(_pysparks.MaxAbsScaler):
-    """Rescale each feature individually to range [-1, 1] by dividing through the largest maximum
-    absolute value in each feature. It does not shift/center the data, and thus does not destroy
-    any sparsity.
-
-    .. versionadded:: 2.0.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([(Vectors.dense([1.0]),), (Vectors.dense([2.0]),)], ["a"])
-    >>> maScaler = MaxAbsScaler(outputCol="scaled")
-    >>> maScaler.setInputCol("a")
-    MaxAbsScaler...
-    >>> model = maScaler.fit(df)
-    >>> model.setOutputCol("scaledOutput")
-    MaxAbsScalerModel...
-    >>> model.transform(df).show()
-    +-----+------------+
-    |    a|scaledOutput|
-    +-----+------------+
-    |[1.0]|       [0.5]|
-    |[2.0]|       [1.0]|
-    +-----+------------+
-    ...
-    >>> scalerPath = temp_path + "/max-abs-scaler"
-    >>> maScaler.save(scalerPath)
-    >>> loadedMAScaler = MaxAbsScaler.load(scalerPath)
-    >>> loadedMAScaler.getInputCol() == maScaler.getInputCol()
-    True
-    >>> loadedMAScaler.getOutputCol() == maScaler.getOutputCol()
-    True
-    >>> modelPath = temp_path + "/max-abs-scaler-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = MaxAbsScalerModel.load(modelPath)
-    >>> loadedModel.maxAbs == model.maxAbs
-    True
-    >>> loadedModel.transform(df).take(1) == model.transform(df).take(1)
-    True
-    """
-class MaxAbsScalerModel(_pysparks.MaxAbsScalerModel):
-    """Model fitted by :py:class:`MaxAbsScaler`.
-
-    .. versionadded:: 2.0.0
-    """
 class MinHashLSH(_pysparks.MinHashLSH):
     """LSH class for Jaccard distance.
     The input can be dense or sparse vectors, but it is more efficient if it is sparse.
@@ -764,97 +728,6 @@ class MinHashLSHModel(_pysparks.MinHashLSHModel):
     -----
     See Tom Bohman, Colin Cooper, and Alan Frieze. "Min-wise independent linear permutations."
     Electronic Journal of Combinatorics 7 (2000): R26.
-    """
-class MinMaxScaler(_pysparks.MinMaxScaler):
-    """Rescale each feature individually to a common range [min, max] linearly using column summary
-    statistics, which is also known as min-max normalization or Rescaling. The rescaled value for
-    feature E is calculated as,
-
-    Rescaled(e_i) = (e_i - E_min) / (E_max - E_min) * (max - min) + min
-
-    For the case E_max == E_min, Rescaled(e_i) = 0.5 * (max + min)
-
-    .. versionadded:: 1.6.0
-
-    Notes
-    -----
-    Since zero values will probably be transformed to non-zero values, output of the
-    transformer will be DenseVector even for sparse input.
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([(Vectors.dense([0.0]),), (Vectors.dense([2.0]),)], ["a"])
-    >>> mmScaler = MinMaxScaler(outputCol="scaled")
-    >>> mmScaler.setInputCol("a")
-    MinMaxScaler...
-    >>> model = mmScaler.fit(df)
-    >>> model.setOutputCol("scaledOutput")
-    MinMaxScalerModel...
-    >>> model.originalMin
-    DenseVector([0.0])
-    >>> model.originalMax
-    DenseVector([2.0])
-    >>> model.transform(df).show()
-    +-----+------------+
-    |    a|scaledOutput|
-    +-----+------------+
-    |[0.0]|       [0.0]|
-    |[2.0]|       [1.0]|
-    +-----+------------+
-    ...
-    >>> minMaxScalerPath = temp_path + "/min-max-scaler"
-    >>> mmScaler.save(minMaxScalerPath)
-    >>> loadedMMScaler = MinMaxScaler.load(minMaxScalerPath)
-    >>> loadedMMScaler.getMin() == mmScaler.getMin()
-    True
-    >>> loadedMMScaler.getMax() == mmScaler.getMax()
-    True
-    >>> modelPath = temp_path + "/min-max-scaler-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = MinMaxScalerModel.load(modelPath)
-    >>> loadedModel.originalMin == model.originalMin
-    True
-    >>> loadedModel.originalMax == model.originalMax
-    True
-    >>> loadedModel.transform(df).take(1) == model.transform(df).take(1)
-    True
-    """
-class MinMaxScalerModel(_pysparks.MinMaxScalerModel):
-    """Model fitted by :py:class:`MinMaxScaler`.
-
-    .. versionadded:: 1.6.0
-    """
-class Normalizer(_pysparks.Normalizer):
-    """
-     Normalize a vector to have unit norm using the given p-norm.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> svec = Vectors.sparse(4, {1: 4.0, 3: 3.0})
-    >>> df = spark.createDataFrame([(Vectors.dense([3.0, -4.0]), svec)], ["dense", "sparse"])
-    >>> normalizer = Normalizer(p=2.0)
-    >>> normalizer.setInputCol("dense")
-    Normalizer...
-    >>> normalizer.setOutputCol("features")
-    Normalizer...
-    >>> normalizer.transform(df).head().features
-    DenseVector([0.6, -0.8])
-    >>> normalizer.setParams(inputCol="sparse", outputCol="freqs").transform(df).head().freqs
-    SparseVector(4, {1: 0.8, 3: 0.6})
-    >>> params = {normalizer.p: 1.0, normalizer.inputCol: "dense", normalizer.outputCol: "vector"}
-    >>> normalizer.transform(df, params).head().vector
-    DenseVector([0.4286, -0.5714])
-    >>> normalizerPath = temp_path + "/normalizer"
-    >>> normalizer.save(normalizerPath)
-    >>> loadedNormalizer = Normalizer.load(normalizerPath)
-    >>> loadedNormalizer.getP() == normalizer.getP()
-    True
-    >>> loadedNormalizer.transform(df).take(1) == normalizer.transform(df).take(1)
-    True
     """
 class PCA(_pysparks.PCA):
     """PCA trains a model to project vectors to a lower dimensional space of the
@@ -1023,62 +896,6 @@ class QuantileDiscretizer(_pysparks.QuantileDiscretizer):
     +------+------+-------+-------+
     ...
     """
-class RobustScaler(_pysparks.RobustScaler):
-    """RobustScaler removes the median and scales the data according to the quantile range.
-    The quantile range is by default IQR (Interquartile Range, quantile range between the
-    1st quartile = 25th quantile and the 3rd quartile = 75th quantile) but can be configured.
-    Centering and scaling happen independently on each feature by computing the relevant
-    statistics on the samples in the training set. Median and quantile range are then
-    stored to be used on later data using the transform method.
-    Note that NaN values are ignored in the computation of medians and ranges.
-
-    .. versionadded:: 3.0.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> data = [(0, Vectors.dense([0.0, 0.0]),),
-    ...         (1, Vectors.dense([1.0, -1.0]),),
-    ...         (2, Vectors.dense([2.0, -2.0]),),
-    ...         (3, Vectors.dense([3.0, -3.0]),),
-    ...         (4, Vectors.dense([4.0, -4.0]),),]
-    >>> df = spark.createDataFrame(data, ["id", "features"])
-    >>> scaler = RobustScaler()
-    >>> scaler.setInputCol("features")
-    RobustScaler...
-    >>> scaler.setOutputCol("scaled")
-    RobustScaler...
-    >>> model = scaler.fit(df)
-    >>> model.setOutputCol("output")
-    RobustScalerModel...
-    >>> model.median
-    DenseVector([2.0, -2.0])
-    >>> model.range
-    DenseVector([2.0, 2.0])
-    >>> model.transform(df).collect()[1].output
-    DenseVector([0.5, -0.5])
-    >>> scalerPath = temp_path + "/robust-scaler"
-    >>> scaler.save(scalerPath)
-    >>> loadedScaler = RobustScaler.load(scalerPath)
-    >>> loadedScaler.getWithCentering() == scaler.getWithCentering()
-    True
-    >>> loadedScaler.getWithScaling() == scaler.getWithScaling()
-    True
-    >>> modelPath = temp_path + "/robust-scaler-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = RobustScalerModel.load(modelPath)
-    >>> loadedModel.median == model.median
-    True
-    >>> loadedModel.range == model.range
-    True
-    >>> loadedModel.transform(df).take(1) == model.transform(df).take(1)
-    True
-    """
-class RobustScalerModel(_pysparks.RobustScalerModel):
-    """Model fitted by :py:class:`RobustScaler`.
-
-    .. versionadded:: 3.0.0
-    """
 class RFormula(_pysparks.RFormula):
     """Implements the transforms required for fitting a dataset against an
     R model formula. Currently we support a limited subset of the R
@@ -1177,57 +994,6 @@ class SQLTransformer(_pysparks.SQLTransformer):
     True
     >>> loadedSqlTrans.transform(df).take(1) == sqlTrans.transform(df).take(1)
     True
-    """
-class StandardScaler(_pysparks.StandardScaler):
-    """Standardizes features by removing the mean and scaling to unit variance using column summary
-    statistics on the samples in the training set.
-
-    The "unit std" is computed using the `corrected sample standard deviation     <https://en.wikipedia.org/wiki/Standard_deviation#Corrected_sample_standard_deviation>`_,
-    which is computed as the square root of the unbiased sample variance.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([(Vectors.dense([0.0]),), (Vectors.dense([2.0]),)], ["a"])
-    >>> standardScaler = StandardScaler()
-    >>> standardScaler.setInputCol("a")
-    StandardScaler...
-    >>> standardScaler.setOutputCol("scaled")
-    StandardScaler...
-    >>> model = standardScaler.fit(df)
-    >>> model.getInputCol()
-    'a'
-    >>> model.setOutputCol("output")
-    StandardScalerModel...
-    >>> model.mean
-    DenseVector([1.0])
-    >>> model.std
-    DenseVector([1.4142])
-    >>> model.transform(df).collect()[1].output
-    DenseVector([1.4142])
-    >>> standardScalerPath = temp_path + "/standard-scaler"
-    >>> standardScaler.save(standardScalerPath)
-    >>> loadedStandardScaler = StandardScaler.load(standardScalerPath)
-    >>> loadedStandardScaler.getWithMean() == standardScaler.getWithMean()
-    True
-    >>> loadedStandardScaler.getWithStd() == standardScaler.getWithStd()
-    True
-    >>> modelPath = temp_path + "/standard-scaler-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = StandardScalerModel.load(modelPath)
-    >>> loadedModel.std == model.std
-    True
-    >>> loadedModel.mean == model.mean
-    True
-    >>> loadedModel.transform(df).take(1) == model.transform(df).take(1)
-    True
-    """
-class StandardScalerModel(_pysparks.StandardScalerModel):
-    """Model fitted by :py:class:`StandardScaler`.
-
-    .. versionadded:: 1.4.0
     """
 class TargetEncoder(_pysparks.TargetEncoder):
     """Target Encoding maps a column of categorical indices into a numerical feature derived
