@@ -36,8 +36,8 @@ CLASSES = {
         ),
     ],
     "FMClassifier": [
-        ("pyspark.ml.connect.classification", "FMClassifier", "pyspark.ml.classification"),
-        ("pyspark.ml.connect.classification", "FMClassificationModel", "pyspark.ml.classification"),
+        ("pyspark.ml.classification", "FMClassifier", "pyspark.ml.classification"),
+        ("pyspark.ml.classification", "FMClassificationModel", "pyspark.ml.classification"),
     ],
     "OneVsRest": [
         ("pyspark.ml.connect.classification", "OneVsRest", "pyspark.ml.classification"),

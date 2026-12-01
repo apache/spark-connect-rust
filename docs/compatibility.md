@@ -5023,7 +5023,7 @@ of the transform of the training dataset, as PySpark's), and save and load. The 
 
 ## Native FMClassifier
 
-`spark_connect::ml::FMClassifier` and `pyspark.ml.connect.classification.FMClassifier` fit Spark's
+`spark_connect::ml::FMClassifier` and `pyspark.ml.classification.FMClassifier` fit Spark's
 binary factorization machine classifier. The 17 parameters of PySpark's constructor have Rust
 builder setters and getters and named Python setters; `weightCol`, a param of the class that
 PySpark's constructor does not take and that PySpark has no setter of, has a Rust getter only.
@@ -5038,11 +5038,10 @@ whether one exists;
 `summary()` fails for a loaded model, as PySpark does. `evaluate(&df)` returns the binary summary
 of a DataFrame, with the ROC, PR and threshold DataFrames.
 
-In Python, `FMClassifier`, its `FMClassificationModel` and their summaries follow the full
-API of `pyspark.ml` (see "Native ML classes of the full pyspark.ml API"): the Params API,
-`factors`, `linear`, `intercept`, `numClasses`, `numFeatures`, `predict`, `predictRaw` and
-`predictProbability` of a vector, `summary()` (the training summary: `objectiveHistory`,
-`totalIterations`, `roc`, `pr` and the other curves), `evaluate`, and save and load.
+The standard and compatibility imports expose the same Rust-backed estimator, model and
+summary classes. Python parameter setters, including the generic `set` for `weightCol`,
+update the native estimator or model immediately. Fitting, transforming, single-vector
+prediction, summary access and persistence use the Rust ML client.
 
 ## Native MultilayerPerceptronClassifier
 

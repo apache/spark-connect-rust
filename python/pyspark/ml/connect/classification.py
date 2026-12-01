@@ -1,10 +1,6 @@
 """Classification estimators (pyspark.ml.connect.classification)."""
 
 from pyspark._pyspark import (
-    FMClassificationModel,
-    FMClassificationSummary,
-    FMClassificationTrainingSummary,
-    FMClassifier,
     OneVsRest,
     OneVsRestModel,
 )
@@ -20,6 +16,10 @@ from pyspark.ml.classification import (
     Classifier,  # noqa: F401
     DecisionTreeClassificationModel,
     DecisionTreeClassifier,
+    FMClassificationModel,
+    FMClassificationSummary,
+    FMClassificationTrainingSummary,
+    FMClassifier,
     GBTClassificationModel,
     GBTClassifier,
     LinearSVC,

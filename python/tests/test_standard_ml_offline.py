@@ -13,6 +13,8 @@ from pyspark.ml import Estimator
 from pyspark.ml.classification import (
     DecisionTreeClassificationModel,
     DecisionTreeClassifier,
+    FMClassificationModel,
+    FMClassifier,
     GBTClassificationModel,
     GBTClassifier,
     LinearSVC,
@@ -59,7 +61,7 @@ def _model_name(estimator_cls):
 @pytest.fixture(
     params=[
         LogisticRegression, LinearSVC, MultilayerPerceptronClassifier, LinearRegression,
-        GeneralizedLinearRegression, AFTSurvivalRegression, FMRegressor,
+        GeneralizedLinearRegression, AFTSurvivalRegression, FMRegressor, FMClassifier,
     ],
     ids=lambda cls: cls.__name__,
 )
@@ -285,7 +287,7 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         NaiveBayes, NaiveBayesModel, LinearRegression, LinearRegressionModel,
         GeneralizedLinearRegression, GeneralizedLinearRegressionModel,
         AFTSurvivalRegression, AFTSurvivalRegressionModel,
-        FMRegressor, FMRegressionModel,
+        FMRegressor, FMRegressionModel, FMClassifier, FMClassificationModel,
         IsotonicRegression, IsotonicRegressionModel,
         DecisionTreeRegressor, DecisionTreeRegressionModel,
         DecisionTreeClassifier, DecisionTreeClassificationModel,
@@ -350,15 +352,15 @@ def test_subclass_setters_and_fit_overrides_observe_current_native_params(estima
 
 
 def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.classification import FMClassifier
+    from pyspark.ml.connect.clustering import KMeans
 
-    svc = FMClassifier()
-    previous = _pyspark._ml_params(svc)
-    svc.setMaxIter(17)
-    assert svc.getMaxIter() == 17
-    assert _pyspark._ml_params(svc) == previous
-    svc.write()
-    _assert_native_params_match(svc)
+    estimator = KMeans()
+    previous = _pyspark._ml_params(estimator)
+    estimator.setMaxIter(17)
+    assert estimator.getMaxIter() == 17
+    assert _pyspark._ml_params(estimator) == previous
+    estimator.write()
+    _assert_native_params_match(estimator)
 
 
 def test_direct_dictionary_mutations_still_sync_before_native_operations(estimator_cls):
@@ -792,3 +794,19 @@ def test_perceptron_parameter_changes_update_native_layers_and_weights():
         instance._setDefault(initialWeights=initial)
         _assert_native_params_match(instance)
         _assert_native_params_match(pickle.loads(pickle.dumps(instance)))
+
+
+def test_fm_classifier_synchronizes_factorization_params_and_custom_defaults():
+    estimator = FMClassifier(factorSize=3, thresholds=[1, 2]).setFitLinear(False)
+    estimator.setInitStd(0.2).setMiniBatchFraction(0.5).setSolver("gd")
+    estimator.set(estimator.weightCol, "weight")
+    _assert_native_params_match(estimator)
+    for instance in (estimator, FMClassificationModel()):
+        instance._setDefault(thresholds=[0.5, 0.5])
+        instance.setThresholds([1, 3])
+        _assert_native_params_match(instance)
+        copied = instance.copy({instance.thresholds: [2, 1]})
+        assert copied.getThresholds() == [2.0, 1.0]
+        assert copied._defaultParamMap[copied.thresholds] == [0.5, 0.5]
+        assert instance.getThresholds() == [1.0, 3.0]
+        _assert_native_params_match(copied)

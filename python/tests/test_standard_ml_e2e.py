@@ -1390,3 +1390,63 @@ def test_perceptron_weights_summaries_and_persistence(session, tmp_path, native_
     del restored
     gc.collect()
     assert [row.prediction for row in pending.collect()] == [2.0] * 3
+
+
+def test_fm_classifier_interaction_weighted_summaries_and_persistence(
+    session, tmp_path, native_operations_only,
+):
+    from math import exp
+
+    from pyspark.ml.classification import (
+        FMClassificationModel,
+        FMClassificationSummary,
+        FMClassificationTrainingSummary,
+        FMClassifier,
+    )
+
+    train = session.createDataFrame([
+        (Vectors.dense(x, y), float(x * y > 0), 1.0)
+        for x in (-1.0, 1.0) for y in (-1.0, 1.0)
+    ], ["features", "label", "weight"]).coalesce(1)
+    estimator = FMClassifier(factorSize=2, maxIter=3, solver="gd", seed=17)
+    estimator.set(estimator.weightCol, "weight")
+    path = str(tmp_path / "estimator")
+    estimator.save(path)
+    loaded = FMClassifier.load(path)
+    assert loaded.uid == estimator.uid and loaded.getWeightCol() == "weight"
+    model = loaded.fit(train)
+    assert type(model) is FMClassificationModel and model.uid == estimator.uid
+    assert model.numClasses == model.numFeatures == 2
+    factors = model.factors
+    assert (factors.numRows, factors.numCols) == (2, 2)
+    point = Vectors.sparse(2, {0: 2.0, 1: -1.0})
+    interaction = sum(factors[0, j] * factors[1, j] for j in range(2))
+    score = model.intercept + model.linear.dot(point) - 2.0 * interaction
+    assert list(model.predictRaw(point)) == pytest.approx([-score, score])
+    prob = 1.0 / (1.0 + exp(-score))
+    assert list(model.predictProbability(point)) == pytest.approx([1.0 - prob, prob])
+
+    training = model.summary()
+    assert model.hasSummary and type(training) is FMClassificationTrainingSummary
+    assert training.weightCol == "weight" and training.objectiveHistory
+    predicted = model.predict(point)
+    evaluation_data = session.createDataFrame(
+        [(point, predicted, 3.0), (point, 1.0 - predicted, 1.0)], train.schema
+    )
+    evaluation = model.evaluate(evaluation_data)
+    assert type(evaluation) is FMClassificationSummary
+    assert evaluation.weightCol == "weight" and evaluation.accuracy == pytest.approx(0.75)
+
+    path = str(tmp_path / "model")
+    model.copy({model.thresholds: [1.0, 0.0]}).save(path)
+    assert not model.isSet(model.thresholds)
+    restored = FMClassificationModel.load(path)
+    assert restored.uid == model.uid and restored.getThresholds() == [1.0, 0.0]
+    assert not restored.hasSummary
+    with pytest.raises(RuntimeError, match="No training summary available"):
+        restored.summary()
+    assert type(restored.evaluate(train)) is FMClassificationSummary
+    pending = restored.transform(evaluation_data).select("prediction")
+    del restored
+    gc.collect()
+    assert [row.prediction for row in pending.collect()] == [1.0, 1.0]
