@@ -2433,12 +2433,12 @@ def test_the_dataframes_of_the_models_of_pysparks_own_classes_are_not_pickled_as
     import pickle
 
     from pyspark import cloudpickle
+    from pyspark.ml._upstream.clustering import KMeansModel, KMeansSummary
     from pyspark.ml._upstream.regression import (
         GeneralizedLinearRegressionModel,
         GeneralizedLinearRegressionSummary,
         GeneralizedLinearRegressionTrainingSummary,
     )
-    from pyspark.ml.clustering import KMeansModel, KMeansSummary
     from pyspark.ml.linalg import Vectors
     from pyspark.ml.util import RemoteModelRef
 
@@ -5308,7 +5308,7 @@ def test_gaussian_mixture_native_parameters_match_official_fixture(ml_mock, use_
 
 def test_the_future_warning_of_compute_cost_is_attributed_as_pysparks():
     # PySpark's `BisectingKMeansModel.computeCost` warns before its `_call_java`, of its
-    # `warnings.warn(...)`: of that line of `pyspark/ml/clustering.py` and of the module
+    # `warnings.warn(...)`: of that line of the vendored clustering source and of the module
     # `pyspark.ml.clustering`, whose filters take it, and of its registry, of which the "default"
     # action shows it once. A model of no server-side object then raises its AssertionError.
     import inspect
