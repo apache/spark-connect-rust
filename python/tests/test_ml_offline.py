@@ -6046,7 +6046,7 @@ def test_the_model_of_a_one_vs_rest_fit_is_of_its_constructor_and_warns_as_pyspa
     import inspect
     import warnings
 
-    import pyspark.ml.classification as reference
+    from pyspark.ml._upstream import classification as reference
     from pyspark.ml.connect import classification
 
     spark, service = ml_mock

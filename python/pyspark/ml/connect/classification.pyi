@@ -18,7 +18,6 @@
 # pyspark.ml.classification of Apache Spark v4.3.0:
 # do not edit. Type checkers read this stub instead of the module of the drop-in.
 
-import pyspark.ml.classification as _pysparks
 from pyspark.ml.classification import BinaryLogisticRegressionSummary as BinaryLogisticRegressionSummary
 from pyspark.ml.classification import BinaryLogisticRegressionTrainingSummary as BinaryLogisticRegressionTrainingSummary
 from pyspark.ml.classification import BinaryRandomForestClassificationSummary as BinaryRandomForestClassificationSummary
@@ -47,73 +46,17 @@ from pyspark.ml.classification import MultilayerPerceptronClassificationTraining
 from pyspark.ml.classification import MultilayerPerceptronClassifier as MultilayerPerceptronClassifier
 from pyspark.ml.classification import NaiveBayes as NaiveBayes
 from pyspark.ml.classification import NaiveBayesModel as NaiveBayesModel
+from pyspark.ml.classification import OneVsRest as OneVsRest
+from pyspark.ml.classification import OneVsRestModel as OneVsRestModel
+from pyspark.ml.classification import OneVsRestModelReader as OneVsRestModelReader
+from pyspark.ml.classification import OneVsRestModelWriter as OneVsRestModelWriter
+from pyspark.ml.classification import OneVsRestReader as OneVsRestReader
+from pyspark.ml.classification import OneVsRestWriter as OneVsRestWriter
 from pyspark.ml.classification import ProbabilisticClassificationModel as ProbabilisticClassificationModel
 from pyspark.ml.classification import ProbabilisticClassifier as ProbabilisticClassifier
 from pyspark.ml.classification import RandomForestClassificationModel as RandomForestClassificationModel
 from pyspark.ml.classification import RandomForestClassificationSummary as RandomForestClassificationSummary
 from pyspark.ml.classification import RandomForestClassificationTrainingSummary as RandomForestClassificationTrainingSummary
 from pyspark.ml.classification import RandomForestClassifier as RandomForestClassifier
-from pyspark.ml.classification import OneVsRestReader as OneVsRestReader
-from pyspark.ml.classification import OneVsRestWriter as OneVsRestWriter
-from pyspark.ml.classification import OneVsRestModelReader as OneVsRestModelReader
-from pyspark.ml.classification import OneVsRestModelWriter as OneVsRestModelWriter
 
 __all__ = ['LinearSVC', 'LinearSVCModel', 'LinearSVCSummary', 'LinearSVCTrainingSummary', 'LogisticRegression', 'LogisticRegressionModel', 'LogisticRegressionSummary', 'LogisticRegressionTrainingSummary', 'BinaryLogisticRegressionSummary', 'BinaryLogisticRegressionTrainingSummary', 'DecisionTreeClassifier', 'DecisionTreeClassificationModel', 'GBTClassifier', 'GBTClassificationModel', 'RandomForestClassifier', 'RandomForestClassificationModel', 'RandomForestClassificationSummary', 'RandomForestClassificationTrainingSummary', 'BinaryRandomForestClassificationSummary', 'BinaryRandomForestClassificationTrainingSummary', 'NaiveBayes', 'NaiveBayesModel', 'MultilayerPerceptronClassifier', 'MultilayerPerceptronClassificationModel', 'MultilayerPerceptronClassificationSummary', 'MultilayerPerceptronClassificationTrainingSummary', 'OneVsRest', 'OneVsRestModel', 'FMClassifier', 'FMClassificationModel', 'FMClassificationSummary', 'FMClassificationTrainingSummary']
-
-class OneVsRest(_pysparks.OneVsRest):
-    """Reduction of Multiclass Classification to Binary Classification.
-    Performs reduction using one against all strategy.
-    For a multiclass classification with k classes, train k models (one per class).
-    Each example is scored against all k models and the model with highest score
-    is picked to label the example.
-
-    .. versionadded:: 2.0.0
-
-    Examples
-    --------
-    >>> from pyspark.sql import Row
-    >>> from pyspark.ml.linalg import Vectors
-    >>> data_path = "data/mllib/sample_multiclass_classification_data.txt"
-    >>> df = spark.read.format("libsvm").load(data_path)
-    >>> lr = LogisticRegression(regParam=0.01)
-    >>> ovr = OneVsRest(classifier=lr)
-    >>> ovr.getRawPredictionCol()
-    'rawPrediction'
-    >>> ovr.setPredictionCol("newPrediction")
-    OneVsRest...
-    >>> model = ovr.fit(df)
-    >>> model.models[0].coefficients
-    DenseVector([0.5..., -1.0..., 3.4..., 4.2...])
-    >>> model.models[1].coefficients
-    DenseVector([-2.1..., 3.1..., -2.6..., -2.3...])
-    >>> model.models[2].coefficients
-    DenseVector([0.3..., -3.4..., 1.0..., -1.1...])
-    >>> [x.intercept for x in model.models]
-    [-2.7..., -2.5..., -1.3...]
-    >>> test0 = sc.parallelize([Row(features=Vectors.dense(-1.0, 0.0, 1.0, 1.0))]).toDF()
-    >>> model.transform(test0).head().newPrediction
-    0.0
-    >>> test1 = sc.parallelize([Row(features=Vectors.sparse(4, [0], [1.0]))]).toDF()
-    >>> model.transform(test1).head().newPrediction
-    2.0
-    >>> test2 = sc.parallelize([Row(features=Vectors.dense(0.5, 0.4, 0.3, 0.2))]).toDF()
-    >>> model.transform(test2).head().newPrediction
-    0.0
-    >>> model_path = temp_path + "/ovr_model"
-    >>> model.save(model_path)
-    >>> model2 = OneVsRestModel.load(model_path)
-    >>> model2.transform(test0).head().newPrediction
-    0.0
-    >>> model.transform(test0).take(1) == model2.transform(test0).take(1)
-    True
-    >>> model.transform(test2).columns
-    ['features', 'rawPrediction', 'newPrediction']
-    """
-class OneVsRestModel(_pysparks.OneVsRestModel):
-    """Model fitted by OneVsRest.
-    This stores the models resulting from training k binary classifiers: one for each class.
-    Each example is scored against all k models, and the model with the highest score
-    is picked to label the example.
-
-    .. versionadded:: 2.0.0
-    """

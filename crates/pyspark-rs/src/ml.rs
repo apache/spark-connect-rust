@@ -2004,6 +2004,7 @@ pub struct PyOneVsRest {
     inner: OneVsRest,
     /// The Python values of the identity params, which the core does not hold: the classifier.
     raw: Vec<(&'static str, Py<PyAny>)>,
+    own_defaults: params_api::OwnDefaults,
     /// The order of the set params, of which a load makes PySpark's `_paramMap` (the classifier,
     /// then the params of the metadata in its order); the defaults of a load are of the names of
     /// the params, as its `_resetUid` makes them.
@@ -2047,6 +2048,15 @@ impl params_api::ParamsHolder for PyOneVsRest {
         Ok(())
     }
 
+    fn own_default(&self, py: Python<'_>, name: &str) -> Option<Py<PyAny>> {
+        params_api::own_default_of(py, &self.own_defaults, name)
+    }
+
+    fn put_own_default(&mut self, name: &'static str, value: Py<PyAny>) -> bool {
+        params_api::put_own_default_in(&mut self.own_defaults, name, value);
+        true
+    }
+
     fn unset(&mut self, name: &'static str) -> PyResult<()> {
         self.raw.retain(|(n, _)| *n != name);
         let params = std::mem::take(self.inner.params_mut()).clear_param(name);
@@ -2083,6 +2093,7 @@ native_pymethods! {
         let mut this = Self {
             inner: OneVsRest::new(),
             raw: Vec::new(),
+            own_defaults: Vec::new(),
             set_order: params_api::SetOrder::default(),
             gc_ready: crate::gc::GcReady::new(),
         };
@@ -2096,7 +2107,8 @@ native_pymethods! {
         if !self.gc_ready.get() {
             return Ok(());
         }
-        params_api::visit_values(&self.raw, &visit)
+        params_api::visit_values(&self.raw, &visit)?;
+        params_api::visit_values(&self.own_defaults, &visit)
     }
 
     /// Break a reference cycle that the garbage collector found unreachable: the estimator drops
@@ -2104,6 +2116,7 @@ native_pymethods! {
     fn __clear__(&mut self) {
         if self.gc_ready.get() {
             self.raw.clear();
+            self.own_defaults.clear();
         }
     }
 
@@ -2209,12 +2222,11 @@ native_pymethods! {
             // fails at its first use there; and a dataset that is not a Spark DataFrame, such as a
             // pandas DataFrame, which fails at the read of its max label.
             let native = dataset.extract::<PyRef<'_, PyDataFrame>>().is_ok()
-                && is_native_classifier(&classifier);
+                && is_native_classifier(&classifier)?;
             if !native {
                 return Ok(py
                     .import("pyspark.ml.classification")?
-                    .getattr("OneVsRest")?
-                    .getattr("_fit")?
+                    .getattr("_one_vs_rest_fit")?
                     .call1((slf, dataset))?
                     .unbind());
             }
@@ -2343,8 +2355,7 @@ fn fit_one_vs_rest(
             // `_native_classes._warn_as`).
             let pysparks = py
                 .import("pyspark.ml.classification")?
-                .getattr("OneVsRest")?
-                .getattr("_fit")?;
+                .getattr("_one_vs_rest_fit")?;
             py.import("pyspark.ml._native_classes")?.call_method1(
                 "_warn_as",
                 (
@@ -2401,6 +2412,22 @@ fn fit_one_vs_rest(
         let num_classes: usize = num_classes.extract()?;
         // The classifier's params are serialized by its fits, which run in that pool.
         let mut core = slf.try_borrow()?.inner.clone();
+        // The reduction reads these columns on the client, including Python defaults.
+        // Keep the fitted stage's explicit parameters separate from the per-class fit options.
+        let model_params = core.params().clone().clear_param("parallelism");
+        for (name, value) in &defaults {
+            if matches!(*name, "labelCol" | "featuresCol" | "predictionCol")
+                && core.params().get_param(name).is_none()
+            {
+                let params = std::mem::take(core.params_mut());
+                *core.params_mut() = object::put_model_param(
+                    py,
+                    params,
+                    name,
+                    convert(name, Kind::Str, value.bind(py))?,
+                )?;
+            }
+        }
         core = core.set_classifier(native_classifier(classifier, true)?);
         core.ensure_operator();
         let training = crate::dataframe::Frame::of(cached.cast::<PyDataFrame>()?)?
@@ -2409,13 +2436,14 @@ fn fit_one_vs_rest(
         let weight = weight.map(|name| name.extract::<String>()).transpose()?;
         let session = training.spark_session();
         // Of the plan of the training dataset, of which the fits of the classes are built.
-        let (model, datasets) =
+        let (mut model, datasets) =
             crate::interrupt::interruptible_of_values(py, &session, training.held_parts(), || {
                 core.fit_classes(&training, num_classes, threads, weight.as_deref())
                     .map_err(Box::new)
             })?;
         // The typed models of the classes, of their binary training sets, which the fits of
         // PySpark's classifier make in the pool, before the cache is released.
+        *model.params_mut() = model_params;
         let fit = classification_api::OneVsRestFit {
             train: training,
             datasets,
@@ -2429,6 +2457,9 @@ fn fit_one_vs_rest(
     })();
     let mut fitted = tuning_api::exit_context(&cache, fitted)?;
     // The model has the defaults of the estimator, as `_copyValues` gives it.
+    if !slf.call_method1("isSet", ("classifier",))?.is_truthy()? {
+        params_api::ParamsHolder::unset(&mut fitted, "classifier")?;
+    }
     params_api::copy_defaults(py, defaults, &mut fitted)?;
     Ok(object::new_py(py, fitted)?.into_any())
 }
@@ -2485,6 +2516,7 @@ impl params_api::NativeInstance for PyOneVsRest {
             Self {
                 inner: self.inner.clone(),
                 raw,
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
                 set_order: self.set_order.clone(),
                 gc_ready: crate::gc::GcReady::new(),
             },
@@ -2514,21 +2546,29 @@ fn check_classifier_kwarg(kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
 /// Whether `value` is of exactly one of the native classification estimators that
 /// [`native_classifier`] takes: of its public class (or of the native class itself), and not of a
 /// Python subclass of it, whose `fit` and `_fit` PySpark's `OneVsRest._fit` runs for each class.
-fn is_native_classifier(value: &Bound<'_, PyAny>) -> bool {
+fn is_native_classifier(value: &Bound<'_, PyAny>) -> PyResult<bool> {
     fn exactly<T: pyo3::PyTypeInfo>(value: &Bound<'_, PyAny>) -> bool {
         let py = value.py();
         let class = value.get_type();
         class.is(T::type_object(py))
             || object::public_class::<T>(py).is_some_and(|public| class.is(&public))
     }
-    exactly::<PyLogisticRegression>(value)
+    let builtin = exactly::<PyLogisticRegression>(value)
         || exactly::<PyLinearSVC>(value)
         || exactly::<PyDecisionTreeClassifier>(value)
         || exactly::<PyRandomForestClassifier>(value)
         || exactly::<PyGBTClassifier>(value)
         || exactly::<PyNaiveBayes>(value)
         || exactly::<PyFMClassifier>(value)
-        || exactly::<PyMultilayerPerceptronClassifier>(value)
+        || exactly::<PyMultilayerPerceptronClassifier>(value);
+    if !builtin {
+        return Ok(false);
+    }
+    // A fit hook can also be installed on an individual Python estimator.
+    let Some(attributes) = value.getattr_opt("__dict__")? else {
+        return Ok(true);
+    };
+    Ok(!attributes.contains("fit")? && !attributes.contains("_fit")?)
 }
 
 // Snapshot at fit time, retaining PySpark's reference semantics for a classifier

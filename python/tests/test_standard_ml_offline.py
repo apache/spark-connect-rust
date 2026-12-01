@@ -810,3 +810,40 @@ def test_fm_classifier_synchronizes_factorization_params_and_custom_defaults():
         assert copied._defaultParamMap[copied.thresholds] == [0.5, 0.5]
         assert instance.getThresholds() == [1.0, 3.0]
         _assert_native_params_match(copied)
+
+
+def test_one_vs_rest_eager_params_preserve_nested_classifier_and_model_state():
+    import gc
+    import weakref
+
+    from pyspark.ml.classification import OneVsRest, OneVsRestModel
+    from pyspark.ml.connect import classification as compat
+
+    assert OneVsRest is compat.OneVsRest and OneVsRestModel is compat.OneVsRestModel
+    base = LinearSVC(maxIter=3)
+    est = OneVsRest().setClassifier(base).setParallelism(2)
+    assert _pyspark._ml_params(est)[0]["classifier"] is base
+    est._setDefault(weightCol="weight")
+    copied = est.copy({est.parallelism: 4, base.maxIter: 5})
+    assert copied.getWeightCol() == "weight" and copied.getParallelism() == 4
+    assert copied.getClassifier().getMaxIter() == 5 and base.getMaxIter() == 3
+    for instance in (est, copied, pickle.loads(pickle.dumps(est))):
+        _assert_native_params_match(instance)
+
+    model = OneVsRestModel([LinearSVCModel()]).setPredictionCol("pred")
+    other = model.copy({model.predictionCol: "result"})
+    assert other.models[0] is not model.models[0]
+    assert other.models[0].uid == model.models[0].uid
+    for instance in (model, other, pickle.loads(pickle.dumps(other))):
+        _assert_native_params_match(instance)
+
+    # The classifier param uses the identity converter. Spark accepts arbitrary objects at set time.
+    cyclic = []
+    cyclic.append(cyclic)
+    est.setClassifier(cyclic)
+    assert _pyspark._ml_params(est)[0]["classifier"] is cyclic
+    est._setDefault(classifier=est)
+    ref = weakref.ref(est)
+    del est
+    gc.collect()
+    assert ref() is None

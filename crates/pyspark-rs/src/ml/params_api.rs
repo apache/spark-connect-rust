@@ -56,7 +56,7 @@ fn all_params() -> &'static HashMap<String, Vec<ParamMeta>> {
 
 /// The params of the class of `slf`: of the first class of its MRO that is an official one, so
 /// that a Python subclass of a native class has the params of it.
-fn params_of(slf: &Bound<'_, PyAny>) -> PyResult<&'static [ParamMeta]> {
+pub(super) fn params_of(slf: &Bound<'_, PyAny>) -> PyResult<&'static [ParamMeta]> {
     params_of_type(slf.get_type().as_any())
 }
 
