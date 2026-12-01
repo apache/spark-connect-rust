@@ -608,12 +608,20 @@ pub(crate) fn typed_pair_literal(obj: &Bound<'_, PyAny>) -> PyResult<Option<Lite
     // As `to_plan`, which converts the type as `pyspark_types_to_proto_types` does, and which
     // `serialize` calls at once: a str that protobuf does not take raises here.
     let data_type = crate::types::py_to_proto_data_type(&data_type)?;
+    typed_literal(&pair.get_item(0)?, &data_type).map(Some)
+}
+
+/// Encode a value with a known Spark SQL type using PySpark's literal conversion rules.
+pub(crate) fn typed_literal(
+    value: &Bound<'_, PyAny>,
+    data_type: &spark_connect::types::DataType,
+) -> PyResult<LiteralExpression> {
     let mut args = crate::plan_args::PlanArgs::new();
-    let literal = literal_as(&pair.get_item(0)?, &data_type, &mut args)?;
+    let literal = literal_as(value, data_type, &mut args)?;
     if let Some(error) = args.error() {
         return Err(crate::errors::spark_error_to_py_exception(error.clone()));
     }
-    Ok(Some(literal))
+    Ok(literal)
 }
 
 /// The literal of `obj` as a value of `data_type`, as PySpark's `LiteralExpression(obj, type)`:

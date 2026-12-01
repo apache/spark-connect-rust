@@ -17,33 +17,28 @@ fn helper_session(py: Python<'_>) -> PyResult<spark_connect::SparkSession> {
     Ok(session)
 }
 
-/// The object that the ML helper's `method` builds of the uid `uid` of a model and of the Python
-/// value `arg`, as PySpark's `invoke_helper_attr(method, uid, arg)` returns it of a class method:
-/// it asserts an active session (of PySpark's AssertionError without one), then sends `arg` as
-/// PySpark's `serialize` sends it (see `object::fetch_arg_of`), whose errors it raises.
-fn helper_object(
-    py: Python<'_>,
-    method: &str,
-    uid: &str,
-    arg: Bound<'_, PyAny>,
-) -> PyResult<spark_connect::ml::MlRef> {
-    let session = helper_session(py)?;
-    let target = spark_connect::ml::MlTarget::helper(&session);
-    let args = [pyo3::types::PyString::new(py, uid).into_any(), arg];
-    object::fetch_py(py, &target, method, &args)?
-        .into_object()
-        .to_pyerr()
-}
-
-/// PySpark's `ArrayType(StringType())` of `depth` 1, and `ArrayType(ArrayType(StringType()))` of
-/// 2, the types of the labels that its class methods send.
-fn string_array_type(py: Python<'_>, depth: usize) -> PyResult<Bound<'_, PyAny>> {
-    let types = py.import("pyspark.sql.types")?;
-    let mut data_type = types.getattr("StringType")?.call0()?;
+/// Convert the label list with its explicit SQL type so empty arrays and null
+/// elements serialize like PySpark's StringIndexerModel factory arguments.
+fn indexer_labels(
+    labels: &Bound<'_, PyAny>,
+    depth: usize,
+) -> PyResult<(
+    spark_connect::SparkSession,
+    spark_connect_proto::expression::Literal,
+)> {
+    use spark_connect::types::DataType;
+    let session = helper_session(labels.py())?;
+    let mut data_type = DataType::String {
+        collation: "UTF8_BINARY".into(),
+    };
     for _ in 0..depth {
-        data_type = types.getattr("ArrayType")?.call1((data_type,))?;
+        data_type = DataType::Array {
+            element_type: Box::new(data_type),
+            contains_null: true,
+        };
     }
-    Ok(data_type)
+    let literal = crate::functions::typed_literal(labels, &data_type)?;
+    Ok((session, literal.to_literal_proto()))
 }
 
 /// `list(value)`, as PySpark's class methods take the labels, the vocabulary and each array of
@@ -563,7 +558,7 @@ native_model! {
     /// which indexes `inputCol`, with `outputCol` and `handleInvalid` when given. In PySpark's
     /// order: the model of `StringIndexerModel()` gets the object that the server builds of its uid
     /// and of `(list(labels), ArrayType(StringType()))`, a literal of strings that asserts each of
-    /// them (see `helper_object`); then its setters set the params, of their TypeErrors.
+    /// them; then its setters set the params, of their TypeErrors.
     #[classmethod]
     #[pyo3(signature = (labels, inputCol, outputCol=None, handleInvalid=None))]
     fn from_labels<'py>(
@@ -575,8 +570,10 @@ native_model! {
     ) -> PyResult<Bound<'py, PyAny>> {
         let py = cls.py();
         let model = PyStringIndexerModel::of_constructor(py, |uid| {
-            let labels = (listed(labels)?, string_array_type(py, 1)?).into_pyobject(py)?;
-            helper_object(py, "stringIndexerModelFromLabels", uid, labels.into_any())
+            let (session, labels) = indexer_labels(&listed(labels)?, 1)?;
+            crate::interrupt::interruptible_without_parts(py, &session, || {
+                spark_connect::ml::StringIndexerModel::create_from_labels(&session, uid, labels)
+            })
         })?;
         set_given(
             model.into_any(),
@@ -608,8 +605,10 @@ native_model! {
                 .try_iter()?
                 .map(|labels| listed(&labels?))
                 .collect::<PyResult<Vec<_>>>()?;
-            let arrays = (PyList::new(py, arrays)?, string_array_type(py, 2)?).into_pyobject(py)?;
-            helper_object(py, "stringIndexerModelFromLabelsArray", uid, arrays.into_any())
+            let (session, labels) = indexer_labels(PyList::new(py, arrays)?.as_any(), 2)?;
+            crate::interrupt::interruptible_without_parts(py, &session, || {
+                spark_connect::ml::StringIndexerModel::create_from_arrays_of_labels(&session, uid, labels)
+            })
         })?;
         set_given(
             model.into_any(),

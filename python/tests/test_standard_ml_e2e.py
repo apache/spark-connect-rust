@@ -2090,3 +2090,78 @@ def test_term_estimator_uses_subclass_operator_and_model_factory(session, tmp_pa
     native_operations_only.undo()
     del result
     gc.collect()
+
+
+def test_standard_categorical_stages_encode_and_decode(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import (
+        IndexToString,
+        OneHotEncoder,
+        OneHotEncoderModel,
+        StringIndexer,
+        StringIndexerModel,
+    )
+
+    def roundtrip(stage):
+        path = str(tmp_path / type(stage).__name__)
+        stage.save(path)
+        restored = type(stage).load(path)
+        assert type(restored) is type(stage) and restored.uid == stage.uid
+        return restored
+
+    def frame(rows):
+        return session.createDataFrame(rows, "id int, color string, size string")
+
+    train = frame([(0, "red", "S"), (1, "blue", "L"), (2, "red", "L")])
+    test = frame([(0, "blue", "S"), (1, "new", "L"), (2, None, None)])
+    indexer = roundtrip(StringIndexer(
+        inputCols=["color", "size"], outputCols=["ci", "si"], handleInvalid="keep",
+    ))
+    indexed = indexer.fit(train, {indexer.stringOrderType: "alphabetAsc"})
+    assert type(indexed) is StringIndexerModel and indexed.uid == indexer.uid
+    assert indexer.getStringOrderType() == "frequencyDesc"
+    indexed = roundtrip(indexed)
+    assert indexed.labelsArray == [["blue", "red"], ["L", "S"]]
+    indices = indexed.transform(test)
+    assert indices.schema["ci"].metadata["ml_attr"]["vals"] == ["blue", "red", "__unknown"]
+    assert [r.id for r in indexed.transform(test, {indexed.handleInvalid: "skip"}).select("id").collect()] == [0]
+
+    encoder = roundtrip(OneHotEncoder(inputCols=["ci", "si"], outputCols=["cv", "sv"]))
+    encoded = encoder.fit(indexed.transform(train))
+    assert type(encoded) is OneHotEncoderModel and encoded.uid == encoder.uid
+    encoded = roundtrip(encoded)
+    assert encoded.categorySizes == [3, 3]
+    decoder = roundtrip(IndexToString(inputCol="ci", outputCol="decoded"))
+    rows = decoder.transform(encoded.transform(indices)).orderBy("id").collect()
+    assert [(r.ci, r.si, list(r.cv), list(r.sv), r.decoded) for r in rows] == [
+        (0, 1, [1, 0], [0, 1], "blue"),
+        (2, 0, [0, 0], [1, 0], "__unknown"),
+        (2, 2, [0, 0], [0, 0], "__unknown"),
+    ]
+    full = encoded.transform(indices, {encoded.dropLast: False})
+    assert list(full.orderBy("id").collect()[1].cv) == [0, 0, 1]
+    assert encoded.getDropLast()
+
+
+def test_standard_string_indexer_supplied_labels(session, native_operations_only):
+    from pyspark.ml.feature import StringIndexerModel
+
+    frame = session.createDataFrame([("blue", "S"), ("red", "L")], ["color", "size"])
+    class IndexerSubclass(StringIndexerModel):
+        pass
+
+    # PySpark's factories construct the standard model even when invoked on a subclass.
+    single = IndexerSubclass.from_labels(iter(["red", "blue"]), "color", "ci")
+    assert type(single) is StringIndexerModel and single.labels == ["red", "blue"]
+    assert [r.ci for r in single.transform(frame).orderBy("color").collect()] == [1, 0]
+
+    arrays = (iter(labels) for labels in [[], ["S", "L"]])
+    multi = IndexerSubclass.from_arrays_of_labels(
+        arrays, ["color", "size"], ["ci", "si"], handleInvalid="keep",
+    )
+    assert type(multi) is StringIndexerModel and multi.labelsArray == [[], ["S", "L"]]
+    assert [(r.ci, r.si) for r in multi.transform(frame).orderBy("color").collect()] == [(0, 0), (0, 1)]
+
+    with pytest.raises(AssertionError):
+        StringIndexerModel.from_labels(["red", 3], "color")
+    with pytest.raises(AssertionError):
+        StringIndexerModel.from_arrays_of_labels([["red"], [3]], ["color", "size"])

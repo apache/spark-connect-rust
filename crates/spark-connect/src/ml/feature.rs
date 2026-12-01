@@ -961,6 +961,24 @@ fn array_type(element_type: DataType) -> DataType {
     }
 }
 
+/// Ask the ML helper to construct a cached feature model with the caller's UID.
+fn create_feature_model(
+    session: &SparkSession,
+    method: &str,
+    uid: &str,
+    arg: proto::expression::Literal,
+) -> MlResult<MlRef> {
+    fetch(
+        &MlTarget::helper(session),
+        method,
+        vec![
+            FetchArg::Value(MlValue::String(uid.to_string())),
+            FetchArg::Literal(arg),
+        ],
+    )?
+    .into_object()
+}
+
 impl CountVectorizerModel {
     /// The vocabulary, as `CountVectorizerModel.vocabulary`.
     pub fn vocabulary(&self) -> MlResult<Vec<String>> {
@@ -1019,19 +1037,34 @@ impl CountVectorizerModel {
         uid: &str,
         vocabulary: proto::expression::Literal,
     ) -> MlResult<MlRef> {
-        fetch(
-            &MlTarget::helper(session),
+        create_feature_model(
+            session,
             "countVectorizerModelFromVocabulary",
-            vec![
-                FetchArg::Value(MlValue::String(uid.to_string())),
-                FetchArg::Literal(vocabulary),
-            ],
-        )?
-        .into_object()
+            uid,
+            vocabulary,
+        )
     }
 }
 
 impl StringIndexerModel {
+    /// Create the server model for a Python or Rust caller's UID and array of labels.
+    pub fn create_from_labels(
+        session: &SparkSession,
+        uid: &str,
+        labels: proto::expression::Literal,
+    ) -> MlResult<MlRef> {
+        create_feature_model(session, "stringIndexerModelFromLabels", uid, labels)
+    }
+
+    /// Create the server model from a typed array of label arrays, one per input column.
+    pub fn create_from_arrays_of_labels(
+        session: &SparkSession,
+        uid: &str,
+        labels: proto::expression::Literal,
+    ) -> MlResult<MlRef> {
+        create_feature_model(session, "stringIndexerModelFromLabelsArray", uid, labels)
+    }
+
     /// The labels of a model of one column, as `StringIndexerModel.labels`. The server rejects it
     /// of a model of several columns, whose labels are [`Self::labels_array`]. PySpark deprecates
     /// `labels` since 3.1.0: it will be removed in future versions, in favor of `labelsArray`
@@ -1064,15 +1097,11 @@ impl StringIndexerModel {
             "org.apache.spark.ml.feature.StringIndexerModel",
             OperatorType::Model,
         );
-        let cached = fetch(
-            &MlTarget::helper(session),
-            "stringIndexerModelFromLabels",
-            vec![
-                FetchArg::Value(MlValue::String(operator.uid.clone())),
-                FetchArg::Typed(string_array(&labels), array_type(string_type())),
-            ],
-        )?
-        .into_object()?;
+        let cached = Self::create_from_labels(
+            session,
+            &operator.uid,
+            string_array(&labels).to_typed_literal(&array_type(string_type()))?,
+        )?;
         let mut params = Params::new().set_param_string("inputCol", input_col);
         if let Some(output_col) = output_col {
             params = params.set_param_string("outputCol", output_col);
@@ -1111,15 +1140,11 @@ impl StringIndexerModel {
             "org.apache.spark.ml.feature.StringIndexerModel",
             OperatorType::Model,
         );
-        let cached = fetch(
-            &MlTarget::helper(session),
-            "stringIndexerModelFromLabelsArray",
-            vec![
-                FetchArg::Value(MlValue::String(operator.uid.clone())),
-                FetchArg::Typed(arrays, array_type(array_type(string_type()))),
-            ],
-        )?
-        .into_object()?;
+        let cached = Self::create_from_arrays_of_labels(
+            session,
+            &operator.uid,
+            arrays.to_typed_literal(&array_type(array_type(string_type())))?,
+        )?;
         let mut params = Params::new().set_param_string_array("inputCols", input_cols);
         if let Some(output_cols) = output_cols {
             params = params.set_param_string_array("outputCols", output_cols);
