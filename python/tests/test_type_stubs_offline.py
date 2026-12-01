@@ -352,6 +352,19 @@ def user_mypy(tmp_path_factory):
             f"def to_standard_{name}(value: native_regression.{name}) -> regression.{name}:",
             "    return value",
         ]
+    ml_aliases += [
+        "import pyspark.ml.clustering as clustering",
+        "import pyspark.ml.connect.clustering as native_clustering",
+        "def fit_kmeans(df: DataFrame) -> clustering.KMeansModel:",
+        "    return native_clustering.KMeans(k=2).setIntermediateStorageLevel('DISK_ONLY').fit(df)",
+    ]
+    for name in ("KMeans", "KMeansModel", "KMeansSummary"):
+        ml_aliases += [
+            f"def to_native_{name}(value: clustering.{name}) -> native_clustering.{name}:",
+            "    return value",
+            f"def to_standard_{name}(value: native_clustering.{name}) -> clustering.{name}:",
+            "    return value",
+        ]
     (app / "probe_ml_aliases.py").write_text("\n".join(ml_aliases) + "\n")
 
     diagnostics = _run_mypy(
@@ -952,8 +965,8 @@ def test_the_stubs_have_the_docstrings_of_pysparks_objects():
                     samples[key] = doc
         digests[module] = capture.digest(pairs)
     assert samples == golden["samples"]
-    assert samples["pyspark.ml.connect.clustering:KMeansSummary"].startswith(
-        "Summary of KMeans."
+    assert samples["pyspark.ml.connect.feature:VectorAssembler"].startswith(
+        "A feature transformer that merges multiple columns into a vector column."
     )
     # A stub of other docstrings than PySpark's, or of other declarations: regenerate the golden
     # with pyspark-client (see the capture script) once its docstrings are checked.

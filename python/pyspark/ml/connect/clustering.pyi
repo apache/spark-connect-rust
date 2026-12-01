@@ -20,6 +20,9 @@
 
 import pyspark.ml.clustering as _pysparks
 from pyspark.ml.clustering import ClusteringSummary as ClusteringSummary
+from pyspark.ml.clustering import KMeans as KMeans
+from pyspark.ml.clustering import KMeansModel as KMeansModel
+from pyspark.ml.clustering import KMeansSummary as KMeansSummary
 
 __all__ = ['BisectingKMeans', 'BisectingKMeansModel', 'BisectingKMeansSummary', 'KMeans', 'KMeansModel', 'KMeansSummary', 'GaussianMixture', 'GaussianMixtureModel', 'GaussianMixtureSummary', 'LDA', 'LDAModel', 'LocalLDAModel', 'DistributedLDAModel', 'PowerIterationClustering']
 
@@ -320,84 +323,6 @@ class GaussianMixtureModel(_pysparks.GaussianMixtureModel):
     """
 class GaussianMixtureSummary(_pysparks.GaussianMixtureSummary):
     """Gaussian mixture clustering results for a given model.
-
-    .. versionadded:: 2.1.0
-    """
-class KMeans(_pysparks.KMeans):
-    """K-means clustering with a k-means++ like initialization mode
-    (the k-means|| algorithm by Bahmani et al).
-
-    .. versionadded:: 1.5.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> data = [(Vectors.dense([0.0, 0.0]), 2.0), (Vectors.dense([1.0, 1.0]), 2.0),
-    ...         (Vectors.dense([9.0, 8.0]), 2.0), (Vectors.dense([8.0, 9.0]), 2.0)]
-    >>> df = spark.createDataFrame(data, ["features", "weighCol"])
-    >>> kmeans = KMeans(k=2)
-    >>> kmeans.setSeed(1)
-    KMeans...
-    >>> kmeans.setWeightCol("weighCol")
-    KMeans...
-    >>> kmeans.setMaxIter(10)
-    KMeans...
-    >>> kmeans.getMaxIter()
-    10
-    >>> kmeans.clear(kmeans.maxIter)
-    >>> kmeans.getSolver()
-    'auto'
-    >>> model = kmeans.fit(df)
-    >>> model.getMaxBlockSizeInMB()
-    0.0
-    >>> model.getDistanceMeasure()
-    'euclidean'
-    >>> model.setPredictionCol("newPrediction")
-    KMeansModel...
-    >>> model.predict(df.head().features)
-    0
-    >>> centers = model.clusterCenters()
-    >>> len(centers)
-    2
-    >>> transformed = model.transform(df).select("features", "newPrediction")
-    >>> rows = transformed.collect()
-    >>> rows[0].newPrediction == rows[1].newPrediction
-    True
-    >>> rows[2].newPrediction == rows[3].newPrediction
-    True
-    >>> model.hasSummary
-    True
-    >>> summary = model.summary
-    >>> summary.k
-    2
-    >>> summary.clusterSizes
-    [2, 2]
-    >>> summary.trainingCost
-    4.0
-    >>> kmeans_path = temp_path + "/kmeans"
-    >>> kmeans.save(kmeans_path)
-    >>> kmeans2 = KMeans.load(kmeans_path)
-    >>> kmeans2.getK()
-    2
-    >>> model_path = temp_path + "/kmeans_model"
-    >>> model.save(model_path)
-    >>> model2 = KMeansModel.load(model_path)
-    >>> model2.hasSummary
-    False
-    >>> model.clusterCenters()[0] == model2.clusterCenters()[0]
-    array([ True,  True], dtype=bool)
-    >>> model.clusterCenters()[1] == model2.clusterCenters()[1]
-    array([ True,  True], dtype=bool)
-    >>> model.transform(df).take(1) == model2.transform(df).take(1)
-    True
-    """
-class KMeansModel(_pysparks.KMeansModel):
-    """Model fitted by KMeans.
-
-    .. versionadded:: 1.5.0
-    """
-class KMeansSummary(_pysparks.KMeansSummary):
-    """Summary of KMeans.
 
     .. versionadded:: 2.1.0
     """

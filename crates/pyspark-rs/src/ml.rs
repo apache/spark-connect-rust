@@ -6273,6 +6273,8 @@ impl params_api::NativeInstance for PyRandomForestRegressor {
 pub struct PyKMeans {
     inner: KMeans,
     unsendable: Vec<&'static str>,
+    own_defaults: params_api::OwnDefaults,
+    gc_ready: crate::gc::GcReady,
 }
 
 const KMEANS_PARAMS: &[(&str, Kind)] = &[
@@ -6322,10 +6324,25 @@ native_pymethods! {
         let mut this = Self {
             inner: KMeans::new(),
             unsendable: Vec::new(),
+            own_defaults: Vec::new(),
+            gc_ready: crate::gc::GcReady::new(),
         };
         init_params(&mut this, "KMeans", &[], KMEANS_PARAMS, args, kwargs)?;
         Ok(this)
     }
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        params_api::visit_values(&self.own_defaults, &visit)
+    }
+
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.own_defaults.clear();
+        }
+    }
+
     #[pyo3(
         name = "setParams",
         signature = (*args, **kwargs),
@@ -6478,6 +6495,8 @@ impl params_api::NativeInstance for PyKMeans {
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                gc_ready: crate::gc::GcReady::new(),
             },
         )
     }
@@ -7330,6 +7349,6 @@ native!(
     PyLDA => LDA,
     PyPowerIterationClustering => PowerIterationClustering,
     PyGaussianMixture => GaussianMixture,
-    PyKMeans => KMeans,
+    PyKMeans => KMeans { defaults: own_defaults },
     PyBisectingKMeans => BisectingKMeans,
 );

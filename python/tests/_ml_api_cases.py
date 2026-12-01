@@ -26,8 +26,8 @@ CLASSES = {
         ("pyspark.ml.connect.classification", "LinearSVCModel", "pyspark.ml.classification"),
     ],
     "KMeans": [
-        ("pyspark.ml.connect.clustering", "KMeans", "pyspark.ml.clustering"),
-        ("pyspark.ml.connect.clustering", "KMeansModel", "pyspark.ml.clustering"),
+        ("pyspark.ml.clustering", "KMeans", "pyspark.ml.clustering"),
+        ("pyspark.ml.clustering", "KMeansModel", "pyspark.ml.clustering"),
     ],
     "Pipeline": [
         ("pyspark.ml.connect.pipeline", "Pipeline", "pyspark.ml.pipeline"),

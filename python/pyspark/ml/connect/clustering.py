@@ -9,18 +9,17 @@ from pyspark._pyspark import (
     GaussianMixture,
     GaussianMixtureModel,
     GaussianMixtureSummary,
-    KMeans,
-    KMeansModel,
-    KMeansSummary,
     LDAModel,
     LocalLDAModel,
     PowerIterationClustering,
 )
 
-# PySpark's own abstract base classes of the native classes, so that the module has the
-# names of pyspark.ml.clustering.
+# Share the standard KMeans classes and upstream summary base across both import paths.
 from pyspark.ml.clustering import (
     ClusteringSummary,  # noqa: F401
+    KMeans,
+    KMeansModel,
+    KMeansSummary,
 )
 
 __all__ = [

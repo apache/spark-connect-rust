@@ -1999,17 +1999,15 @@ Without a seed, the initialization uses Spark's default seed (the hash of the cl
 name), as with PySpark, so fits are reproducible either way. Cluster numbers are
 arbitrary: compare membership rather than relying on particular numeric labels.
 
-The native Python binding is available as `pyspark.ml.connect.clustering.KMeans`
-and `pyspark.ml.connect.KMeans`, with the upstream keyword-only constructor and
-mutating parameter setters. Fitted models expose DataFrame `transform` in the
-fitting session. Models, clones and transformed DataFrames keep the cached server
-model alive until the last owner is dropped. The Rust model's members, summaries and
-persistence are in "Native clustering models (Rust API)". In Python, `KMeans`, its `KMeansModel`
-and `KMeansSummary` follow the full API of `pyspark.ml` (see "Native ML classes of the full
-pyspark.ml API"): the Params API, `clusterCenters()`, `numFeatures`, `predict` of a vector, the
-training summary (`k`, `clusterSizes`, `trainingCost`, `numIter`, `predictions` and `cluster`, of
-the transform of the training dataset, as PySpark's), and save and load. The vendored
-`pyspark.ml.clustering` API is unchanged.
+The standard Python import, `from pyspark.ml.clustering import KMeans`, delegates
+fit, transform, prediction, summary access and persistence to Rust. Python parameter
+setters update the native estimator or model immediately. The compatibility imports
+in `pyspark.ml.connect.clustering` and `pyspark.ml.connect` expose the same estimator.
+
+`KMeansModel.clusterCenters()` returns NumPy arrays. Its training summary exposes
+`k`, `clusterSizes`, `trainingCost`, `numIter`, `predictions` and `cluster`.
+Transformed DataFrames keep the fitted model alive until they finish using it.
+See "Native clustering models (Rust API)" for the Rust model and persistence methods.
 
 ## Native LinearRegression
 
@@ -2243,10 +2241,10 @@ client:
 
 ## pyspark.ml
 
-The DataFrame-based `pyspark.ml` API (`pyspark.ml.classification`, `feature`, `regression`,
-`clustering`, `evaluation`, `tuning`, `stat`, `Pipeline`, ...) is Apache Spark's own, vendored from
-v4.3.0: estimators fit, models transform, and pipelines save and load on the server as with PySpark
-Connect, over the Rust transport. These modules build their own `spark.connect` messages with
+The DataFrame-based `pyspark.ml` API follows Apache Spark v4.3.0. The standard
+classification and regression estimators and `pyspark.ml.clustering.KMeans`
+delegate ML operations to the Rust API. Operations implemented by the vendored
+Python ML code build their `spark.connect` messages with
 `pyspark.sql.connect.proto`, which is the drop-in's own protobuf runtime in Rust
 (`pyspark.sql.connect.proto._rust`) in place of the generated modules of Apache Spark, whether or
 not `protobuf` is installed, so `protobuf` is not a dependency of `pyspark-client-rust`. The runtime
@@ -3810,7 +3808,7 @@ gives that `and` the call site of `functools.py`, as the drop-in's, whose `isStr
 too.
 
 The `FutureWarning` of `BisectingKMeansModel.computeCost` is attributed as PySpark's is, to the
-line of its `warnings.warn` in `pyspark/ml/clustering.py` and to the module
+line of its `warnings.warn` in the vendored clustering source and to the module
 `pyspark.ml.clustering`, of its registry of shown warnings, so the filters of that module match it.
 
 The `TypeError` for a bad keyword argument of a method that takes no `**options` is PyO3's, which

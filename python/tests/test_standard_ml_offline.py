@@ -28,6 +28,7 @@ from pyspark.ml.classification import (
     RandomForestClassificationModel,
     RandomForestClassifier,
 )
+from pyspark.ml.clustering import KMeans, KMeansModel
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
     AFTSurvivalRegressionModel,
@@ -61,7 +62,7 @@ def _model_name(estimator_cls):
 @pytest.fixture(
     params=[
         LogisticRegression, LinearSVC, MultilayerPerceptronClassifier, LinearRegression,
-        GeneralizedLinearRegression, AFTSurvivalRegression, FMRegressor, FMClassifier,
+        GeneralizedLinearRegression, AFTSurvivalRegression, FMRegressor, FMClassifier, KMeans,
     ],
     ids=lambda cls: cls.__name__,
 )
@@ -111,6 +112,8 @@ for name in names:
         code = code.replace('"LogisticRegressionSummary",', "").replace(
             '"LogisticRegressionTrainingSummary",', "",
         )
+    if estimator_cls is KMeans:
+        code = code.replace('"LogisticRegressionTrainingSummary",', "")
     model_prefix = _model_name(estimator_cls).removesuffix("Model")
     for suffix in ("Model", "Summary", "TrainingSummary"):
         code = code.replace("LogisticRegression" + suffix, model_prefix + suffix)
@@ -288,7 +291,7 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         GeneralizedLinearRegression, GeneralizedLinearRegressionModel,
         AFTSurvivalRegression, AFTSurvivalRegressionModel,
         FMRegressor, FMRegressionModel, FMClassifier, FMClassificationModel,
-        IsotonicRegression, IsotonicRegressionModel,
+        IsotonicRegression, IsotonicRegressionModel, KMeans, KMeansModel,
         DecisionTreeRegressor, DecisionTreeRegressionModel,
         DecisionTreeClassifier, DecisionTreeClassificationModel,
         RandomForestClassifier, RandomForestClassificationModel,
@@ -352,9 +355,9 @@ def test_subclass_setters_and_fit_overrides_observe_current_native_params(estima
 
 
 def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.clustering import KMeans
+    from pyspark.ml.connect.clustering import BisectingKMeans
 
-    estimator = KMeans()
+    estimator = BisectingKMeans()
     previous = _pyspark._ml_params(estimator)
     estimator.setMaxIter(17)
     assert estimator.getMaxIter() == 17
@@ -414,6 +417,20 @@ def test_survival_setters_update_native_quantiles_and_columns(cls):
         _assert_native_params_match(instance)
         instance.setCensorCol("censor").setMaxBlockSizeInMB(1.0)
         _assert_native_params_match(instance)
+
+
+def test_kmeans_setters_update_native_params():
+    estimator = KMeans(k=3, seed=7)
+    estimator.setInitMode("random").setInitSteps(3).setDistanceMeasure("cosine")
+    _assert_native_params_match(estimator)
+    estimator.setParams(k=4, solver="block", maxBlockSizeInMB=2.0, weightCol="w")
+    estimator.setIntermediateStorageLevel("DISK_ONLY")
+    assert estimator.getIntermediateStorageLevel() == "DISK_ONLY"
+    _assert_native_params_match(estimator)
+    # Spark exposes intermediateStorageLevel only through its dedicated setter.
+    for constructor_or_set_params in (KMeans, estimator.setParams):
+        with pytest.raises(TypeError, match="intermediateStorageLevel"):
+            constructor_or_set_params(intermediateStorageLevel="DISK_ONLY")
 
 
 def test_factorization_regression_setters_and_seed_update_native_params():
