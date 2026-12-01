@@ -5307,6 +5307,14 @@ parameters immediately. The Python `transform(dataset, params)` method still app
 per-call overrides to a copy and calls its `_transform` hook. The compatibility imports
 refer to the same classes.
 
+Standard `HashingTF`, `CountVectorizer` and `IDF` also delegate to Rust.
+Fitting returns a standard `CountVectorizerModel` or `IDFModel` and honors a
+Python subclass's model factory. Rust handles transforms, persistence, vocabulary
+construction with `CountVectorizerModel.from_vocabulary`, and reads of the learned
+vocabulary, IDF vector and document counts. These five classes share the same
+eager parameter updates and compatibility aliases. As in PySpark Connect,
+`HashingTF.indexOf` requires classic PySpark.
+
 | Area | Stages |
 | --- | --- |
 | Text and categorical features | CountVectorizer, HashingTF, IDF, Word2Vec, Tokenizer, RegexTokenizer, NGram, StopWordsRemover, StringIndexer, IndexToString, OneHotEncoder, TargetEncoder, FeatureHasher |

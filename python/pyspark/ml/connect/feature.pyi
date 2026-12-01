@@ -92,6 +92,11 @@ class ArrayAssembler(Transformer, HasInputCols, HasOutputCol, HasFeatureSizes, H
 # names: the public classes of PySpark's classes of pyspark.ml.feature (see
 # pyspark.ml._native_classes.publish).
 import pyspark.ml.feature as _pysparks
+from pyspark.ml.feature import CountVectorizer as CountVectorizer
+from pyspark.ml.feature import CountVectorizerModel as CountVectorizerModel
+from pyspark.ml.feature import HashingTF as HashingTF
+from pyspark.ml.feature import IDF as IDF
+from pyspark.ml.feature import IDFModel as IDFModel
 from pyspark.ml.feature import NGram as NGram
 from pyspark.ml.feature import RegexTokenizer as RegexTokenizer
 from pyspark.ml.feature import StopWordsRemover as StopWordsRemover
@@ -359,66 +364,6 @@ class ChiSqSelectorModel(_pysparks.ChiSqSelectorModel):
 
     .. versionadded:: 2.0.0
     """
-class CountVectorizer(_pysparks.CountVectorizer):
-    """Extracts a vocabulary from document collections and generates a :py:attr:`CountVectorizerModel`.
-
-    .. versionadded:: 1.6.0
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame(
-    ...    [(0, ["a", "b", "c"]), (1, ["a", "b", "b", "c", "a"])],
-    ...    ["label", "raw"])
-    >>> cv = CountVectorizer()
-    >>> cv.setInputCol("raw")
-    CountVectorizer...
-    >>> cv.setOutputCol("vectors")
-    CountVectorizer...
-    >>> model = cv.fit(df)
-    >>> model.setInputCol("raw")
-    CountVectorizerModel...
-    >>> model.transform(df).show(truncate=False)
-    +-----+---------------+-------------------------+
-    |label|raw            |vectors                  |
-    +-----+---------------+-------------------------+
-    |0    |[a, b, c]      |(3,[0,1,2],[1.0,1.0,1.0])|
-    |1    |[a, b, b, c, a]|(3,[0,1,2],[2.0,2.0,1.0])|
-    +-----+---------------+-------------------------+
-    ...
-    >>> sorted(model.vocabulary) == ['a', 'b', 'c']
-    True
-    >>> countVectorizerPath = temp_path + "/count-vectorizer"
-    >>> cv.save(countVectorizerPath)
-    >>> loadedCv = CountVectorizer.load(countVectorizerPath)
-    >>> loadedCv.getMinDF() == cv.getMinDF()
-    True
-    >>> loadedCv.getMinTF() == cv.getMinTF()
-    True
-    >>> loadedCv.getVocabSize() == cv.getVocabSize()
-    True
-    >>> modelPath = temp_path + "/count-vectorizer-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = CountVectorizerModel.load(modelPath)
-    >>> loadedModel.vocabulary == model.vocabulary
-    True
-    >>> loadedModel.transform(df).take(1) == model.transform(df).take(1)
-    True
-    >>> fromVocabModel = CountVectorizerModel.from_vocabulary(["a", "b", "c"],
-    ...     inputCol="raw", outputCol="vectors")
-    >>> fromVocabModel.transform(df).show(truncate=False)
-    +-----+---------------+-------------------------+
-    |label|raw            |vectors                  |
-    +-----+---------------+-------------------------+
-    |0    |[a, b, c]      |(3,[0,1,2],[1.0,1.0,1.0])|
-    |1    |[a, b, b, c, a]|(3,[0,1,2],[2.0,2.0,1.0])|
-    +-----+---------------+-------------------------+
-    ...
-    """
-class CountVectorizerModel(_pysparks.CountVectorizerModel):
-    """Model fitted by :py:class:`CountVectorizer`.
-
-    .. versionadded:: 1.6.0
-    """
 class DCT(_pysparks.DCT):
     """A feature transformer that takes the 1D discrete cosine transform
     of a real vector. No zero padding is performed on the input vector.
@@ -542,88 +487,6 @@ class FeatureHasher(_pysparks.FeatureHasher):
     True
     >>> loadedHasher.transform(df).head().features == hasher.transform(df).head().features
     True
-    """
-class HashingTF(_pysparks.HashingTF):
-    """Maps a sequence of terms to their term frequencies using the hashing trick.
-    Currently we use Austin Appleby's MurmurHash 3 algorithm (MurmurHash3_x86_32)
-    to calculate the hash code value for the term object.
-    Since a simple modulo is used to transform the hash function to a column index,
-    it is advisable to use a power of two as the numFeatures parameter;
-    otherwise the features will not be mapped evenly to the columns.
-
-    .. versionadded:: 1.3.0
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame([(["a", "b", "c"],)], ["words"])
-    >>> hashingTF = HashingTF(inputCol="words", outputCol="features")
-    >>> hashingTF.setNumFeatures(10)
-    HashingTF...
-    >>> hashingTF.transform(df).head().features
-    SparseVector(10, {5: 1.0, 7: 1.0, 8: 1.0})
-    >>> hashingTF.setParams(outputCol="freqs").transform(df).head().freqs
-    SparseVector(10, {5: 1.0, 7: 1.0, 8: 1.0})
-    >>> params = {hashingTF.numFeatures: 5, hashingTF.outputCol: "vector"}
-    >>> hashingTF.transform(df, params).head().vector
-    SparseVector(5, {0: 1.0, 2: 1.0, 3: 1.0})
-    >>> hashingTFPath = temp_path + "/hashing-tf"
-    >>> hashingTF.save(hashingTFPath)
-    >>> loadedHashingTF = HashingTF.load(hashingTFPath)
-    >>> loadedHashingTF.getNumFeatures() == hashingTF.getNumFeatures()
-    True
-    >>> loadedHashingTF.transform(df).take(1) == hashingTF.transform(df).take(1)
-    True
-    >>> hashingTF.indexOf("b")
-    5
-    """
-class IDF(_pysparks.IDF):
-    """Compute the Inverse Document Frequency (IDF) given a collection of documents.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import DenseVector
-    >>> df = spark.createDataFrame([(DenseVector([1.0, 2.0]),),
-    ...     (DenseVector([0.0, 1.0]),), (DenseVector([3.0, 0.2]),)], ["tf"])
-    >>> idf = IDF(minDocFreq=3)
-    >>> idf.setInputCol("tf")
-    IDF...
-    >>> idf.setOutputCol("idf")
-    IDF...
-    >>> model = idf.fit(df)
-    >>> model.setOutputCol("idf")
-    IDFModel...
-    >>> model.getMinDocFreq()
-    3
-    >>> model.idf
-    DenseVector([0.0, 0.0])
-    >>> model.docFreq
-    [0, 3]
-    >>> model.numDocs == df.count()
-    True
-    >>> model.transform(df).head().idf
-    DenseVector([0.0, 0.0])
-    >>> idf.setParams(outputCol="freqs").fit(df).transform(df).collect()[1].freqs
-    DenseVector([0.0, 0.0])
-    >>> params = {idf.minDocFreq: 1, idf.outputCol: "vector"}
-    >>> idf.fit(df, params).transform(df).head().vector
-    DenseVector([0.2877, 0.0])
-    >>> idfPath = temp_path + "/idf"
-    >>> idf.save(idfPath)
-    >>> loadedIdf = IDF.load(idfPath)
-    >>> loadedIdf.getMinDocFreq() == idf.getMinDocFreq()
-    True
-    >>> modelPath = temp_path + "/idf-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = IDFModel.load(modelPath)
-    >>> loadedModel.transform(df).head().idf == model.transform(df).head().idf
-    True
-    """
-class IDFModel(_pysparks.IDFModel):
-    """Model fitted by :py:class:`IDF`.
-
-    .. versionadded:: 1.4.0
     """
 class Imputer(_pysparks.Imputer):
     """Imputation estimator for completing missing values, using the mean, median or mode

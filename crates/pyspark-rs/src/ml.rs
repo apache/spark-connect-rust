@@ -665,7 +665,7 @@ where
     let mut estimator = snapshot(slf)?;
     // The defaults of the estimator, which `_copyValues` gives the model of the fit.
     let defaults = params_api::fit_defaults(slf)?;
-    let fitted = run_estimator_fit(py, &mut estimator, &df)?;
+    let fitted = run_estimator_fit(slf, &mut estimator, &df)?;
     let mut model = model(py, fitted, &df)?;
     params_api::copy_defaults(py, defaults, &mut model)?;
     // The object of the model's class, as `Fitted` returns it.
@@ -692,7 +692,7 @@ where
         }
         let py = slf.py();
         let df = dataset_of(dataset, "fit")?;
-        let trained = run_estimator_fit(py, &mut snapshot(slf)?, &df)?;
+        let trained = run_estimator_fit(slf, &mut snapshot(slf)?, &df)?;
         let object = trained.ml_ref().ok_or_else(|| {
             pyo3::exceptions::PyRuntimeError::new_err("The fitted model has no server reference")
         })?;
@@ -727,14 +727,18 @@ fn has_custom_model_hooks<T: PyClass>(slf: &Bound<'_, T>) -> PyResult<bool> {
 }
 
 /// Run a fit on the Rust estimator while retaining any resources used by the input plan.
-fn run_estimator_fit(
-    py: Python<'_>,
+fn run_estimator_fit<T: PyClass>(
+    slf: &Bound<'_, T>,
     estimator: &mut dyn Estimator,
     df: &DataFrame,
 ) -> PyResult<Box<dyn Model>> {
-    crate::interrupt::interruptible_of_values(py, &df.spark_session(), df.held_parts(), || {
-        estimator.fit(df).map_err(Box::new)
-    })
+    params_api::apply_python_class(slf, estimator.operator_mut())?;
+    crate::interrupt::interruptible_of_values(
+        slf.py(),
+        &df.spark_session(),
+        df.held_parts(),
+        || estimator.fit(df).map_err(Box::new),
+    )
 }
 
 /// A fitted ML model (result of `Estimator.fit`), wrapping a boxed core `Model`.

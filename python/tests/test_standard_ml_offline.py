@@ -1088,7 +1088,7 @@ def test_one_vs_rest_eager_params_preserve_nested_classifier_and_model_state():
 
 
 @pytest.mark.parametrize("first", ["pyspark.ml.feature", "pyspark.ml.connect.feature"])
-def test_feature_transformer_imports_without_optional_dependencies(first):
+def test_standard_feature_imports_without_optional_dependencies(first):
     from _standard_ml_cases import without_optional_dependencies
 
     without_optional_dependencies(f"""
@@ -1099,7 +1099,8 @@ from pyspark import _pyspark
 from pyspark.ml import feature
 from pyspark.ml import connect
 assert pickle.loads(pickle.dumps(feature.invoke_helper_attr)) is feature.invoke_helper_attr
-for name in ("NGram", "RegexTokenizer", "StopWordsRemover", "Tokenizer",
+for name in ("CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
+             "NGram", "RegexTokenizer", "StopWordsRemover", "Tokenizer",
              "VectorAssembler", "VectorSizeHint", "VectorSlicer"):
     cls = getattr(feature, name)
     assert cls is getattr(connect, name) is getattr(connect.feature, name)
@@ -1110,6 +1111,9 @@ for name in ("NGram", "RegexTokenizer", "StopWordsRemover", "Tokenizer",
 
 
 @pytest.mark.parametrize("name,param,first,second", [
+    ("CountVectorizer", "vocabSize", 8, 4),
+    ("HashingTF", "binary", False, True),
+    ("IDF", "minDocFreq", 1, 2),
     ("Tokenizer", "inputCol", "text", "other_text"),
     ("RegexTokenizer", "gaps", False, True),
     ("NGram", "n", 2, 3),
@@ -1117,7 +1121,7 @@ for name in ("NGram", "RegexTokenizer", "StopWordsRemover", "Tokenizer",
     ("VectorSizeHint", "size", 2, 3),
     ("VectorSlicer", "indices", [1], [2, 0]),
 ])
-def test_feature_transformer_eager_params_and_copy(name, param, first, second):
+def test_standard_feature_eager_params_and_copy(name, param, first, second):
     from pyspark.ml import feature
 
     cls = getattr(feature, name)
@@ -1145,3 +1149,15 @@ def test_vector_transformer_dispatches_to_subclass_on_parameter_copy():
     stage = RecordingSlicer(indices=[0])
     assert stage.transform("input", {stage.indices: [1]}) == ("input", [1])
     assert stage.getIndices() == [0]
+
+
+@pytest.mark.parametrize("name", ["CountVectorizerModel", "IDFModel"])
+def test_term_model_parameters_sync_without_fitting(name):
+    from pyspark.ml import feature
+
+    cls = getattr(feature, name)
+    model = cls().setInputCol("terms").setOutputCol("result")
+    copied = model.copy({model.outputCol: "alternate"})
+    assert copied.getOutputCol() == "alternate" and model.getOutputCol() == "result"
+    for stage in (model, copied, pickle.loads(pickle.dumps(copied))):
+        _assert_native_params_match(stage)
