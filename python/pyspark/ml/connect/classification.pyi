@@ -27,6 +27,10 @@ from pyspark.ml.classification import ClassificationModel as ClassificationModel
 from pyspark.ml.classification import Classifier as Classifier
 from pyspark.ml.classification import DecisionTreeClassificationModel as DecisionTreeClassificationModel
 from pyspark.ml.classification import DecisionTreeClassifier as DecisionTreeClassifier
+from pyspark.ml.classification import FMClassificationModel as FMClassificationModel
+from pyspark.ml.classification import FMClassificationSummary as FMClassificationSummary
+from pyspark.ml.classification import FMClassificationTrainingSummary as FMClassificationTrainingSummary
+from pyspark.ml.classification import FMClassifier as FMClassifier
 from pyspark.ml.classification import GBTClassificationModel as GBTClassificationModel
 from pyspark.ml.classification import GBTClassifier as GBTClassifier
 from pyspark.ml.classification import LinearSVC as LinearSVC
@@ -56,81 +60,6 @@ from pyspark.ml.classification import OneVsRestModelWriter as OneVsRestModelWrit
 
 __all__ = ['LinearSVC', 'LinearSVCModel', 'LinearSVCSummary', 'LinearSVCTrainingSummary', 'LogisticRegression', 'LogisticRegressionModel', 'LogisticRegressionSummary', 'LogisticRegressionTrainingSummary', 'BinaryLogisticRegressionSummary', 'BinaryLogisticRegressionTrainingSummary', 'DecisionTreeClassifier', 'DecisionTreeClassificationModel', 'GBTClassifier', 'GBTClassificationModel', 'RandomForestClassifier', 'RandomForestClassificationModel', 'RandomForestClassificationSummary', 'RandomForestClassificationTrainingSummary', 'BinaryRandomForestClassificationSummary', 'BinaryRandomForestClassificationTrainingSummary', 'NaiveBayes', 'NaiveBayesModel', 'MultilayerPerceptronClassifier', 'MultilayerPerceptronClassificationModel', 'MultilayerPerceptronClassificationSummary', 'MultilayerPerceptronClassificationTrainingSummary', 'OneVsRest', 'OneVsRestModel', 'FMClassifier', 'FMClassificationModel', 'FMClassificationSummary', 'FMClassificationTrainingSummary']
 
-class FMClassificationModel(_pysparks.FMClassificationModel):
-    """Model fitted by :class:`FMClassifier`.
-
-    .. versionadded:: 3.0.0
-    """
-class FMClassificationSummary(_pysparks.FMClassificationSummary):
-    """Abstraction for FMClassifier Results for a given model.
-
-    .. versionadded:: 3.1.0
-    """
-class FMClassificationTrainingSummary(FMClassificationSummary, _pysparks.FMClassificationTrainingSummary):
-    """Abstraction for FMClassifier Training results.
-
-    .. versionadded:: 3.1.0
-    """
-class FMClassifier(_pysparks.FMClassifier):
-    """Factorization Machines learning algorithm for classification.
-
-    Solver supports:
-
-    * gd (normal mini-batch gradient descent)
-    * adamW (default)
-
-    .. versionadded:: 3.0.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> from pyspark.ml.classification import FMClassifier
-    >>> df = spark.createDataFrame([
-    ...     (1.0, Vectors.dense(1.0)),
-    ...     (0.0, Vectors.sparse(1, [], []))], ["label", "features"])
-    >>> fm = FMClassifier(factorSize=2)
-    >>> fm.setSeed(11)
-    FMClassifier...
-    >>> model = fm.fit(df)
-    >>> model.getMaxIter()
-    100
-    >>> test0 = spark.createDataFrame([
-    ...     (Vectors.dense(-1.0),),
-    ...     (Vectors.dense(0.5),),
-    ...     (Vectors.dense(1.0),),
-    ...     (Vectors.dense(2.0),)], ["features"])
-    >>> model.predictRaw(test0.head().features)
-    DenseVector([22.13..., -22.13...])
-    >>> model.predictProbability(test0.head().features)
-    DenseVector([1.0, 0.0])
-    >>> model.transform(test0).select("features", "probability").show(10, False)
-    +--------+------------------------------------------+
-    |features|probability                               |
-    +--------+------------------------------------------+
-    |[-1.0]  |[0.9999999997574736,2.425264676902229E-10]|
-    |[0.5]   |[0.47627851732981163,0.5237214826701884]  |
-    |[1.0]   |[5.491554426243495E-4,0.9994508445573757] |
-    |[2.0]   |[2.005766663870645E-10,0.9999999997994233]|
-    +--------+------------------------------------------+
-    ...
-    >>> model.intercept
-    -7.316665276826291
-    >>> model.linear
-    DenseVector([14.8232])
-    >>> model.factors
-    DenseMatrix(1, 2, [0.0163, -0.0051], 1)
-    >>> model_path = temp_path + "/fm_model"
-    >>> model.save(model_path)
-    >>> model2 = FMClassificationModel.load(model_path)
-    >>> model2.intercept
-    -7.316665276826291
-    >>> model2.linear
-    DenseVector([14.8232])
-    >>> model2.factors
-    DenseMatrix(1, 2, [0.0163, -0.0051], 1)
-    >>> model.transform(test0).take(1) == model2.transform(test0).take(1)
-    True
-    """
 class OneVsRest(_pysparks.OneVsRest):
     """Reduction of Multiclass Classification to Binary Classification.
     Performs reduction using one against all strategy.

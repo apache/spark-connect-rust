@@ -274,6 +274,8 @@ def user_mypy(tmp_path_factory):
         "import pyspark.ml.classification as standard",
         "import pyspark.ml.connect.classification as native",
         "from pyspark.sql import DataFrame",
+        "def fit_fm_classifier(df: DataFrame) -> standard.FMClassificationModel:",
+        "    return native.FMClassifier(factorSize=2).setFitLinear(False).fit(df)",
         "def fit_perceptron(df: DataFrame) -> standard.MultilayerPerceptronClassificationModel:",
         "    return standard.MultilayerPerceptronClassifier(layers=[2, 3]).setMaxIter(2).fit(df)",
         "def fit_bayes(df: DataFrame) -> standard.NaiveBayesModel:",
@@ -294,6 +296,7 @@ def user_mypy(tmp_path_factory):
         "LogisticRegressionTrainingSummary", "BinaryLogisticRegressionSummary",
         "BinaryLogisticRegressionTrainingSummary",
         "LinearSVC", "LinearSVCModel", "LinearSVCSummary", "LinearSVCTrainingSummary",
+        "FMClassifier", "FMClassificationModel", "FMClassificationSummary", "FMClassificationTrainingSummary",
         "MultilayerPerceptronClassifier", "MultilayerPerceptronClassificationModel",
         "MultilayerPerceptronClassificationSummary", "MultilayerPerceptronClassificationTrainingSummary",
         "NaiveBayes", "NaiveBayesModel",
@@ -946,8 +949,8 @@ def test_the_stubs_have_the_docstrings_of_pysparks_objects():
                     samples[key] = doc
         digests[module] = capture.digest(pairs)
     assert samples == golden["samples"]
-    assert samples["pyspark.ml.connect.classification:FMClassificationSummary"].startswith(
-        "Abstraction for FMClassifier Results"
+    assert samples["pyspark.ml.connect.clustering:KMeansSummary"].startswith(
+        "Summary of KMeans."
     )
     # A stub of other docstrings than PySpark's, or of other declarations: regenerate the golden
     # with pyspark-client (see the capture script) once its docstrings are checked.
