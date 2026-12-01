@@ -1,13 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 """Standard feature transformers and estimators for Spark ML."""
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+
+from pyspark import _pyspark
+from pyspark.ml.util import invoke_helper_attr as _upstream_helper
 
 if TYPE_CHECKING:
     from pyspark.ml._upstream.feature import *  # noqa: F403
 
 
-_NATIVE_FEATURES = ("VectorAssembler", "VectorSizeHint", "VectorSlicer")
+_NATIVE_FEATURES = (
+    "NGram", "RegexTokenizer", "StopWordsRemover", "Tokenizer",
+    "VectorAssembler", "VectorSizeHint", "VectorSlicer",
+)
 
 
 def _load_feature():
@@ -15,7 +21,6 @@ def _load_feature():
     from importlib.machinery import SourceFileLoader
     from pathlib import Path
 
-    from pyspark import _pyspark
     from pyspark.ml._native_classes import publish
 
     module = sys.modules[__name__]
@@ -28,3 +33,10 @@ def _load_feature():
 
 _load_feature()
 del _load_feature
+
+
+def invoke_helper_attr(method: str, *args: Any) -> Any:
+    # The upstream StopWordsRemover constructor fetches its locale before the default stop words.
+    if method == "stopWordsRemoverGetDefaultOrUS" and not args:
+        return _pyspark._ml_stop_words_default_locale()
+    return _upstream_helper(method, *args)

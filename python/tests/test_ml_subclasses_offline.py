@@ -798,10 +798,9 @@ def test_dir_of_the_objects_of_the_native_classes_is_pysparks_and_the_native_mem
     if native_module() is None:
         pytest.skip("of this client's native classes")
 
-    import pyspark.ml.feature as feature
     import pyspark.ml.pipeline as pipeline
     import pyspark.ml.tuning as tuning
-    from pyspark.ml._upstream import classification
+    from pyspark.ml._upstream import classification, feature
 
     of_params = {"__setstate__"}
     cases = [
@@ -887,6 +886,8 @@ def test_the_class_and_static_methods_are_pysparks_functions():
     Indexer = _cls("feature", "StringIndexerModel")
     Vectorizer = _cls("feature", "CountVectorizerModel")
     Remover = _cls("feature", "StopWordsRemover")
+    # The public class inherits the original PySpark definition under its canonical module name.
+    remover_reference = Remover.__bases__[-1] if native_module() is not None else Remover
     import pyspark.ml.classification as classification_reference
 
     for public, pysparks, name, qualname in [
@@ -900,7 +901,7 @@ def test_the_class_and_static_methods_are_pysparks_functions():
             "StringIndexerModel.from_arrays_of_labels",
         ),
         (Vectorizer, feature_reference.CountVectorizerModel, "from_vocabulary", "CountVectorizerModel.from_vocabulary"),
-        (Remover, feature_reference.StopWordsRemover, "loadDefaultStopWords", "StopWordsRemover.loadDefaultStopWords"),
+        (Remover, remover_reference, "loadDefaultStopWords", "StopWordsRemover.loadDefaultStopWords"),
     ]:
         ours, theirs = inspect.getattr_static(public, name), inspect.getattr_static(pysparks, name)
         assert type(ours) is type(theirs), name

@@ -426,7 +426,10 @@ def user_mypy(tmp_path_factory):
             f"def to_standard_{name}(value: native_evaluation.{name}) -> evaluation.{name}:",
             "    return value",
         ]
-    for name in ("VectorAssembler", "VectorSizeHint", "VectorSlicer"):
+    for name in (
+        "NGram", "RegexTokenizer", "StopWordsRemover", "Tokenizer",
+        "VectorAssembler", "VectorSizeHint", "VectorSlicer",
+    ):
         ml_aliases += [
             f"def to_native_{name}(value: feature.{name}) -> native_feature.{name}:",
             "    return value",

@@ -5299,8 +5299,10 @@ setters/getters. Python exports them from `pyspark.ml.connect` and
 `pyspark.ml.connect.feature`, with standard `pyspark.ml.feature` keyword-only constructor
 signatures and named mutating setters.
 
-The standard `pyspark.ml.feature` imports of `VectorAssembler`, `VectorSizeHint` and
-`VectorSlicer` use Rust for transformation and persistence. Their setters update native
+The standard `pyspark.ml.feature` imports of `Tokenizer`, `RegexTokenizer`,
+`StopWordsRemover`, `NGram`, `VectorAssembler`, `VectorSizeHint` and `VectorSlicer`
+use Rust for transformation and persistence. `StopWordsRemover` also reads the server's
+default locale and language-specific stop words through Rust. Their setters update native
 parameters immediately. The Python `transform(dataset, params)` method still applies
 per-call overrides to a copy and calls its `_transform` hook. The compatibility imports
 refer to the same classes.

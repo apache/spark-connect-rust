@@ -1972,3 +1972,35 @@ def test_vector_transformer_uses_subclass_jvm_class(session, tmp_path, native_op
         stage.transform(frame)
     with pytest.raises(AssertionError):
         writer.save(str(tmp_path / "invalid"))
+
+
+def test_standard_text_stages_transform_and_persist_in_rust(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import NGram, RegexTokenizer, StopWordsRemover, Tokenizer
+
+    frame = session.createDataFrame([(0, "The RED fox jumps"), (1, "And"), (2, "x")], ["id", "text"])
+    stages = [
+        Tokenizer(inputCol="text", outputCol="words"),
+        RegexTokenizer(inputCol="text", outputCol="matched", pattern=r"\p{L}+", gaps=False,
+                       minTokenLength=2, toLowercase=False),
+        StopWordsRemover(inputCols=["words", "matched"], outputCols=["kept", "matchedKept"]),
+        NGram(inputCol="matchedKept", outputCol="pairs", n=2),
+    ]
+    assert "the" in stages[2].getStopWords()
+    assert "les" in StopWordsRemover.loadDefaultStopWords("french")
+    for stage in stages:
+        path = str(tmp_path / type(stage).__name__)
+        stage.save(path)
+        restored = type(stage).load(path)
+        assert type(restored) is type(stage) and restored.uid == stage.uid
+        frame = restored.transform(frame)
+
+    rows = frame.orderBy("id").select("kept", "matchedKept", "pairs").collect()
+    assert [(r.kept, r.matchedKept, r.pairs) for r in rows] == [
+        (["red", "fox", "jumps"], ["RED", "fox", "jumps"], ["RED fox", "fox jumps"]),
+        ([], [], []),
+        (["x"], [], []),
+    ]
+    grams = stages[-1]
+    alternate = grams.transform(frame, {grams.n: 1, grams.outputCol: "single"})
+    assert alternate.orderBy("id").first().single == ["RED", "fox", "jumps"]
+    assert grams.getN() == 2 and grams.getOutputCol() == "pairs"

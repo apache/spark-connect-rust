@@ -617,6 +617,16 @@ feature_params! { StopWordsRemover {
     set_stop_words(value: impl IntoIterator<Item = impl Into<String>>) => "stopWords", set_param_string_array; stop_words -> Vec<String> = |this| this.params.string_array("stopWords");
 } }
 impl StopWordsRemover {
+    /// The server locale that Spark uses by default for case-insensitive stop-word removal.
+    pub fn default_locale(session: &SparkSession) -> spark_connect_core::error::Result<String> {
+        fetch(
+            &MlTarget::helper(session),
+            "stopWordsRemoverGetDefaultOrUS",
+            vec![],
+        )?
+        .into_string()
+    }
+
     /// The default stop words of `language` that the server keeps, as PySpark's
     /// `StopWordsRemover.loadDefaultStopWords` reads them of Spark Connect's ML helper. The server
     /// rejects a language that it has none of.
@@ -630,6 +640,14 @@ impl StopWordsRemover {
             )),
             ..Default::default()
         };
+        Self::load_default_stop_words_literal(session, language)
+    }
+
+    /// Call the same helper with a Spark SQL literal, as PySpark can supply a typed argument.
+    pub fn load_default_stop_words_literal(
+        session: &SparkSession,
+        language: proto::expression::Literal,
+    ) -> spark_connect_core::error::Result<Vec<String>> {
         ml_string_array(ml_helper_attribute(
             session,
             "stopWordsRemoverLoadDefaultStopWords",
