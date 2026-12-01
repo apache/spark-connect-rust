@@ -990,15 +990,11 @@ impl CountVectorizerModel {
             "org.apache.spark.ml.feature.CountVectorizerModel",
             OperatorType::Model,
         );
-        let cached = fetch(
-            &MlTarget::helper(session),
-            "countVectorizerModelFromVocabulary",
-            vec![
-                FetchArg::Value(MlValue::String(operator.uid.clone())),
-                FetchArg::Value(string_array(&vocabulary)),
-            ],
-        )?
-        .into_object()?;
+        let cached = Self::create_from_vocabulary(
+            session,
+            &operator.uid,
+            string_array(&vocabulary).to_literal()?,
+        )?;
         let mut params = Params::new().set_param_string("inputCol", input_col);
         if let Some(output_col) = output_col {
             params = params.set_param_string("outputCol", output_col);
@@ -1015,6 +1011,23 @@ impl CountVectorizerModel {
             params,
             cached,
         })
+    }
+
+    /// Create the server model for a caller-provided UID and Spark SQL vocabulary literal.
+    pub fn create_from_vocabulary(
+        session: &SparkSession,
+        uid: &str,
+        vocabulary: proto::expression::Literal,
+    ) -> MlResult<MlRef> {
+        fetch(
+            &MlTarget::helper(session),
+            "countVectorizerModelFromVocabulary",
+            vec![
+                FetchArg::Value(MlValue::String(uid.to_string())),
+                FetchArg::Literal(vocabulary),
+            ],
+        )?
+        .into_object()
     }
 }
 

@@ -887,6 +887,7 @@ def test_the_class_and_static_methods_are_pysparks_functions():
     Vectorizer = _cls("feature", "CountVectorizerModel")
     Remover = _cls("feature", "StopWordsRemover")
     # The public class inherits the original PySpark definition under its canonical module name.
+    vectorizer_reference = Vectorizer.__bases__[-1] if native_module() is not None else Vectorizer
     remover_reference = Remover.__bases__[-1] if native_module() is not None else Remover
     import pyspark.ml.classification as classification_reference
 
@@ -900,7 +901,7 @@ def test_the_class_and_static_methods_are_pysparks_functions():
             "from_arrays_of_labels",
             "StringIndexerModel.from_arrays_of_labels",
         ),
-        (Vectorizer, feature_reference.CountVectorizerModel, "from_vocabulary", "CountVectorizerModel.from_vocabulary"),
+        (Vectorizer, vectorizer_reference, "from_vocabulary", "CountVectorizerModel.from_vocabulary"),
         (Remover, remover_reference, "loadDefaultStopWords", "StopWordsRemover.loadDefaultStopWords"),
     ]:
         ours, theirs = inspect.getattr_static(public, name), inspect.getattr_static(pysparks, name)

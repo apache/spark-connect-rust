@@ -181,7 +181,7 @@ native_model! {
     /// server builds of `vocabulary`, which transforms `inputCol`, with `outputCol`, `minTF` and
     /// `binary` when they are given. In PySpark's order: an empty vocabulary raises PySpark's
     /// ValueError (of `len`); the model of `CountVectorizerModel()` gets the object that the server
-    /// builds of its uid and of `list(vocabulary)` (see `helper_object`); then its setters set the
+    /// builds of its uid and of `list(vocabulary)` through the Rust client; then its setters set the
     /// params, of their TypeErrors, and `vocabSize` the size of the vocabulary.
     #[classmethod]
     #[pyo3(signature = (vocabulary, inputCol, outputCol=None, minTF=None, binary=None))]
@@ -199,7 +199,11 @@ native_model! {
         }
         let model = PyCountVectorizerModel::of_constructor(py, |uid| {
             let vocabulary = listed(vocabulary)?;
-            helper_object(py, "countVectorizerModelFromVocabulary", uid, vocabulary)
+            let session = helper_session(py)?;
+            let literal = params_api::param_literal(&vocabulary)?;
+            crate::interrupt::interruptible_without_parts(py, &session, || {
+                spark_connect::ml::CountVectorizerModel::create_from_vocabulary(&session, uid, literal)
+            })
         })?;
         let model = set_given(
             model.into_any(),

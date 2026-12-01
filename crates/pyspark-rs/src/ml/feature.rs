@@ -165,7 +165,7 @@ macro_rules! feature_transformer {
 /// Its own defaults (`OwnDefaults`) are what a load keeps of the uid it was made of.
 ///
 /// The first arm fits the typed model `feature_api::$model`, with the defaults of the estimator
-/// copied to it (`fit_native_model`). The second takes the `fit` of its own, in `{ $($fit)* }`, for
+/// copied to it, or calls the Python subclass's model factory and parameter-copy hooks. The second takes the `fit` of its own, in `{ $($fit)* }`, for
 /// a class whose fit gives another type (QuantileDiscretizer's `Bucketizer`).
 macro_rules! feature_estimator {
     ($wrapper:ident, $core:ident, $model:ident, $name:literal, $jvm:literal, $defaults:literal,
@@ -179,11 +179,9 @@ macro_rules! feature_estimator {
                 slf: &Bound<'_, Self>,
                 dataset: &Bound<'_, PyAny>,
                 params: Option<&Bound<'_, PyAny>>,
-            ) -> PyResult<Fitted<Py<feature_api::$model>>> {
-                fit_with(slf, dataset, params, || {
-                    fit_native_model(slf, dataset, |py, model, df| {
-                        feature_api::$model::fitted(py, model, df, object::SummaryDataset::None)
-                    })
+            ) -> PyResult<Fitted<Py<PyAny>>> {
+                fit_with_model_factory(slf, dataset, params, |py, model, df| {
+                    feature_api::$model::fitted(py, model, df, object::SummaryDataset::None)
                 })
             }
         });

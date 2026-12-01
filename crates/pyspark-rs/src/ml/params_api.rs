@@ -1858,13 +1858,11 @@ pub(super) fn operator_writer<T: Native + PyClass<Frozen = False>>(
     };
     let map = param_map_items(slf.as_any())?;
     let mut operator = spark_connect::ml::MlOperator::with_uid(jvm, &uid, op_type);
-    let class = if matches!(
-        op_type,
-        spark_connect::ml::OperatorType::Transformer | spark_connect::ml::OperatorType::Evaluator
-    ) {
-        apply_python_class(slf, &mut operator)
-    } else {
+    // RemoteMLWriter saves PowerIterationClustering as its JVM wrapper transformer.
+    let class = if slf.as_any().is_instance_of::<PyPowerIterationClustering>() {
         Ok(())
+    } else {
+        apply_python_class(slf, &mut operator)
     };
     let error =
         match class.and_then(|()| sent_params(slf.as_any(), &params, &unsendable, &raw, map)) {

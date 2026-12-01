@@ -2004,3 +2004,89 @@ def test_standard_text_stages_transform_and_persist_in_rust(session, tmp_path, n
     alternate = grams.transform(frame, {grams.n: 1, grams.outputCol: "single"})
     assert alternate.orderBy("id").first().single == ["RED", "fox", "jumps"]
     assert grams.getN() == 2 and grams.getOutputCol() == "pairs"
+
+
+def test_standard_term_features_fit_transform_and_persist(session, tmp_path, native_operations_only):
+    from math import log
+
+    from pyspark.ml.feature import IDF, CountVectorizer, CountVectorizerModel, HashingTF, IDFModel
+
+    frame = session.createDataFrame(
+        [(0, ["red", "red", "red", "blue"]), (1, ["red", "blue", "green"]), (2, [])],
+        ["id", "terms"],
+    )
+
+    def roundtrip(stage):
+        path = str(tmp_path / stage.uid / type(stage).__name__)
+        stage.save(path)
+        restored = type(stage).load(path)
+        assert type(restored) is type(stage) and restored.uid == stage.uid
+        return restored
+
+    hashing = roundtrip(HashingTF(inputCol="terms", outputCol="hashed", numFeatures=64))
+    hashed = hashing.transform(frame).orderBy("id").first().hashed
+    assert hashed.size == 64 and sorted(hashed.values) == [1, 3]
+    binary = hashing.transform(frame, {hashing.binary: True}).orderBy("id").first().hashed
+    assert list(binary.indices) == list(hashed.indices) and list(binary.values) == [1, 1]
+    assert not hashing.getBinary()
+
+    counter = roundtrip(CountVectorizer(inputCol="terms", outputCol="tf", vocabSize=2))
+    vocab = counter.fit(frame, {counter.vocabSize: 3})
+    assert type(vocab) is CountVectorizerModel and vocab.uid == counter.uid
+    assert counter.getVocabSize() == 2 and vocab.getVocabSize() == 3
+    vocab = roundtrip(vocab)
+    assert vocab.vocabulary == ["red", "blue", "green"]
+    counts = vocab.transform(frame)
+    assert [list(r.tf) for r in counts.orderBy("id").collect()] == [[3, 1, 0], [1, 1, 1], [0, 0, 0]]
+
+    idf = roundtrip(IDF(inputCol="tf", outputCol="weighted"))
+    weights = idf.fit(counts, {idf.minDocFreq: 2})
+    assert type(weights) is IDFModel and weights.uid == idf.uid
+    weights = roundtrip(weights)
+    assert weights.numDocs == 3 and weights.docFreq == [2, 2, 0]
+    assert list(weights.idf) == pytest.approx([log(4 / 3), log(4 / 3), 0])
+    weighted = weights.transform(counts)
+    assert list(weighted.orderBy("id").first().weighted) == pytest.approx([3 * log(4 / 3), log(4 / 3), 0])
+
+    explicit = CountVectorizerModel.from_vocabulary(
+        ("blue", "red"), inputCol="terms", outputCol="fixed", minTF=2.0, binary=True,
+    )
+    explicit = roundtrip(explicit)
+    assert explicit.vocabulary == ["blue", "red"] and explicit.getVocabSize() == 2
+    assert [list(r.fixed) for r in explicit.transform(frame).orderBy("id").collect()] == [
+        [0, 1], [0, 0], [0, 0],
+    ]
+
+
+def test_term_estimator_uses_subclass_operator_and_model_factory(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import IDF, CountVectorizerModel
+
+    class Vocabulary(CountVectorizerModel):
+        pass
+
+    class CustomEstimator(IDF):
+        def _create_model(self, remote_model):
+            return Vocabulary(remote_model)
+
+        def _copyValues(self, to, extra=None):
+            return super()._copyValues(to, extra).setOutputCol("counts")
+
+    stage = CustomEstimator(inputCol="terms", outputCol="unused")
+    stage._java_obj = "org.apache.spark.ml.feature.CountVectorizer"
+    path = tmp_path / "estimator"
+    stage.save(str(path))
+    metadata = next((path / "metadata").glob("part-*"))
+    assert json.loads(metadata.read_text())["class"] == stage._java_obj
+
+    docs = session.sql("SELECT array('a', 'b', 'a') AS terms")
+    vocab = stage.fit(docs)
+    assert type(vocab) is Vocabulary and vocab.uid == stage.uid
+    assert vocab.vocabulary == ["a", "b"] and vocab.getOutputCol() == "counts"
+    result = vocab.transform(docs)
+    del vocab
+    gc.collect()
+    assert list(result.first().counts) == [2, 1]
+
+    native_operations_only.undo()
+    del result
+    gc.collect()

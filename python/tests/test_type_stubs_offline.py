@@ -427,6 +427,7 @@ def user_mypy(tmp_path_factory):
             "    return value",
         ]
     for name in (
+        "CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
         "NGram", "RegexTokenizer", "StopWordsRemover", "Tokenizer",
         "VectorAssembler", "VectorSizeHint", "VectorSlicer",
     ):
