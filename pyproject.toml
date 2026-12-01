@@ -232,7 +232,7 @@ extend-exclude = [
     "python/pyspark/ml/_upstream/clustering.py",
     "python/pyspark/ml/evaluation.py",
     "python/pyspark/ml/feature.py",
-    "python/pyspark/ml/fpm.py",
+    "python/pyspark/ml/_upstream/fpm.py",
     "python/pyspark/ml/image.py",
     "python/pyspark/ml/model_cache.py",
     "python/pyspark/ml/pipeline.py",

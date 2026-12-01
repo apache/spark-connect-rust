@@ -380,6 +380,18 @@ def user_mypy(tmp_path_factory):
             f"def to_standard_{name}(value: native_clustering.{name}) -> clustering.{name}:",
             "    return value",
         ]
+    ml_aliases += [
+        "import pyspark.ml.fpm as fpm",
+        "import pyspark.ml.connect.fpm as native_fpm",
+        "def fit_patterns(estimator: fpm.FPGrowth, df: DataFrame) -> native_fpm.FPGrowthModel:",
+        "    return estimator.setMinSupport(0.3).fit(df)",
+        "def rules(model: fpm.FPGrowthModel) -> DataFrame:",
+        "    return model.associationRules",
+        "def to_standard_fpgrowth(estimator: native_fpm.FPGrowth) -> fpm.FPGrowth:",
+        "    return estimator",
+        "def to_standard_fpgrowth_model(model: native_fpm.FPGrowthModel) -> fpm.FPGrowthModel:",
+        "    return model",
+    ]
     (app / "probe_ml_aliases.py").write_text("\n".join(ml_aliases) + "\n")
 
     diagnostics = _run_mypy(

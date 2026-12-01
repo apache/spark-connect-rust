@@ -41,6 +41,7 @@ from pyspark.ml.clustering import (
     LocalLDAModel,
     PowerIterationClustering,
 )
+from pyspark.ml.fpm import FPGrowth, FPGrowthModel
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
     AFTSurvivalRegressionModel,
@@ -291,7 +292,7 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         GeneralizedLinearRegression, GeneralizedLinearRegressionModel,
         AFTSurvivalRegression, AFTSurvivalRegressionModel,
         FMRegressor, FMRegressionModel, FMClassifier, FMClassificationModel,
-        IsotonicRegression, IsotonicRegressionModel, KMeans, KMeansModel,
+        IsotonicRegression, IsotonicRegressionModel, FPGrowth, FPGrowthModel, KMeans, KMeansModel,
         BisectingKMeans, BisectingKMeansModel, GaussianMixture, GaussianMixtureModel,
         DecisionTreeRegressor, DecisionTreeRegressionModel,
         DecisionTreeClassifier, DecisionTreeClassificationModel,
@@ -356,12 +357,12 @@ def test_subclass_setters_and_fit_overrides_observe_current_native_params(estima
 
 
 def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.fpm import FPGrowth
+    from pyspark.ml.connect.recommendation import ALS
 
-    estimator = FPGrowth()
+    estimator = ALS()
     previous = _pyspark._ml_params(estimator)
-    estimator.setMinSupport(0.25)
-    assert estimator.getMinSupport() == 0.25
+    estimator.setRank(3)
+    assert estimator.getRank() == 3
     assert _pyspark._ml_params(estimator) == previous
     estimator.write()
     _assert_native_params_match(estimator)
@@ -496,6 +497,45 @@ def test_power_iteration_clustering_syncs_parameters_and_copies():
     assert copied.getWeightCol() == "other" and pic.getWeightCol() == "affinity"
     for other in (copied, copy.deepcopy(pic), pickle.loads(pickle.dumps(pic))):
         _assert_native_params_match(other)
+
+
+@pytest.mark.parametrize("first", ["pyspark.ml.fpm", "pyspark.ml.connect.fpm"])
+def test_fpgrowth_imports_without_optional_dependencies(first):
+    from _standard_ml_cases import without_optional_dependencies
+
+    without_optional_dependencies(f"""
+import importlib
+import pickle
+from pyspark import _pyspark
+importlib.import_module({first!r})
+from pyspark.ml import fpm
+from pyspark.ml.connect import fpm as compat
+for cls in (fpm.FPGrowth, fpm.FPGrowthModel):
+    assert cls is getattr(compat, cls.__name__)
+    assert issubclass(cls, getattr(_pyspark, cls.__name__))
+    assert cls.__module__ == fpm.__name__
+    assert pickle.loads(pickle.dumps(cls)) is cls
+    assert pickle.loads(pickle.dumps(cls.read()))._clazz is cls
+writer = pickle.loads(pickle.dumps(fpm.FPGrowth(itemsCol="basket").write()))
+assert writer.overwrite().shouldOverwrite and writer._instance.getItemsCol() == "basket"
+""")
+
+
+def test_fpgrowth_setters_sync_and_subclass_fit_uses_copied_params():
+    class RecordingFPGrowth(FPGrowth):
+        def _fit(self, dataset):
+            _assert_native_params_match(self)
+            return self.getMinSupport()
+
+    estimator = RecordingFPGrowth(minSupport=0.25)
+    estimator.setParams(itemsCol="basket", predictionCol="suggested", minConfidence=0.8)
+    estimator._setDefault(numPartitions=2)
+    assert estimator.getNumPartitions() == 2 and not estimator.isSet(estimator.numPartitions)
+    _assert_native_params_match(estimator)
+    assert estimator.fit(object(), {estimator.minSupport: 0.6}) == 0.6
+    assert estimator.getMinSupport() == 0.25
+    model = FPGrowthModel().setMinConfidence(0.5).setItemsCol("items")
+    _assert_native_params_match(model)
 
 
 def test_factorization_regression_setters_and_seed_update_native_params():

@@ -47,7 +47,6 @@ pub use evaluation::{
 
 pub(crate) mod feature;
 pub(crate) mod feature_api;
-pub(crate) mod fpm;
 
 pub(crate) mod recommendation;
 
@@ -304,6 +303,8 @@ macro_rules! native {
         }
     )*};
 }
+
+pub(crate) mod fpm;
 
 /// Set the param `name` of `target` to `value`.
 fn apply<T: Native>(target: &mut T, name: &'static str, value: Converted) {
@@ -665,15 +666,22 @@ where
     let mut estimator = snapshot(slf)?;
     // The defaults of the estimator, which `_copyValues` gives the model of the fit.
     let defaults = params_api::fit_defaults(slf)?;
-    let session = df.spark_session();
-    // Of the plan of the dataset, which the fit is built over; the estimator holds params alone.
-    let fitted = crate::interrupt::interruptible_of_values(py, &session, df.held_parts(), || {
-        estimator.fit(&df).map_err(Box::new)
-    })?;
+    let fitted = run_estimator_fit(py, &mut estimator, &df)?;
     let mut model = model(py, fitted, &df)?;
     params_api::copy_defaults(py, defaults, &mut model)?;
     // The object of the model's class, as `Fitted` returns it.
     object::ModelObject::into_object(model, py)
+}
+
+/// Run a fit on the Rust estimator while retaining any resources used by the input plan.
+fn run_estimator_fit(
+    py: Python<'_>,
+    estimator: &mut dyn Estimator,
+    df: &DataFrame,
+) -> PyResult<Box<dyn Model>> {
+    crate::interrupt::interruptible_of_values(py, &df.spark_session(), df.held_parts(), || {
+        estimator.fit(df).map_err(Box::new)
+    })
 }
 
 /// A fitted ML model (result of `Estimator.fit`), wrapping a boxed core `Model`.

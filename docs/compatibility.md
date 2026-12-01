@@ -2242,8 +2242,8 @@ client:
 ## pyspark.ml
 
 The DataFrame-based `pyspark.ml` API follows Apache Spark v4.3.0. The standard
-classification and regression estimators and all five clustering algorithms delegate ML
-operations to the Rust API.
+classification and regression estimators, all five clustering algorithms, and FPGrowth
+delegate ML operations to the Rust API.
 Operations implemented by the vendored Python ML code build their `spark.connect` messages with
 `pyspark.sql.connect.proto`, which is the drop-in's own protobuf runtime in Rust
 (`pyspark.sql.connect.proto._rust`) in place of the generated modules of Apache Spark, whether or
@@ -5388,8 +5388,10 @@ module, and that the `Pipeline` of `pyspark.ml` fits, saves and loads the stages
 
 Rust `ml::FPGrowth` fits Spark's frequent-itemset model and returns a typed
 `FPGrowthModel`. The model exposes lazy `freq_itemsets()` and `association_rules()`
-DataFrames and `transform()` predictions. The Python classes are exported from
-`pyspark.ml.connect` and `pyspark.ml.connect.fpm`; fitted models expose
+DataFrames and `transform()` predictions. The standard `pyspark.ml.fpm.FPGrowth` and
+`FPGrowthModel` use Rust for fitting, transforms, model tables and persistence. Python setters
+update native parameters immediately. The compatibility imports expose the same classes.
+Fitted models expose
 `freqItemsets` and `associationRules` as properties. All five estimator constructor
 parameters have named setters; model setters cover the item column, prediction
 column and minimum confidence. Parameters for prediction are captured when its lazy
@@ -5413,8 +5415,7 @@ model tables retain their cached model; PrefixSpan retains its input plan, inclu
 any upstream fitted models. A fitted model's transform of a DataFrame of another session is lazy
 and fails with `CONNECT_ML.CACHE_INVALID` when the result is analyzed or collected, as PySpark's does.
 In Rust, `FPGrowth` and `FPGrowthModel` save with `write()` and load with
-`load(session, path)`, as PySpark's `save` and `load`. The vendored `pyspark.ml.fpm` module is
-unchanged.
+`load(session, path)`, as PySpark's `save` and `load`.
 
 Spark 4.3.0's Connect helper currently rejects `Long` argument literals: PrefixSpan's
 `maxLocalProjDBSize` works within the signed 32-bit range, including its default

@@ -154,3 +154,19 @@ def test_fitted_model_named_setters_snapshot_transform_parameters(session):
     assert after["itemsCol"].string == "basket" and after["predictionCol"].string == "next"
     assert after["minConfidence"].double == 0.9
     assert _relation(before).ml_relation.transform.params.params["minConfidence"].double == 0.6
+
+
+def test_fpgrowth_releases_the_cached_model_if_the_python_factory_raises(session):
+    from pyspark.ml.fpm import FPGrowth
+    from test_ml_offline import _deleted_ids
+
+    class RejectModel(FPGrowth):
+        def _create_model(self, remote_model):
+            raise ValueError("could not wrap " + remote_model.ref_id)
+
+    spark, service = session
+    ref_id = "unwrapped-model"
+    service.execute_payload = _operator_info(ref_id)
+    with pytest.raises(ValueError, match=ref_id):
+        RejectModel().fit(spark.range(1))
+    assert _deleted_ids(service, [ref_id]).count(ref_id) == 1
