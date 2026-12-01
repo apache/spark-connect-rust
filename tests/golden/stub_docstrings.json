@@ -5,7 +5,7 @@
   "pyspark.ml.connect.classification": "1b43ae0add8c16d2004e07d03694073763066eff719091b9982ce6f839789c9a",
   "pyspark.ml.connect.clustering": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "pyspark.ml.connect.evaluation": "1b43ae0add8c16d2004e07d03694073763066eff719091b9982ce6f839789c9a",
-  "pyspark.ml.connect.feature": "f2352b4ae3f62f12244c6c42ff83d4ae7b880ebc2cae7a4acabf8a1aa30bf840",
+  "pyspark.ml.connect.feature": "812b54e9eb0c4196623907d581a979c0c17a18294c886f5dc20c1412388d0dc0",
   "pyspark.ml.connect.fpm": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "pyspark.ml.connect.pipeline": "dfa2dc36f509cadd34a5c75e42bada9cd1414b643c590d83a2a0986265c1a074",
   "pyspark.ml.connect.recommendation": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -68,6 +68,6 @@
   "pyspark.sql.connect.tvf:TableValuedFunction": "Interface for invoking table-valued functions in Spark SQL.",
   "pyspark.sql.connect.session:SparkSession.getActiveSession": null,
   "pyspark.sql.connect.dataframe:DataFrame.isEmpty": null,
-  "pyspark.ml.connect.feature:DCT": "A feature transformer that takes the 1D discrete cosine transform\nof a real vector. No zero padding is performed on the input vector.\nIt returns a real vector of the same length representing the DCT.\nThe return vector is scaled such that the transform matrix is\nunitary (aka scaled DCT-II).\n\n.. versionadded:: 1.6.0\n\nNotes\n-----\n`More information on Wikipedia       <https://en.wikipedia.org/wiki/Discrete_cosine_transform#DCT-II Wikipedia>`_.\n\nExamples\n--------\n>>> from pyspark.ml.linalg import Vectors\n>>> df1 = spark.createDataFrame([(Vectors.dense([5.0, 8.0, 6.0]),)], [\"vec\"])\n>>> dct = DCT( )\n>>> dct.setInverse(False)\nDCT...\n>>> dct.setInputCol(\"vec\")\nDCT...\n>>> dct.setOutputCol(\"resultVec\")\nDCT...\n>>> df2 = dct.transform(df1)\n>>> df2.head().resultVec\nDenseVector([10.969..., -0.707..., -2.041...])\n>>> df3 = DCT(inverse=True, inputCol=\"resultVec\", outputCol=\"origVec\").transform(df2)\n>>> df3.head().origVec\nDenseVector([5.0, 8.0, 6.0])\n>>> dctPath = temp_path + \"/dct\"\n>>> dct.save(dctPath)\n>>> loadedDtc = DCT.load(dctPath)\n>>> loadedDtc.transform(df1).take(1) == dct.transform(df1).take(1)\nTrue\n>>> loadedDtc.getInverse()\nFalse"
+  "pyspark.ml.connect.feature:SQLTransformer": "Implements the transforms which are defined by SQL statement.\nCurrently we only support SQL syntax like `SELECT ... FROM __THIS__`\nwhere `__THIS__` represents the underlying table of the input dataset.\n\n.. versionadded:: 1.6.0\n\nExamples\n--------\n>>> df = spark.createDataFrame([(0, 1.0, 3.0), (2, 2.0, 5.0)], [\"id\", \"v1\", \"v2\"])\n>>> sqlTrans = SQLTransformer(\n...     statement=\"SELECT *, (v1 + v2) AS v3, (v1 * v2) AS v4 FROM __THIS__\")\n>>> sqlTrans.transform(df).head()\nRow(id=0, v1=1.0, v2=3.0, v3=4.0, v4=3.0)\n>>> sqlTransformerPath = temp_path + \"/sql-transformer\"\n>>> sqlTrans.save(sqlTransformerPath)\n>>> loadedSqlTrans = SQLTransformer.load(sqlTransformerPath)\n>>> loadedSqlTrans.getStatement() == sqlTrans.getStatement()\nTrue\n>>> loadedSqlTrans.transform(df).take(1) == sqlTrans.transform(df).take(1)\nTrue"
  }
 }
