@@ -1088,7 +1088,7 @@ def test_one_vs_rest_eager_params_preserve_nested_classifier_and_model_state():
 
 
 @pytest.mark.parametrize("first", ["pyspark.ml.feature", "pyspark.ml.connect.feature"])
-def test_vector_transformer_imports_without_optional_dependencies(first):
+def test_feature_transformer_imports_without_optional_dependencies(first):
     from _standard_ml_cases import without_optional_dependencies
 
     without_optional_dependencies(f"""
@@ -1098,7 +1098,9 @@ importlib.import_module({first!r})
 from pyspark import _pyspark
 from pyspark.ml import feature
 from pyspark.ml import connect
-for name in ("VectorAssembler", "VectorSizeHint", "VectorSlicer"):
+assert pickle.loads(pickle.dumps(feature.invoke_helper_attr)) is feature.invoke_helper_attr
+for name in ("NGram", "RegexTokenizer", "StopWordsRemover", "Tokenizer",
+             "VectorAssembler", "VectorSizeHint", "VectorSlicer"):
     cls = getattr(feature, name)
     assert cls is getattr(connect, name) is getattr(connect.feature, name)
     assert cls.__module__ == "pyspark.ml.feature"
@@ -1108,11 +1110,14 @@ for name in ("VectorAssembler", "VectorSizeHint", "VectorSlicer"):
 
 
 @pytest.mark.parametrize("name,param,first,second", [
+    ("Tokenizer", "inputCol", "text", "other_text"),
+    ("RegexTokenizer", "gaps", False, True),
+    ("NGram", "n", 2, 3),
     ("VectorAssembler", "inputCols", ["a"], ["b", "c"]),
     ("VectorSizeHint", "size", 2, 3),
     ("VectorSlicer", "indices", [1], [2, 0]),
 ])
-def test_vector_transformer_eager_params_and_copy(name, param, first, second):
+def test_feature_transformer_eager_params_and_copy(name, param, first, second):
     from pyspark.ml import feature
 
     cls = getattr(feature, name)

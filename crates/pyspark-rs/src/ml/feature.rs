@@ -903,9 +903,7 @@ StopWordsRemover,
         py: Python<'_>,
         language: &Bound<'_, PyAny>,
     ) -> PyResult<Vec<String>> {
-        let session = crate::session::active_session(py)
-            .ok_or_else(|| pyo3::exceptions::PyAssertionError::new_err(()))?;
-        let session = session.borrow(py).session.clone();
+        let session = object::session_of(py, None)?;
         // A `(value, DataType)` pair is the literal of its type, as `serialize` sends it.
         let literal = if let Some(literal) = crate::functions::typed_pair_literal(language)? {
             literal.to_literal_proto()
@@ -925,12 +923,7 @@ StopWordsRemover,
         };
         // A fetch of the ML helper, of a literal.
         crate::interrupt::interruptible_without_parts(py, &session, || {
-            core::ml_helper_attribute(
-                &session,
-                "stopWordsRemoverLoadDefaultStopWords",
-                vec![literal],
-            )
-            .and_then(core::ml_string_array)
+            core::StopWordsRemover::load_default_stop_words_literal(&session, literal)
         })
     }
 });
@@ -1142,7 +1135,16 @@ feature_estimator!(PyWord2Vec, Word2Vec, PyWord2VecModel, "Word2Vec", "org.apach
     (set_window_size, "setWindowSize", "windowSize", Int),
 ]);
 
+#[pyfunction(name = "_ml_stop_words_default_locale")]
+fn stop_words_default_locale(py: Python<'_>) -> PyResult<String> {
+    let session = object::session_of(py, None)?;
+    crate::interrupt::interruptible_without_parts(py, &session, || {
+        core::StopWordsRemover::default_locale(&session)
+    })
+}
+
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(stop_words_default_locale, m)?)?;
     super::object::register_class::<PyBinarizer>(m)?;
     super::object::register_class::<PyBucketedRandomProjectionLSH>(m)?;
     super::object::register_class::<PyBucketizer>(m)?;

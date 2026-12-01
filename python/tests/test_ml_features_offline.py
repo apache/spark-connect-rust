@@ -336,11 +336,36 @@ def test_elementwise_product_sparse_vector_parameter(ml_mock):
     assert wire(stage, "ElementwiseProduct", spark, service).params["scalingVec"].SerializeToString() == expected.SerializeToString()
 
 
+def test_standard_stop_words_remover_syncs_and_restores_server_defaults(ml_mock):
+    import pickle
+
+    from pyspark.ml.feature import StopWordsRemover
+
+    _, service = ml_mock
+    remover = StopWordsRemover()
+    sent = len(service.execute_requests)
+    remover.setStopWords(["custom"])
+    copy = remover.copy({remover.caseSensitive: True})
+    restored = pickle.loads(pickle.dumps(copy))
+    for stage in (remover, copy, restored):
+        values, defaults = _pyspark._ml_params(stage)
+        assert defaults["locale"] == "en_US" and defaults["stopWords"] == ["the", "a"]
+        assert values["stopWords"] == ["custom"] and stage.uid == remover.uid
+    assert _pyspark._ml_params(restored)[0]["caseSensitive"] is True
+    assert not remover.isSet(remover.caseSensitive)
+    # JavaParams.clear returns None over Connect and keeps the explicit value.
+    assert restored.clear(restored.stopWords) is None
+    assert restored.getStopWords() == ["custom"] == _pyspark._ml_params(restored)[0]["stopWords"]
+    assert not _commands_but_deletes(service, sent)
+
+
 def test_stop_words_remover_fetches_its_defaults_once_as_pyspark(ml_mock):
     # As PySpark's constructor, which fetches the default locale and then the English stop words
     # of the active session for its `_setDefault`, of which the native object takes them: a
     # construction sends these two requests once, of a subclass too; a load sends its Read and
     # then them, as of its stage of `py_type()`; a copy, the getters and the param map send none.
+    from pyspark.ml.feature import StopWordsRemover
+
     spark, service = ml_mock
     defaults = ["stopWordsRemoverGetDefaultOrUS", "stopWordsRemoverLoadDefaultStopWords"]
 
@@ -353,9 +378,9 @@ def test_stop_words_remover_fetches_its_defaults_once_as_pyspark(ml_mock):
         ]
 
     makers = [
-        feature.StopWordsRemover,
-        lambda: feature.StopWordsRemover(inputCol="a", locale="fr"),
-        type("Remover", (feature.StopWordsRemover,), {}),
+        StopWordsRemover,
+        lambda: StopWordsRemover(inputCol="a", locale="fr"),
+        type("Remover", (StopWordsRemover,), {}),
     ]
     for make in makers:
         sent = len(service.execute_requests)
@@ -368,13 +393,13 @@ def test_stop_words_remover_fetches_its_defaults_once_as_pyspark(ml_mock):
         assert sent_since(sent) == []
     service.execute_payload = _ml_result(
         operator_info=pb2.MlCommandResult.MlOperatorInfo(
-            name="org.apache.spark.ml.feature.StopWordsRemover",
+            name="org.apache.spark.ml.StopWordsRemover",
             uid="StopWordsRemover_0123456789ab",
             params=pb2.MlParams(params={"inputCol": pb2.Expression.Literal(string="a")}),
         )
     )
     sent = len(service.execute_requests)
-    loaded = feature.StopWordsRemover.load("stop-words-remover")
+    loaded = StopWordsRemover.load("stop-words-remover")
     assert sent_since(sent) == ["read", *defaults]
     assert (loaded.uid, loaded.getInputCol(), loaded.getLocale()) == (
         "StopWordsRemover_0123456789ab",

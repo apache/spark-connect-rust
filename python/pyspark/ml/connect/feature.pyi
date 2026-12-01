@@ -92,6 +92,10 @@ class ArrayAssembler(Transformer, HasInputCols, HasOutputCol, HasFeatureSizes, H
 # names: the public classes of PySpark's classes of pyspark.ml.feature (see
 # pyspark.ml._native_classes.publish).
 import pyspark.ml.feature as _pysparks
+from pyspark.ml.feature import NGram as NGram
+from pyspark.ml.feature import RegexTokenizer as RegexTokenizer
+from pyspark.ml.feature import StopWordsRemover as StopWordsRemover
+from pyspark.ml.feature import Tokenizer as Tokenizer
 from pyspark.ml.feature import VectorAssembler as VectorAssembler
 from pyspark.ml.feature import VectorSizeHint as VectorSizeHint
 from pyspark.ml.feature import VectorSlicer as VectorSlicer
@@ -965,48 +969,6 @@ class MinMaxScalerModel(_pysparks.MinMaxScalerModel):
 
     .. versionadded:: 1.6.0
     """
-class NGram(_pysparks.NGram):
-    """A feature transformer that converts the input array of strings into an array of n-grams. Null
-    values in the input array are ignored.
-    It returns an array of n-grams where each n-gram is represented by a space-separated string of
-    words.
-    When the input is empty, an empty array is returned.
-    When the input array length is less than n (number of elements per n-gram), no n-grams are
-    returned.
-
-    .. versionadded:: 1.5.0
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame([Row(inputTokens=["a", "b", "c", "d", "e"])])
-    >>> ngram = NGram(n=2)
-    >>> ngram.setInputCol("inputTokens")
-    NGram...
-    >>> ngram.setOutputCol("nGrams")
-    NGram...
-    >>> ngram.transform(df).head()
-    Row(inputTokens=['a', 'b', 'c', 'd', 'e'], nGrams=['a b', 'b c', 'c d', 'd e'])
-    >>> # Change n-gram length
-    >>> ngram.setParams(n=4).transform(df).head()
-    Row(inputTokens=['a', 'b', 'c', 'd', 'e'], nGrams=['a b c d', 'b c d e'])
-    >>> # Temporarily modify output column.
-    >>> ngram.transform(df, {ngram.outputCol: "output"}).head()
-    Row(inputTokens=['a', 'b', 'c', 'd', 'e'], output=['a b c d', 'b c d e'])
-    >>> ngram.transform(df).head()
-    Row(inputTokens=['a', 'b', 'c', 'd', 'e'], nGrams=['a b c d', 'b c d e'])
-    >>> # Must use keyword arguments to specify params.
-    >>> ngram.setParams("text")
-    Traceback (most recent call last):
-        ...
-    TypeError: Method setParams forces keyword arguments.
-    >>> ngramPath = temp_path + "/ngram"
-    >>> ngram.save(ngramPath)
-    >>> loadedNGram = NGram.load(ngramPath)
-    >>> loadedNGram.getN() == ngram.getN()
-    True
-    >>> loadedNGram.transform(df).take(1) == ngram.transform(df).take(1)
-    True
-    """
 class Normalizer(_pysparks.Normalizer):
     """
      Normalize a vector to have unit norm using the given p-norm.
@@ -1327,49 +1289,6 @@ class RobustScalerModel(_pysparks.RobustScalerModel):
 
     .. versionadded:: 3.0.0
     """
-class RegexTokenizer(_pysparks.RegexTokenizer):
-    """A regex based tokenizer that extracts tokens either by using the
-    provided regex pattern (in Java dialect) to split the text
-    (default) or repeatedly matching the regex (if gaps is false).
-    Optional parameters also allow filtering tokens using a minimal
-    length.
-    It returns an array of strings that can be empty.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame([("A B  c",)], ["text"])
-    >>> reTokenizer = RegexTokenizer()
-    >>> reTokenizer.setInputCol("text")
-    RegexTokenizer...
-    >>> reTokenizer.setOutputCol("words")
-    RegexTokenizer...
-    >>> reTokenizer.transform(df).head()
-    Row(text='A B  c', words=['a', 'b', 'c'])
-    >>> # Change a parameter.
-    >>> reTokenizer.setParams(outputCol="tokens").transform(df).head()
-    Row(text='A B  c', tokens=['a', 'b', 'c'])
-    >>> # Temporarily modify a parameter.
-    >>> reTokenizer.transform(df, {reTokenizer.outputCol: "words"}).head()
-    Row(text='A B  c', words=['a', 'b', 'c'])
-    >>> reTokenizer.transform(df).head()
-    Row(text='A B  c', tokens=['a', 'b', 'c'])
-    >>> # Must use keyword arguments to specify params.
-    >>> reTokenizer.setParams("text")
-    Traceback (most recent call last):
-        ...
-    TypeError: Method setParams forces keyword arguments.
-    >>> regexTokenizerPath = temp_path + "/regex-tokenizer"
-    >>> reTokenizer.save(regexTokenizerPath)
-    >>> loadedReTokenizer = RegexTokenizer.load(regexTokenizerPath)
-    >>> loadedReTokenizer.getMinTokenLength() == reTokenizer.getMinTokenLength()
-    True
-    >>> loadedReTokenizer.getGaps() == reTokenizer.getGaps()
-    True
-    >>> loadedReTokenizer.transform(df).take(1) == reTokenizer.transform(df).take(1)
-    True
-    """
 class RFormula(_pysparks.RFormula):
     """Implements the transforms required for fitting a dataset against an
     R model formula. Currently we support a limited subset of the R
@@ -1520,49 +1439,6 @@ class StandardScalerModel(_pysparks.StandardScalerModel):
 
     .. versionadded:: 1.4.0
     """
-class StopWordsRemover(_pysparks.StopWordsRemover):
-    """A feature transformer that filters out stop words from input.
-    Since 3.0.0, :py:class:`StopWordsRemover` can filter out multiple columns at once by setting
-    the :py:attr:`inputCols` parameter. Note that when both the :py:attr:`inputCol` and
-    :py:attr:`inputCols` parameters are set, an Exception will be thrown.
-
-    .. versionadded:: 1.6.0
-
-    Notes
-    -----
-    - null values from input array are preserved unless adding null to stopWords explicitly.
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame([(["a", "b", "c"],)], ["text"])
-    >>> remover = StopWordsRemover(stopWords=["b"])
-    >>> remover.setInputCol("text")
-    StopWordsRemover...
-    >>> remover.setOutputCol("words")
-    StopWordsRemover...
-    >>> remover.transform(df).head().words == ['a', 'c']
-    True
-    >>> stopWordsRemoverPath = temp_path + "/stopwords-remover"
-    >>> remover.save(stopWordsRemoverPath)
-    >>> loadedRemover = StopWordsRemover.load(stopWordsRemoverPath)
-    >>> loadedRemover.getStopWords() == remover.getStopWords()
-    True
-    >>> loadedRemover.getCaseSensitive() == remover.getCaseSensitive()
-    True
-    >>> loadedRemover.transform(df).take(1) == remover.transform(df).take(1)
-    True
-    >>> df2 = spark.createDataFrame([(["a", "b", "c"], ["a", "b"])], ["text1", "text2"])
-    >>> remover2 = StopWordsRemover(stopWords=["b"])
-    >>> remover2.setInputCols(["text1", "text2"]).setOutputCols(["words1", "words2"])
-    StopWordsRemover...
-    >>> remover2.transform(df2).show()
-    +---------+------+------+------+
-    |    text1| text2|words1|words2|
-    +---------+------+------+------+
-    |[a, b, c]|[a, b]|[a, c]|   [a]|
-    +---------+------+------+------+
-    ...
-    """
 class StringIndexer(_pysparks.StringIndexer):
     """A label indexer that maps a string column of labels to an ML column of label indices.
     If the input column is numeric, we cast it to string and index the string values.
@@ -1674,39 +1550,6 @@ class TargetEncoderModel(_pysparks.TargetEncoderModel):
     """Model fitted by :py:class:`TargetEncoder`.
 
     .. versionadded:: 4.0.0
-    """
-class Tokenizer(_pysparks.Tokenizer):
-    """A tokenizer that converts the input string to lowercase and then
-    splits it by white spaces.
-
-    .. versionadded:: 1.3.0
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame([("a b c",)], ["text"])
-    >>> tokenizer = Tokenizer(outputCol="words")
-    >>> tokenizer.setInputCol("text")
-    Tokenizer...
-    >>> tokenizer.transform(df).head()
-    Row(text='a b c', words=['a', 'b', 'c'])
-    >>> # Change a parameter.
-    >>> tokenizer.setParams(outputCol="tokens").transform(df).head()
-    Row(text='a b c', tokens=['a', 'b', 'c'])
-    >>> # Temporarily modify a parameter.
-    >>> tokenizer.transform(df, {tokenizer.outputCol: "words"}).head()
-    Row(text='a b c', words=['a', 'b', 'c'])
-    >>> tokenizer.transform(df).head()
-    Row(text='a b c', tokens=['a', 'b', 'c'])
-    >>> # Must use keyword arguments to specify params.
-    >>> tokenizer.setParams("text")
-    Traceback (most recent call last):
-        ...
-    TypeError: Method setParams forces keyword arguments.
-    >>> tokenizerPath = temp_path + "/tokenizer"
-    >>> tokenizer.save(tokenizerPath)
-    >>> loadedTokenizer = Tokenizer.load(tokenizerPath)
-    >>> loadedTokenizer.transform(df).head().tokens == tokenizer.transform(df).head().tokens
-    True
     """
 class UnivariateFeatureSelector(_pysparks.UnivariateFeatureSelector):
     """UnivariateFeatureSelector
