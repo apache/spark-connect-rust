@@ -2243,7 +2243,7 @@ client:
 
 The DataFrame-based `pyspark.ml` API follows Apache Spark v4.3.0. The standard
 classification and regression estimators, all five clustering algorithms, both
-frequent-pattern algorithms, and ALS delegate ML operations to the Rust API.
+frequent-pattern algorithms, ALS, and all six concrete evaluators delegate ML operations to the Rust API.
 Operations implemented by the vendored Python ML code build their `spark.connect` messages with
 `pyspark.sql.connect.proto`, which is the drop-in's own protobuf runtime in Rust
 (`pyspark.sql.connect.proto._rust`) in place of the generated modules of Apache Spark, whether or
@@ -5469,9 +5469,10 @@ save and load an `ALS` with a native `RegressionEvaluator`.
 
 ## Native ML evaluators
 
-Rust and the Rust-backed `pyspark.ml.connect.evaluation` exports provide all six
-standard Spark ML evaluators: regression, binary classification, multiclass
-classification, multilabel classification, clustering and ranking. Their
+The standard `pyspark.ml.evaluation` module delegates all six concrete evaluators
+to Rust. Setters update native parameters immediately. PySpark's `Evaluator.evaluate`
+applies per-call parameters to a copy and dispatches to `_evaluate`, so subclasses
+can override it. The compatibility imports expose the same six classes. Their
 constructor parameters and named setters follow `pyspark.ml.evaluation` in
 PySpark 4.3.0. Rust also provides typed parameter getters. Metric direction is
 available as `is_larger_better()` / `isLargerBetter()` without contacting Spark.

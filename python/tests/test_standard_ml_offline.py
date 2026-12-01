@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import pytest
+from _evaluation_api_cases import EVALUATORS
 from pyspark import _pyspark
 from pyspark.ml import Estimator
 from pyspark.ml.classification import (
@@ -358,16 +359,66 @@ def test_subclass_setters_and_fit_overrides_observe_current_native_params(estima
     _assert_native_params_match(estimator)
 
 
-def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.evaluation import RegressionEvaluator
+@pytest.mark.parametrize("first", ["pyspark.ml.evaluation", "pyspark.ml.connect.evaluation", "pyspark.ml.tuning"])
+def test_evaluator_imports_without_optional_dependencies(first):
+    from _standard_ml_cases import without_optional_dependencies
 
-    evaluator = RegressionEvaluator()
-    previous = _pyspark._ml_params(evaluator)
-    evaluator.setMetricName("mae")
-    assert evaluator.getMetricName() == "mae"
-    assert _pyspark._ml_params(evaluator) == previous
-    evaluator.write()
-    _assert_native_params_match(evaluator)
+    without_optional_dependencies(f"""
+import importlib
+import pickle
+from pyspark import _pyspark
+importlib.import_module({first!r})
+from pyspark.ml import evaluation
+from pyspark.ml.connect import evaluation as compat
+for name in evaluation.__all__:
+    cls = getattr(evaluation, name)
+    assert cls is getattr(compat, name)
+    if name != "Evaluator":
+        assert issubclass(cls, getattr(_pyspark, name))
+        assert cls.__module__ == evaluation.__name__
+        assert pickle.loads(pickle.dumps(cls.read()))._clazz is cls
+""")
+
+
+@pytest.mark.parametrize("name", EVALUATORS)
+def test_standard_evaluator_syncs_custom_defaults_copies_and_pickles(name):
+    from pyspark.ml import evaluation
+
+    cls = getattr(evaluation, name)
+    evaluator = cls()
+    evaluator._setDefault(metricName="custom_default")
+    metric = EVALUATORS[name]["alt_metric"]
+    copied = evaluator.copy({evaluator.metricName: metric})
+    for obj in (evaluator, copied, pickle.loads(pickle.dumps(copied))):
+        _assert_native_params_match(obj)
+        assert obj._defaultParamMap[obj.metricName] == "custom_default" and obj.uid == evaluator.uid
+    assert evaluator.getMetricName() == "custom_default" and not evaluator.isSet(evaluator.metricName)
+    assert copied.getMetricName() == metric
+
+
+def test_standard_evaluator_subclass_dispatches_on_the_parameter_copy():
+    from pyspark.ml.evaluation import RegressionEvaluator
+
+    class RecordingEvaluator(RegressionEvaluator):
+        def _evaluate(self, dataset):
+            assert _pyspark._ml_params(self)[0]["metricName"] == self.getMetricName()
+            return self.getMetricName(), dataset
+
+    evaluator = RecordingEvaluator(metricName="mae")
+    result = evaluator.evaluate("input", {evaluator.metricName: "r2"})
+    assert result == ("r2", "input") and evaluator.getMetricName() == "mae"
+
+
+def test_other_native_algorithms_keep_operation_time_synchronization():
+    from pyspark.ml.connect.feature import Binarizer
+
+    stage = Binarizer()
+    previous = _pyspark._ml_params(stage)
+    stage.setThreshold(0.5)
+    assert stage.getThreshold() == 0.5
+    assert _pyspark._ml_params(stage) == previous
+    stage.write()
+    _assert_native_params_match(stage)
 
 
 def test_direct_dictionary_mutations_still_sync_before_native_operations(estimator_cls):

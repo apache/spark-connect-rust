@@ -16,9 +16,6 @@ from _ml_api_cases import Recorder
 from _native_classes import native_class
 from pyspark.ml.linalg import Vectors
 
-MODULE = "pyspark.ml.connect.evaluation"
-REFERENCE = "pyspark.ml.evaluation"
-
 # Each evaluator: `metric` is the param of the cases of its metric, `alt_metric` is another metric of
 # its frame, `alt` is the param map of the cases of another evaluator of the same frame (of the
 # param names), and `int_param` is an int param (its big int case).
@@ -63,7 +60,7 @@ EVALUATORS = {
 
 
 def _cls(name):
-    return native_class(MODULE, name, REFERENCE)
+    return native_class("pyspark.ml.evaluation", name, "pyspark.ml.evaluation")
 
 
 def _alt(evaluator, name):

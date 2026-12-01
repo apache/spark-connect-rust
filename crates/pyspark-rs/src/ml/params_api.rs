@@ -1840,16 +1840,22 @@ pub(super) fn operator_writer<T: Native + PyClass<Frozen = False>>(
         )
     };
     let map = param_map_items(slf.as_any())?;
-    let error = match sent_params(slf.as_any(), &params, &unsendable, &raw, map) {
-        Ok(sent) => {
-            for (name, literal) in sent {
-                params = params.set_param_literal(&name, literal);
-            }
-            None
-        }
-        Err(error) => Some(error),
+    let mut operator = spark_connect::ml::MlOperator::with_uid(jvm, &uid, op_type);
+    let class = if op_type == spark_connect::ml::OperatorType::Evaluator {
+        super::evaluation::apply_python_class(slf, &mut operator)
+    } else {
+        Ok(())
     };
-    let operator = spark_connect::ml::MlOperator::with_uid(jvm, &uid, op_type);
+    let error =
+        match class.and_then(|()| sent_params(slf.as_any(), &params, &unsendable, &raw, map)) {
+            Ok(sent) => {
+                for (name, literal) in sent {
+                    params = params.set_param_literal(&name, literal);
+                }
+                None
+            }
+            Err(error) => Some(error),
+        };
     Ok(
         super::object::PyMLWriter::new(super::object::WriteTarget::Operator(operator, params))
             .with_error(error),

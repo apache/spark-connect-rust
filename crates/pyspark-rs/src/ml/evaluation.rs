@@ -8,35 +8,32 @@ use spark_connect::ml::{
     MultilabelClassificationEvaluator, RankingEvaluator, RegressionEvaluator,
 };
 
-/// The struct of the native evaluator `$ty` over the core evaluator `$core`, of the Python class
-/// `$name`, with the wrapper's [`Native`] and [`params_api::NativeInstance`] (its copy and uid).
-macro_rules! evaluator_struct {
-    ($ty:ident, $core:ident, $name:literal) => {
+/// Bind a Rust evaluator with its Python parameter state, copying and evaluation methods.
+macro_rules! evaluator {
+    (
+        $ty:ident => $core:ident, $name:literal;
+        jvm: $jvm:literal;
+        params: [$($params:tt)*];
+        $($methods:tt)*
+    ) => {
         #[pyclass(subclass, name = $name, module = "pyspark.ml.connect.evaluation")]
         pub struct $ty {
             inner: $core,
             unsendable: Vec<&'static str>,
+            own_defaults: params_api::OwnDefaults,
+            gc_ready: crate::gc::GcReady,
         }
 
-        impl Native for $ty {
-            type Core = $core;
-            fn inner(&self) -> &Self::Core {
-                &self.inner
-            }
-            fn core_params_mut(core: &mut Self::Core) -> &mut Params {
-                core.params_mut()
-            }
-            fn params(&self) -> &Params {
-                self.inner.params()
-            }
-            fn params_mut(&mut self) -> &mut Params {
-                self.inner.params_mut()
-            }
-            fn unsendable(&self) -> &[&'static str] {
-                &self.unsendable
-            }
-            fn unsendable_mut(&mut self) -> &mut Vec<&'static str> {
-                &mut self.unsendable
+        native!($ty => $core { defaults: own_defaults });
+
+        impl $ty {
+            fn empty() -> Self {
+                Self {
+                    inner: $core::new(),
+                    unsendable: Vec::new(),
+                    own_defaults: Vec::new(),
+                    gc_ready: crate::gc::GcReady::new(),
+                }
             }
         }
 
@@ -47,6 +44,8 @@ macro_rules! evaluator_struct {
                     Self {
                         inner: self.inner.clone(),
                         unsendable: self.unsendable.clone(),
+                        own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                        gc_ready: crate::gc::GcReady::new(),
                     },
                 )
             }
@@ -59,7 +58,60 @@ macro_rules! evaluator_struct {
                 self.inner.set_uid(uid);
             }
         }
+
+        native_pymethods! {
+            $ty;
+            jvm: $jvm, op: Evaluator;
+            params: [$($params)*];
+            $($methods)*
+
+            fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+                if !self.gc_ready.get() {
+                    return Ok(());
+                }
+                params_api::visit_values(&self.own_defaults, &visit)
+            }
+
+            fn __clear__(&mut self) {
+                if self.gc_ready.get() {
+                    self.own_defaults.clear();
+                }
+            }
+
+            #[pyo3(name = "isLargerBetter")]
+            fn is_larger_better(&self) -> bool {
+                self.inner.is_larger_better()
+            }
+
+            /// The metric of `dataset`, as `Evaluator.evaluate`: of a copy of the evaluator of a non-empty
+            /// param map `params`.
+            #[pyo3(signature = (dataset, params=None))]
+            fn evaluate<'py>(
+                slf: &Bound<'py, Self>,
+                dataset: &Bound<'py, PyAny>,
+                params: Option<&Bound<'py, PyAny>>,
+            ) -> PyResult<f64> {
+                evaluate_of(slf, dataset, params)
+            }
+        }
     };
+}
+
+/// PySpark uses the JVM class stored on the evaluator, including one set by a Python subclass.
+pub(super) fn apply_python_class<T: PyClass>(
+    slf: &Bound<'_, T>,
+    operator: &mut spark_connect::ml::MlOperator,
+) -> PyResult<()> {
+    if let Some(class) = object::public_class::<T>(slf.py()) {
+        if slf.as_any().is_instance(&class)? {
+            let value = slf.as_any().getattr("_java_obj")?;
+            operator.name = value
+                .cast::<pyo3::types::PyString>()
+                .map_err(|_| pyo3::exceptions::PyAssertionError::new_err(()))?
+                .extract()?;
+        }
+    }
+    Ok(())
 }
 
 /// `Evaluator.evaluate(dataset, params)`, as PySpark's: a non-empty param map applies to a copy of
@@ -84,21 +136,24 @@ where
     // first, as `try_remote_evaluate` does. Spark itself validates column types and names, just as
     // it does for standard pyspark.ml.evaluation.
     let dataset = dataset_of(dataset, "evaluate")?;
+    let mut operator = slf.try_borrow()?.inner().operator().clone();
+    apply_python_class(slf, &mut operator)?;
     let evaluator = snapshot(slf)?;
     // Of the plan of the dataset, which the evaluation is built over.
     crate::interrupt::interruptible_of_values(
         slf.py(),
         &dataset.spark_session(),
         dataset.held_parts(),
-        || evaluator.evaluate(&dataset).map_err(Box::new),
+        || {
+            if operator.name == evaluator.operator().name {
+                evaluator.evaluate(&dataset)
+            } else {
+                spark_connect::ml::evaluate_operator(&operator, evaluator.params(), &dataset)
+            }
+            .map_err(Box::new)
+        },
     )
 }
-
-evaluator_struct!(
-    PyBinaryClassificationEvaluator,
-    BinaryClassificationEvaluator,
-    "BinaryClassificationEvaluator"
-);
 
 const BINARY_CLASSIFICATION_PARAMS: &[(&str, Kind)] = &[
     ("rawPredictionCol", Kind::Str),
@@ -108,9 +163,9 @@ const BINARY_CLASSIFICATION_PARAMS: &[(&str, Kind)] = &[
     ("numBins", Kind::Int),
 ];
 
-native_pymethods! {
-    PyBinaryClassificationEvaluator;
-    jvm: "org.apache.spark.ml.evaluation.BinaryClassificationEvaluator", op: Evaluator;
+evaluator! {
+    PyBinaryClassificationEvaluator => BinaryClassificationEvaluator, "BinaryClassificationEvaluator";
+    jvm: "org.apache.spark.ml.evaluation.BinaryClassificationEvaluator";
     params: [
         "labelCol" => ("getLabelCol", get_label_col, param_label_col),
         "metricName" => ("getMetricName", get_metric_name, param_metric_name),
@@ -125,10 +180,7 @@ native_pymethods! {
     #[new]
     #[pyo3(signature = (*args, **kwargs), text_signature = "(*, rawPredictionCol='rawPrediction', labelCol='label', metricName='areaUnderROC', weightCol=None, numBins=1000)")]
     fn new(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut this = Self {
-            inner: BinaryClassificationEvaluator::new(),
-            unsendable: Vec::new(),
-        };
+        let mut this = Self::empty();
         init_params(&mut this, "BinaryClassificationEvaluator", &[], BINARY_CLASSIFICATION_PARAMS, args, kwargs)?;
         Ok(this)
     }
@@ -184,29 +236,7 @@ native_pymethods! {
     ) -> PyResult<Bound<'py, Self>> {
         set_param(slf, "weightCol", Kind::Str, value)
     }
-
-    #[pyo3(name = "isLargerBetter")]
-    fn is_larger_better(&self) -> bool {
-        self.inner.is_larger_better()
-    }
-
-    /// The metric of `dataset`, as `Evaluator.evaluate`: of a copy of the evaluator of a non-empty
-    /// param map `params`.
-    #[pyo3(signature = (dataset, params=None))]
-    fn evaluate<'py>(
-        slf: &Bound<'py, Self>,
-        dataset: &Bound<'py, PyAny>,
-        params: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<f64> {
-        evaluate_of(slf, dataset, params)
-    }
 }
-
-evaluator_struct!(
-    PyRegressionEvaluator,
-    RegressionEvaluator,
-    "RegressionEvaluator"
-);
 
 const REGRESSION_PARAMS: &[(&str, Kind)] = &[
     ("predictionCol", Kind::Str),
@@ -216,9 +246,9 @@ const REGRESSION_PARAMS: &[(&str, Kind)] = &[
     ("throughOrigin", Kind::Bool),
 ];
 
-native_pymethods! {
-    PyRegressionEvaluator;
-    jvm: "org.apache.spark.ml.evaluation.RegressionEvaluator", op: Evaluator;
+evaluator! {
+    PyRegressionEvaluator => RegressionEvaluator, "RegressionEvaluator";
+    jvm: "org.apache.spark.ml.evaluation.RegressionEvaluator";
     params: [
         "labelCol" => ("getLabelCol", get_label_col, param_label_col),
         "metricName" => ("getMetricName", get_metric_name, param_metric_name),
@@ -229,10 +259,7 @@ native_pymethods! {
     #[new]
     #[pyo3(signature = (*args, **kwargs), text_signature = "(*, predictionCol='prediction', labelCol='label', metricName='rmse', weightCol=None, throughOrigin=False)")]
     fn new(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut this = Self {
-            inner: RegressionEvaluator::new(),
-            unsendable: Vec::new(),
-        };
+        let mut this = Self::empty();
         init_params(&mut this, "RegressionEvaluator", &[], REGRESSION_PARAMS, args, kwargs)?;
         Ok(this)
     }
@@ -288,29 +315,7 @@ native_pymethods! {
     ) -> PyResult<Bound<'py, Self>> {
         set_param(slf, "weightCol", Kind::Str, value)
     }
-
-    #[pyo3(name = "isLargerBetter")]
-    fn is_larger_better(&self) -> bool {
-        self.inner.is_larger_better()
-    }
-
-    /// The metric of `dataset`, as `Evaluator.evaluate`: of a copy of the evaluator of a non-empty
-    /// param map `params`.
-    #[pyo3(signature = (dataset, params=None))]
-    fn evaluate<'py>(
-        slf: &Bound<'py, Self>,
-        dataset: &Bound<'py, PyAny>,
-        params: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<f64> {
-        evaluate_of(slf, dataset, params)
-    }
 }
-
-evaluator_struct!(
-    PyMulticlassClassificationEvaluator,
-    MulticlassClassificationEvaluator,
-    "MulticlassClassificationEvaluator"
-);
 
 const MULTICLASS_CLASSIFICATION_PARAMS: &[(&str, Kind)] = &[
     ("predictionCol", Kind::Str),
@@ -323,9 +328,9 @@ const MULTICLASS_CLASSIFICATION_PARAMS: &[(&str, Kind)] = &[
     ("eps", Kind::Float),
 ];
 
-native_pymethods! {
-    PyMulticlassClassificationEvaluator;
-    jvm: "org.apache.spark.ml.evaluation.MulticlassClassificationEvaluator", op: Evaluator;
+evaluator! {
+    PyMulticlassClassificationEvaluator => MulticlassClassificationEvaluator, "MulticlassClassificationEvaluator";
+    jvm: "org.apache.spark.ml.evaluation.MulticlassClassificationEvaluator";
     params: [
         "beta" => ("getBeta", get_beta, param_beta),
         "eps" => ("getEps", get_eps, param_eps),
@@ -339,10 +344,7 @@ native_pymethods! {
     #[new]
     #[pyo3(signature = (*args, **kwargs), text_signature = "(*, predictionCol='prediction', labelCol='label', metricName='f1', weightCol=None, metricLabel=0.0, beta=1.0, probabilityCol='probability', eps=1e-15)")]
     fn new(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut this = Self {
-            inner: MulticlassClassificationEvaluator::new(),
-            unsendable: Vec::new(),
-        };
+        let mut this = Self::empty();
         init_params(&mut this, "MulticlassClassificationEvaluator", &[], MULTICLASS_CLASSIFICATION_PARAMS, args, kwargs)?;
         Ok(this)
     }
@@ -422,29 +424,7 @@ native_pymethods! {
     ) -> PyResult<Bound<'py, Self>> {
         set_param(slf, "weightCol", Kind::Str, value)
     }
-
-    #[pyo3(name = "isLargerBetter")]
-    fn is_larger_better(&self) -> bool {
-        self.inner.is_larger_better()
-    }
-
-    /// The metric of `dataset`, as `Evaluator.evaluate`: of a copy of the evaluator of a non-empty
-    /// param map `params`.
-    #[pyo3(signature = (dataset, params=None))]
-    fn evaluate<'py>(
-        slf: &Bound<'py, Self>,
-        dataset: &Bound<'py, PyAny>,
-        params: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<f64> {
-        evaluate_of(slf, dataset, params)
-    }
 }
-
-evaluator_struct!(
-    PyMultilabelClassificationEvaluator,
-    MultilabelClassificationEvaluator,
-    "MultilabelClassificationEvaluator"
-);
 
 const MULTILABEL_CLASSIFICATION_PARAMS: &[(&str, Kind)] = &[
     ("predictionCol", Kind::Str),
@@ -453,9 +433,9 @@ const MULTILABEL_CLASSIFICATION_PARAMS: &[(&str, Kind)] = &[
     ("metricLabel", Kind::Float),
 ];
 
-native_pymethods! {
-    PyMultilabelClassificationEvaluator;
-    jvm: "org.apache.spark.ml.evaluation.MultilabelClassificationEvaluator", op: Evaluator;
+evaluator! {
+    PyMultilabelClassificationEvaluator => MultilabelClassificationEvaluator, "MultilabelClassificationEvaluator";
+    jvm: "org.apache.spark.ml.evaluation.MultilabelClassificationEvaluator";
     params: [
         "labelCol" => ("getLabelCol", get_label_col, param_label_col),
         "metricLabel" => ("getMetricLabel", get_metric_label, param_metric_label),
@@ -465,10 +445,7 @@ native_pymethods! {
     #[new]
     #[pyo3(signature = (*args, **kwargs), text_signature = "(*, predictionCol='prediction', labelCol='label', metricName='f1Measure', metricLabel=0.0)")]
     fn new(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut this = Self {
-            inner: MultilabelClassificationEvaluator::new(),
-            unsendable: Vec::new(),
-        };
+        let mut this = Self::empty();
         init_params(&mut this, "MultilabelClassificationEvaluator", &[], MULTILABEL_CLASSIFICATION_PARAMS, args, kwargs)?;
         Ok(this)
     }
@@ -516,29 +493,7 @@ native_pymethods! {
     ) -> PyResult<Bound<'py, Self>> {
         set_param(slf, "predictionCol", Kind::Str, value)
     }
-
-    #[pyo3(name = "isLargerBetter")]
-    fn is_larger_better(&self) -> bool {
-        self.inner.is_larger_better()
-    }
-
-    /// The metric of `dataset`, as `Evaluator.evaluate`: of a copy of the evaluator of a non-empty
-    /// param map `params`.
-    #[pyo3(signature = (dataset, params=None))]
-    fn evaluate<'py>(
-        slf: &Bound<'py, Self>,
-        dataset: &Bound<'py, PyAny>,
-        params: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<f64> {
-        evaluate_of(slf, dataset, params)
-    }
 }
-
-evaluator_struct!(
-    PyClusteringEvaluator,
-    ClusteringEvaluator,
-    "ClusteringEvaluator"
-);
 
 const CLUSTERING_PARAMS: &[(&str, Kind)] = &[
     ("predictionCol", Kind::Str),
@@ -548,9 +503,9 @@ const CLUSTERING_PARAMS: &[(&str, Kind)] = &[
     ("weightCol", Kind::Str),
 ];
 
-native_pymethods! {
-    PyClusteringEvaluator;
-    jvm: "org.apache.spark.ml.evaluation.ClusteringEvaluator", op: Evaluator;
+evaluator! {
+    PyClusteringEvaluator => ClusteringEvaluator, "ClusteringEvaluator";
+    jvm: "org.apache.spark.ml.evaluation.ClusteringEvaluator";
     params: [
         "distanceMeasure" => ("getDistanceMeasure", get_distance_measure, param_distance_measure),
         "featuresCol" => ("getFeaturesCol", get_features_col, param_features_col),
@@ -561,10 +516,7 @@ native_pymethods! {
     #[new]
     #[pyo3(signature = (*args, **kwargs), text_signature = "(*, predictionCol='prediction', featuresCol='features', metricName='silhouette', distanceMeasure='squaredEuclidean', weightCol=None)")]
     fn new(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut this = Self {
-            inner: ClusteringEvaluator::new(),
-            unsendable: Vec::new(),
-        };
+        let mut this = Self::empty();
         init_params(&mut this, "ClusteringEvaluator", &[], CLUSTERING_PARAMS, args, kwargs)?;
         Ok(this)
     }
@@ -620,25 +572,7 @@ native_pymethods! {
     ) -> PyResult<Bound<'py, Self>> {
         set_param(slf, "weightCol", Kind::Str, value)
     }
-
-    #[pyo3(name = "isLargerBetter")]
-    fn is_larger_better(&self) -> bool {
-        self.inner.is_larger_better()
-    }
-
-    /// The metric of `dataset`, as `Evaluator.evaluate`: of a copy of the evaluator of a non-empty
-    /// param map `params`.
-    #[pyo3(signature = (dataset, params=None))]
-    fn evaluate<'py>(
-        slf: &Bound<'py, Self>,
-        dataset: &Bound<'py, PyAny>,
-        params: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<f64> {
-        evaluate_of(slf, dataset, params)
-    }
 }
-
-evaluator_struct!(PyRankingEvaluator, RankingEvaluator, "RankingEvaluator");
 
 const RANKING_PARAMS: &[(&str, Kind)] = &[
     ("predictionCol", Kind::Str),
@@ -647,9 +581,9 @@ const RANKING_PARAMS: &[(&str, Kind)] = &[
     ("k", Kind::Int),
 ];
 
-native_pymethods! {
-    PyRankingEvaluator;
-    jvm: "org.apache.spark.ml.evaluation.RankingEvaluator", op: Evaluator;
+evaluator! {
+    PyRankingEvaluator => RankingEvaluator, "RankingEvaluator";
+    jvm: "org.apache.spark.ml.evaluation.RankingEvaluator";
     params: [
         "k" => ("getK", get_k, param_k),
         "labelCol" => ("getLabelCol", get_label_col, param_label_col),
@@ -659,10 +593,7 @@ native_pymethods! {
     #[new]
     #[pyo3(signature = (*args, **kwargs), text_signature = "(*, predictionCol='prediction', labelCol='label', metricName='meanAveragePrecision', k=10)")]
     fn new(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
-        let mut this = Self {
-            inner: RankingEvaluator::new(),
-            unsendable: Vec::new(),
-        };
+        let mut this = Self::empty();
         init_params(&mut this, "RankingEvaluator", &[], RANKING_PARAMS, args, kwargs)?;
         Ok(this)
     }
@@ -709,21 +640,5 @@ native_pymethods! {
         value: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, Self>> {
         set_param(slf, "predictionCol", Kind::Str, value)
-    }
-
-    #[pyo3(name = "isLargerBetter")]
-    fn is_larger_better(&self) -> bool {
-        self.inner.is_larger_better()
-    }
-
-    /// The metric of `dataset`, as `Evaluator.evaluate`: of a copy of the evaluator of a non-empty
-    /// param map `params`.
-    #[pyo3(signature = (dataset, params=None))]
-    fn evaluate<'py>(
-        slf: &Bound<'py, Self>,
-        dataset: &Bound<'py, PyAny>,
-        params: Option<&Bound<'py, PyAny>>,
-    ) -> PyResult<f64> {
-        evaluate_of(slf, dataset, params)
     }
 }

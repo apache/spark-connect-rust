@@ -215,7 +215,6 @@ VENDORED_FILES=(
   "ml/__init__.py"
   "ml/_typing.pyi"
   "ml/base.py"
-  "ml/evaluation.py"
   "ml/feature.py"
   "ml/image.py"
   "ml/model_cache.py"
@@ -343,6 +342,7 @@ VENDORED_FILES=(
 VENDORED_MAPPED_FILES=(
   "python/pyspark/ml/_upstream/classification.py=python/pyspark/ml/classification.py"
   "python/pyspark/ml/_upstream/clustering.py=python/pyspark/ml/clustering.py"
+  "python/pyspark/ml/_upstream/evaluation.py=python/pyspark/ml/evaluation.py"
   "python/pyspark/ml/_upstream/fpm.py=python/pyspark/ml/fpm.py"
   "python/pyspark/ml/_upstream/recommendation.py=python/pyspark/ml/recommendation.py"
   "python/pyspark/ml/_upstream/regression.py=python/pyspark/ml/regression.py"
