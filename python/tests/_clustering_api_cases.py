@@ -19,8 +19,8 @@ CLASSES = {
         ("pyspark.ml.clustering", "BisectingKMeansModel", "pyspark.ml.clustering"),
     ],
     "GaussianMixture": [
-        ("pyspark.ml.connect.clustering", "GaussianMixture", "pyspark.ml.clustering"),
-        ("pyspark.ml.connect.clustering", "GaussianMixtureModel", "pyspark.ml.clustering"),
+        ("pyspark.ml.clustering", "GaussianMixture", "pyspark.ml.clustering"),
+        ("pyspark.ml.clustering", "GaussianMixtureModel", "pyspark.ml.clustering"),
     ],
     "LDA": [
         ("pyspark.ml.connect.clustering", "LDA", "pyspark.ml.clustering"),

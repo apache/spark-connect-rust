@@ -23,6 +23,9 @@ from pyspark.ml.clustering import BisectingKMeans as BisectingKMeans
 from pyspark.ml.clustering import BisectingKMeansModel as BisectingKMeansModel
 from pyspark.ml.clustering import BisectingKMeansSummary as BisectingKMeansSummary
 from pyspark.ml.clustering import ClusteringSummary as ClusteringSummary
+from pyspark.ml.clustering import GaussianMixture as GaussianMixture
+from pyspark.ml.clustering import GaussianMixtureModel as GaussianMixtureModel
+from pyspark.ml.clustering import GaussianMixtureSummary as GaussianMixtureSummary
 from pyspark.ml.clustering import KMeans as KMeans
 from pyspark.ml.clustering import KMeansModel as KMeansModel
 from pyspark.ml.clustering import KMeansSummary as KMeansSummary
@@ -112,135 +115,6 @@ class DistributedLDAModel(LDAModel, _pysparks.DistributedLDAModel):
     for each training document.
 
     .. versionadded:: 2.0.0
-    """
-class GaussianMixture(_pysparks.GaussianMixture):
-    """GaussianMixture clustering.
-    This class performs expectation maximization for multivariate Gaussian
-    Mixture Models (GMMs).  A GMM represents a composite distribution of
-    independent Gaussian distributions with associated "mixing" weights
-    specifying each's contribution to the composite.
-
-    Given a set of sample points, this class will maximize the log-likelihood
-    for a mixture of k Gaussians, iterating until the log-likelihood changes by
-    less than convergenceTol, or until it has reached the max number of iterations.
-    While this process is generally guaranteed to converge, it is not guaranteed
-    to find a global optimum.
-
-    .. versionadded:: 2.0.0
-
-    Notes
-    -----
-    For high-dimensional data (with many features), this algorithm may perform poorly.
-    This is due to high-dimensional data (a) making it difficult to cluster at all
-    (based on statistical/theoretical arguments) and (b) numerical issues with
-    Gaussian distributions.
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-
-    >>> data = [(Vectors.dense([-0.1, -0.05 ]),),
-    ...         (Vectors.dense([-0.01, -0.1]),),
-    ...         (Vectors.dense([0.9, 0.8]),),
-    ...         (Vectors.dense([0.75, 0.935]),),
-    ...         (Vectors.dense([-0.83, -0.68]),),
-    ...         (Vectors.dense([-0.91, -0.76]),)]
-    >>> df = spark.createDataFrame(data, ["features"])
-    >>> gm = GaussianMixture(k=3, tol=0.0001, seed=10)
-    >>> gm.getMaxIter()
-    100
-    >>> gm.setMaxIter(30)
-    GaussianMixture...
-    >>> gm.getMaxIter()
-    30
-    >>> model = gm.fit(df)
-    >>> model.getAggregationDepth()
-    2
-    >>> model.getFeaturesCol()
-    'features'
-    >>> model.setPredictionCol("newPrediction")
-    GaussianMixtureModel...
-    >>> model.predict(df.head().features)
-    2
-    >>> model.predictProbability(df.head().features)
-    DenseVector([0.0, 0.0, 1.0])
-    >>> model.hasSummary
-    True
-    >>> summary = model.summary
-    >>> summary.k
-    3
-    >>> summary.clusterSizes
-    [2, 2, 2]
-    >>> weights = model.weights
-    >>> len(weights)
-    3
-    >>> gaussians = model.gaussians
-    >>> len(gaussians)
-    3
-    >>> gaussians[0].mean
-    DenseVector([0.825, 0.8675])
-    >>> gaussians[0].cov
-    DenseMatrix(2, 2, [0.0056, -0.0051, -0.0051, 0.0046], False)
-    >>> gaussians[1].mean
-    DenseVector([-0.87, -0.72])
-    >>> gaussians[1].cov
-    DenseMatrix(2, 2, [0.0016, 0.0016, 0.0016, 0.0016], False)
-    >>> gaussians[2].mean
-    DenseVector([-0.055, -0.075])
-    >>> gaussians[2].cov
-    DenseMatrix(2, 2, [0.002, -0.0011, -0.0011, 0.0006], False)
-    >>> model.gaussiansDF.select("mean").head()
-    Row(mean=DenseVector([0.825, 0.8675]))
-    >>> model.gaussiansDF.select("cov").head()
-    Row(cov=DenseMatrix(2, 2, [0.0056, -0.0051, -0.0051, 0.0046], False))
-    >>> transformed = model.transform(df).select("features", "newPrediction")
-    >>> rows = transformed.collect()
-    >>> rows[4].newPrediction == rows[5].newPrediction
-    True
-    >>> rows[2].newPrediction == rows[3].newPrediction
-    True
-    >>> gmm_path = temp_path + "/gmm"
-    >>> gm.save(gmm_path)
-    >>> gm2 = GaussianMixture.load(gmm_path)
-    >>> gm2.getK()
-    3
-    >>> model_path = temp_path + "/gmm_model"
-    >>> model.save(model_path)
-    >>> model2 = GaussianMixtureModel.load(model_path)
-    >>> model2.hasSummary
-    False
-    >>> model2.weights == model.weights
-    True
-    >>> model2.gaussians[0].mean == model.gaussians[0].mean
-    True
-    >>> model2.gaussians[0].cov == model.gaussians[0].cov
-    True
-    >>> model2.gaussians[1].mean == model.gaussians[1].mean
-    True
-    >>> model2.gaussians[1].cov == model.gaussians[1].cov
-    True
-    >>> model2.gaussians[2].mean == model.gaussians[2].mean
-    True
-    >>> model2.gaussians[2].cov == model.gaussians[2].cov
-    True
-    >>> model2.gaussiansDF.select("mean").head()
-    Row(mean=DenseVector([0.825, 0.8675]))
-    >>> model2.gaussiansDF.select("cov").head()
-    Row(cov=DenseMatrix(2, 2, [0.0056, -0.0051, -0.0051, 0.0046], False))
-    >>> model.transform(df).take(1) == model2.transform(df).take(1)
-    True
-    >>> gm2.setWeightCol("weight")
-    GaussianMixture...
-    """
-class GaussianMixtureModel(_pysparks.GaussianMixtureModel):
-    """Model fitted by GaussianMixture.
-
-    .. versionadded:: 2.0.0
-    """
-class GaussianMixtureSummary(_pysparks.GaussianMixtureSummary):
-    """Gaussian mixture clustering results for a given model.
-
-    .. versionadded:: 2.1.0
     """
 class LocalLDAModel(LDAModel, _pysparks.LocalLDAModel):
     """Local (non-distributed) model fitted by :py:class:`LDA`.
