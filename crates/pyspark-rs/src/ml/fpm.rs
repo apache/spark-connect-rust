@@ -228,31 +228,13 @@ native_model! {
 pub struct PyPrefixSpan {
     inner: PrefixSpan,
     unsendable: Vec<&'static str>,
+    own_defaults: params_api::OwnDefaults,
+    gc_ready: crate::gc::GcReady,
     /// The uid of the object, as `Identifiable` makes it of the class name (PrefixSpan has no JVM
     /// operator to hold it).
     uid: String,
 }
-impl Native for PyPrefixSpan {
-    type Core = PrefixSpan;
-    fn inner(&self) -> &Self::Core {
-        &self.inner
-    }
-    fn core_params_mut(core: &mut Self::Core) -> &mut Params {
-        core.params_mut()
-    }
-    fn params(&self) -> &Params {
-        self.inner.params()
-    }
-    fn params_mut(&mut self) -> &mut Params {
-        self.inner.params_mut()
-    }
-    fn unsendable(&self) -> &[&'static str] {
-        &self.unsendable
-    }
-    fn unsendable_mut(&mut self) -> &mut Vec<&'static str> {
-        &mut self.unsendable
-    }
-}
+native!(PyPrefixSpan => PrefixSpan { defaults: own_defaults });
 
 impl params_api::NativeInstance for PyPrefixSpan {
     fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
@@ -261,6 +243,8 @@ impl params_api::NativeInstance for PyPrefixSpan {
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                gc_ready: crate::gc::GcReady::new(),
                 uid: self.uid.clone(),
             },
         )
@@ -302,6 +286,8 @@ native_pymethods! {
         let mut this = Self {
             inner: PrefixSpan::new(),
             unsendable: Vec::new(),
+            own_defaults: Vec::new(),
+            gc_ready: crate::gc::GcReady::new(),
             uid: params_api::random_uid(py, "PrefixSpan")?,
         };
         init_params(
@@ -314,6 +300,20 @@ native_pymethods! {
         )?;
         Ok(this)
     }
+
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        params_api::visit_values(&self.own_defaults, &visit)
+    }
+
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.own_defaults.clear();
+        }
+    }
+
     #[pyo3(
         name = "setParams",
         signature = (*args, **kwargs),
@@ -374,6 +374,11 @@ native_pymethods! {
         dataset: &Bound<'_, PyAny>,
     ) -> PyResult<crate::dataframe::NewDataFrame> {
         let py = slf.py();
+        if let Some(class) = object::public_class::<Self>(py) {
+            if slf.is_instance(&class)? && slf.getattr("_java_obj")?.is_none() {
+                return Err(pyo3::exceptions::PyAssertionError::new_err(()));
+            }
+        }
         let getters = [
             "getMinSupport",
             "getMaxPatternLength",
@@ -389,17 +394,10 @@ native_pymethods! {
             .borrow(py)
             .session
             .clone();
-        let mut args = vec![object::fetch_arg_of(dataset)?];
-        for value in &params {
-            args.push(object::fetch_arg_of(value)?);
-        }
+        let input = object::fetch_arg_of(dataset)?;
+        let args = params.iter().map(object::fetch_arg_of).collect::<PyResult<Vec<_>>>()?;
         Ok(PyDataFrame::new(
-            spark_connect::ml::attribute_relation(
-                &spark_connect::ml::MlTarget::helper(&session),
-                "prefixSpanFindFrequentSequentialPatterns",
-                args,
-            )
-            .to_pyerr()?,
+            PrefixSpan::find_frequent_sequential_patterns_with_args(&session, input, args).to_pyerr()?,
         ))
     }
 }

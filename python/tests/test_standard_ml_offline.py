@@ -41,7 +41,7 @@ from pyspark.ml.clustering import (
     LocalLDAModel,
     PowerIterationClustering,
 )
-from pyspark.ml.fpm import FPGrowth, FPGrowthModel
+from pyspark.ml.fpm import FPGrowth, FPGrowthModel, PrefixSpan
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
     AFTSurvivalRegressionModel,
@@ -500,7 +500,7 @@ def test_power_iteration_clustering_syncs_parameters_and_copies():
 
 
 @pytest.mark.parametrize("first", ["pyspark.ml.fpm", "pyspark.ml.connect.fpm"])
-def test_fpgrowth_imports_without_optional_dependencies(first):
+def test_fpm_imports_without_optional_dependencies(first):
     from _standard_ml_cases import without_optional_dependencies
 
     without_optional_dependencies(f"""
@@ -510,15 +510,41 @@ from pyspark import _pyspark
 importlib.import_module({first!r})
 from pyspark.ml import fpm
 from pyspark.ml.connect import fpm as compat
-for cls in (fpm.FPGrowth, fpm.FPGrowthModel):
+for cls in (fpm.FPGrowth, fpm.FPGrowthModel, fpm.PrefixSpan):
     assert cls is getattr(compat, cls.__name__)
     assert issubclass(cls, getattr(_pyspark, cls.__name__))
     assert cls.__module__ == fpm.__name__
     assert pickle.loads(pickle.dumps(cls)) is cls
+for cls in (fpm.FPGrowth, fpm.FPGrowthModel):
     assert pickle.loads(pickle.dumps(cls.read()))._clazz is cls
+assert not any(hasattr(fpm.PrefixSpan, name) for name in ("fit", "transform", "read", "write"))
 writer = pickle.loads(pickle.dumps(fpm.FPGrowth(itemsCol="basket").write()))
 assert writer.overwrite().shouldOverwrite and writer._instance.getItemsCol() == "basket"
 """)
+
+
+def test_prefixspan_syncs_explicit_and_default_parameters_on_copies():
+    miner = PrefixSpan(minSupport=0.4).setSequenceCol("events")
+    miner.setParams(maxPatternLength=2)
+    miner._setDefault(maxLocalProjDBSize=9)
+    assert miner.getMaxLocalProjDBSize() == 9 and not miner.isSet(miner.maxLocalProjDBSize)
+    _assert_native_params_match(miner)
+    copied = miner.copy({miner.sequenceCol: "other"})
+    assert copied.getSequenceCol() == "other" and miner.getSequenceCol() == "events"
+    for other in (copied, copy.deepcopy(miner), pickle.loads(pickle.dumps(miner))):
+        assert other.uid == miner.uid
+        _assert_native_params_match(other)
+
+
+def test_prefixspan_checks_java_object_before_reading_getters():
+    class Uninitialized(PrefixSpan):
+        def getMinSupport(self):
+            pytest.fail("PrefixSpan read a parameter after its Java object was cleared")
+
+    miner = Uninitialized()
+    miner._java_obj = None
+    with pytest.raises(AssertionError):
+        miner.findFrequentSequentialPatterns(None)
 
 
 def test_fpgrowth_setters_sync_and_subclass_fit_uses_copied_params():

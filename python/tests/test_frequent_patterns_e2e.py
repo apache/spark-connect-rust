@@ -14,11 +14,10 @@ REFERENCE = os.environ.get("FPM_REFERENCE") == "1"
 
 
 def algorithm(name):
-    if REFERENCE:
-        from pyspark.ml import fpm
-    else:
+    from pyspark.ml import fpm
+
+    if not REFERENCE:
         from pyspark import _pyspark
-        from pyspark.ml.connect import fpm
 
         assert issubclass(getattr(fpm, name), getattr(_pyspark, name))
     return getattr(fpm, name)

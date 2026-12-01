@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Standard frequent-pattern mining APIs, with FPGrowth operations delegated to Rust."""
+"""Standard frequent-pattern mining APIs, with operations delegated to Rust."""
 
 from typing import TYPE_CHECKING
 
@@ -19,7 +19,7 @@ def _load_fpm():
     module = sys.modules[__name__]
     source = Path(__file__).with_name("_upstream") / "fpm.py"
     SourceFileLoader(__name__, str(source)).exec_module(module)
-    names = ("FPGrowth", "FPGrowthModel")
+    names = ("FPGrowth", "FPGrowthModel", "PrefixSpan")
     native = {name: getattr(_pyspark, name) for name in names}
     publish(native, module, public_module=__name__, eager_params=names)
     vars(module).update(native)

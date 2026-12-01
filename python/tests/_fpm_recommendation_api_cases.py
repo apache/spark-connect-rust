@@ -25,7 +25,7 @@ CLASSES = {
         ("pyspark.ml.fpm", "FPGrowthModel", "pyspark.ml.fpm"),
     ],
     "PrefixSpan": [
-        ("pyspark.ml.connect.fpm", "PrefixSpan", "pyspark.ml.fpm"),
+        ("pyspark.ml.fpm", "PrefixSpan", "pyspark.ml.fpm"),
     ],
     "ALS": [
         ("pyspark.ml.connect.recommendation", "ALS", "pyspark.ml.recommendation"),

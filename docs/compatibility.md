@@ -2242,8 +2242,8 @@ client:
 ## pyspark.ml
 
 The DataFrame-based `pyspark.ml` API follows Apache Spark v4.3.0. The standard
-classification and regression estimators, all five clustering algorithms, and FPGrowth
-delegate ML operations to the Rust API.
+classification and regression estimators, all five clustering algorithms, and both
+frequent-pattern algorithms delegate ML operations to the Rust API.
 Operations implemented by the vendored Python ML code build their `spark.connect` messages with
 `pyspark.sql.connect.proto`, which is the drop-in's own protobuf runtime in Rust
 (`pyspark.sql.connect.proto._rust`) in place of the generated modules of Apache Spark, whether or
@@ -5404,10 +5404,11 @@ and getters), `setParams` and `fitMultiple` of the estimator, and `write`, `save
 `load` of both. A fitted model copies its estimator's defaults, as PySpark's `_copyValues` does.
 `PrefixSpan` has the same Params API, and no persistence, as Spark has none.
 
-Rust `ml::PrefixSpan::find_frequent_sequential_patterns` and Python
-`PrefixSpan.findFrequentSequentialPatterns` mine arrays of itemsets directly through
-the Connect helper, with all four constructor parameters and named setters. They
-return sequence/frequency DataFrames and have no fit/transform model.
+Rust `ml::PrefixSpan::find_frequent_sequential_patterns` and standard Python
+`pyspark.ml.fpm.PrefixSpan.findFrequentSequentialPatterns` share the Rust implementation
+of the Connect helper relation. Both APIs return a lazy DataFrame with `sequence` and
+`freq` columns. All four Python parameters update native state eagerly. When building
+the relation, the binding calls the Python getters so subclasses can override them.
 
 These APIs accept Spark DataFrames and reject pandas frames before requests; a dataset that is
 not a DataFrame is sent as PySpark sends it (see the argument rules above). Lazy
