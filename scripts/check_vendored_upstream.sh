@@ -217,7 +217,6 @@ VENDORED_FILES=(
   "ml/base.py"
   "ml/evaluation.py"
   "ml/feature.py"
-  "ml/fpm.py"
   "ml/image.py"
   "ml/model_cache.py"
   "ml/pipeline.py"
@@ -345,6 +344,7 @@ VENDORED_FILES=(
 VENDORED_MAPPED_FILES=(
   "python/pyspark/ml/_upstream/classification.py=python/pyspark/ml/classification.py"
   "python/pyspark/ml/_upstream/clustering.py=python/pyspark/ml/clustering.py"
+  "python/pyspark/ml/_upstream/fpm.py=python/pyspark/ml/fpm.py"
   "python/pyspark/ml/_upstream/regression.py=python/pyspark/ml/regression.py"
   # Spark's spatial reference system registry, which the Rust crate embeds (srs.rs) to map the
   # SRIDs of the spatial types to their CRS strings. Spark generates it from PROJ

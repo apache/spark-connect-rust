@@ -21,8 +21,8 @@ from _native_classes import native_class
 # The classes of each case set: (module of the native class, name, module of PySpark's).
 CLASSES = {
     "FPGrowth": [
-        ("pyspark.ml.connect.fpm", "FPGrowth", "pyspark.ml.fpm"),
-        ("pyspark.ml.connect.fpm", "FPGrowthModel", "pyspark.ml.fpm"),
+        ("pyspark.ml.fpm", "FPGrowth", "pyspark.ml.fpm"),
+        ("pyspark.ml.fpm", "FPGrowthModel", "pyspark.ml.fpm"),
     ],
     "PrefixSpan": [
         ("pyspark.ml.connect.fpm", "PrefixSpan", "pyspark.ml.fpm"),

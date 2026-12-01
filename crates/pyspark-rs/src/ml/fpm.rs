@@ -24,26 +24,33 @@ const PREFIX_SPAN_PARAMS: &[(&str, Kind)] = &[
 pub struct PyFPGrowth {
     inner: FPGrowth,
     unsendable: Vec<&'static str>,
+    own_defaults: params_api::OwnDefaults,
+    gc_ready: crate::gc::GcReady,
 }
-impl Native for PyFPGrowth {
-    type Core = FPGrowth;
-    fn inner(&self) -> &Self::Core {
-        &self.inner
-    }
-    fn core_params_mut(core: &mut Self::Core) -> &mut Params {
-        core.params_mut()
-    }
-    fn params(&self) -> &Params {
-        self.inner.params()
-    }
-    fn params_mut(&mut self) -> &mut Params {
-        self.inner.params_mut()
-    }
-    fn unsendable(&self) -> &[&'static str] {
-        &self.unsendable
-    }
-    fn unsendable_mut(&mut self) -> &mut Vec<&'static str> {
-        &mut self.unsendable
+
+native!(PyFPGrowth => FPGrowth { defaults: own_defaults });
+
+impl PyFPGrowth {
+    // The default factory returns the typed native model. Python overrides can return another
+    // model class or customize the parameters copied onto the result.
+    fn has_custom_model_hooks(slf: &Bound<'_, Self>) -> PyResult<bool> {
+        let Some(class) = object::public_class::<Self>(slf.py()) else {
+            return Ok(false);
+        };
+        if !slf.is_instance(&class)? {
+            return Ok(false);
+        }
+        for name in ["_create_model", "_copyValues"] {
+            let default = class.getattr(name)?;
+            let method = slf.getattr(name)?;
+            if !method
+                .getattr_opt("__func__")?
+                .is_some_and(|f| f.is(&default))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -63,10 +70,25 @@ native_pymethods! {
         let mut this = Self {
             inner: FPGrowth::new(),
             unsendable: Vec::new(),
+            own_defaults: Vec::new(),
+            gc_ready: crate::gc::GcReady::new(),
         };
         init_params(&mut this, "FPGrowth", &[], FPGROWTH_PARAMS, args, kwargs)?;
         Ok(this)
     }
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        params_api::visit_values(&self.own_defaults, &visit)
+    }
+
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.own_defaults.clear();
+        }
+    }
+
     #[pyo3(
         name = "setParams",
         signature = (*args, **kwargs),
@@ -119,11 +141,23 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<PyFPGrowthModel>>> {
+    ) -> PyResult<Fitted<Py<PyAny>>> {
         fit_with(slf, dataset, params, || {
+            if Self::has_custom_model_hooks(slf)? {
+                let py = slf.py();
+                let df = dataset_of(dataset, "fit")?;
+                let trained = run_estimator_fit(py, &mut snapshot(slf)?, &df)?;
+                let object = trained.ml_ref().expect("FPGrowth fits a cached model");
+                let reference = object::remote_model_ref(py, object.id())?;
+                let model = slf.call_method1("_create_model", (reference,))?;
+                // The custom wrapper now owns the server reference.
+                object.keep();
+                model.call_method1("_resetUid", (slf.getattr("uid")?,))?;
+                return Ok(slf.call_method1("_copyValues", (model,))?.unbind());
+            }
             fit_native_model(slf, dataset, |py, model, df| {
                 PyFPGrowthModel::fitted(py, model, df, object::SummaryDataset::None)
-            })
+            }).map(Py::into_any)
         })
     }
 
@@ -147,6 +181,8 @@ impl params_api::NativeInstance for PyFPGrowth {
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                gc_ready: crate::gc::GcReady::new(),
             },
         )
     }

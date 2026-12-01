@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Native Spark Connect frequent itemset and sequence mining."""
-from pyspark._pyspark import FPGrowth, FPGrowthModel, PrefixSpan
+from pyspark._pyspark import PrefixSpan
+from pyspark.ml.fpm import FPGrowth, FPGrowthModel
 
 __all__ = ["FPGrowth", "FPGrowthModel", "PrefixSpan"]
 

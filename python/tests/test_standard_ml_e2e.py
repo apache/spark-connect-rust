@@ -57,9 +57,11 @@ def native_operations_only(monkeypatch):
     def python_ml_request(*args, **kwargs):
         pytest.fail("Standard estimator_cls used a Python ML request builder")
 
-    monkeypatch.setattr(serialize, "serialize_ml_params", python_ml_request)
-    monkeypatch.setattr(proto.TransformerRelation, "plan", python_ml_request)
-    monkeypatch.setattr(SparkConnectClient, "execute_command", python_ml_request)
+    with monkeypatch.context() as guard:
+        guard.setattr(serialize, "serialize_ml_params", python_ml_request)
+        guard.setattr(proto.TransformerRelation, "plan", python_ml_request)
+        guard.setattr(SparkConnectClient, "execute_command", python_ml_request)
+        yield guard
 
 
 def test_fit_transform_fetch_and_persistence(frame, tmp_path, native_operations_only, estimator_cls):
@@ -1750,3 +1752,70 @@ def test_power_iteration_clustering_assignments_and_persistence(
     # Compare vertex groups independently of the cluster labels that Spark assigns.
     assert groups(unweighted) == [[0, 1, 2, 3, 4, 5]]
     assert groups(weighted) == groups(restored.assignClusters(graph)) == [[0, 1], [2, 3, 4, 5]]
+
+
+def test_fpgrowth_lazy_model_tables_and_persistence(
+    session, tmp_path, native_operations_only, monkeypatch,
+):
+    from _frequent_patterns import GOLDEN, assert_values, normalized
+    from pyspark.ml.connect.proto import AttributeRelation
+    from pyspark.ml.fpm import FPGrowth, FPGrowthModel
+    from pyspark.sql.types import StructType
+
+    def python_attribute_plan(*args):
+        pytest.fail("FPGrowth used the Python model attribute request builder")
+
+    monkeypatch.setattr(AttributeRelation, "plan", python_attribute_plan)
+    case = next(case for case in GOLDEN["fpgrowth"] if case["id"] == "strings")
+    estimator = FPGrowth(**case["values"])
+    model = estimator.fit(session.sql(case["sql"]))
+    assert type(model) is FPGrowthModel and model.uid == estimator.uid
+    est_path, model_path = str(tmp_path / "estimator"), str(tmp_path / "model")
+    estimator.save(est_path)
+    model.save(model_path)
+    restored_est = FPGrowth.load(est_path)
+    assert restored_est.uid == estimator.uid and restored_est.getItemsCol() == "basket"
+    restored = FPGrowthModel.load(model_path)
+    assert type(restored) is FPGrowthModel and restored.uid == model.uid
+    tables = {
+        "itemsets": restored.freqItemsets,
+        "rules": restored.associationRules,
+        "predictions": restored.transform(session.sql(case["held"])),
+    }
+    del restored, model
+    gc.collect()
+    for name, table in tables.items():
+        # Spark reads persisted itemsets from Parquet with nullable fields.
+        assert table.schema.simpleString() == StructType.fromJson(case[name]["schema"]).simpleString()
+        assert_values(normalized(table, name), case[name]["rows"])
+
+
+def test_fpgrowth_subclass_creates_its_model_after_native_fit(session, native_operations_only):
+    from pyspark.ml.fpm import FPGrowth, FPGrowthModel
+
+    class BasketModel(FPGrowthModel):
+        pass
+
+    class BasketMiner(FPGrowth):
+        def _create_model(self, remote_model):
+            return BasketModel(remote_model)
+
+        def _copyValues(self, to, extra=None):
+            return super()._copyValues(to, extra).setPredictionCol("recommended")
+
+    miner = BasketMiner(itemsCol="basket", minSupport=0.2)
+    baskets = session.sql("SELECT array(1, 2) AS basket UNION ALL SELECT array(2, 3) AS basket")
+    model = miner.fit(baskets)
+    assert type(model) is BasketModel and model.uid == miner.uid
+    assert model.getItemsCol() == "basket" and model.getPredictionCol() == "recommended"
+    result = model.freqItemsets
+    predictions = model.transform(baskets)
+    del model
+    gc.collect()
+    assert result.count() == 5
+    assert predictions.select("recommended").count() == 2
+
+    # The last plan releases the custom factory's PySpark RemoteModelRef via the Python client.
+    native_operations_only.undo()
+    del predictions, result
+    gc.collect()
