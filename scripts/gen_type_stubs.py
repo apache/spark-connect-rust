@@ -1451,11 +1451,11 @@ def _drop(module: str, stmts: list[ast.stmt], sites: list[ImportSite]) -> list[a
 def transform(
     pyspark_src: Path,
     module: str,
-    natives: tuple[str, list[str]] | None = None,
+    natives: tuple[str, list[str], list[str]] | None = None,
     docs: Docs | None = None,
 ) -> Stub:
     """The stub statements of PySpark's module `module`, of PySpark's docstrings `docs`, and its
-    extra: of the native classes `natives`, (PySpark's module of their classes, their names),
+    extra: of the native classes `natives` (the standard module, stage names and standard aliases)
     that the drop-in's module has instead of PySpark's classes of those names, if any."""
     relative = source_path(pyspark_src, module)
     text = (pyspark_src / relative).read_text()
@@ -1502,7 +1502,7 @@ def transform(
 
 
 def _with_natives(
-    pyspark_src: Path, module: str, stmts: list[ast.stmt], official: str, names, docs=None
+    pyspark_src: Path, module: str, stmts: list[ast.stmt], official: str, names, aliases, docs=None
 ):
     """`stmts` of PySpark's module `module` with the native classes `names` of the drop-in's
     module, the public classes of PySpark's classes of the module `official`: the statements that
@@ -1525,7 +1525,8 @@ def _with_natives(
     kept.insert(first, all_names)
     tree = ast.parse((pyspark_src / source_path(pyspark_src, official)).read_text())
     source = f"import {official} as {_PUBLISHED}\n" + "\n".join(
-        public_classes(official, tree, names, docs)
+        [f"from {official} import {name} as {name}" for name in aliases]
+        + public_classes(official, tree, [name for name in names if name not in aliases], docs)
     )
     comment = (
         f"The native classes that the drop-in sets in the module, over PySpark's classes of their\n"
@@ -2381,12 +2382,19 @@ def generate(root: Path, pyspark_src: str, log=print) -> dict[Path, str]:
     check_identity_decorators(src)
     tag = tracked_tag(root)
     docs = Docs(src)
-    natives: dict[str, tuple[str, list[str]]] = {}
+    natives: dict[str, tuple[str, list[str], list[str]]] = {}
     ml_stubs: dict[str, tuple[Path, str]] = {}
     if ML_CONNECT_PACKAGE is not None:
         path, text, stages = ml_connect_package(root, tag, docs)
         ml_stubs[ML_CONNECT_PACKAGE] = (path, text)
-        natives[ML_CONNECT_FEATURE] = (ML_FEATURE, stages)
+        _, feature = _dropin_source(root, ML_FEATURE)
+        aliases = [
+            name
+            for stmt in feature.body
+            if isinstance(stmt, ast.Assign) and bound_names(stmt) == {"_NATIVE_FEATURES"}
+            for name in _literal_names(stmt.value, ML_FEATURE)
+        ]
+        natives[ML_CONNECT_FEATURE] = (ML_FEATURE, stages, aliases)
         for module in ML_CONNECT_MODULES:
             ml_stubs[module] = ml_connect_module(root, src, module, tag, docs)
     stubs = {module: transform(src, module, natives.get(module), docs) for module in STUB_MODULES}

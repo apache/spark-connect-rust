@@ -1915,3 +1915,60 @@ def test_standard_evaluator_executes_overrides_and_persistence_in_rust(
     assert type(restored) is cls and restored.uid == evaluator.uid
     assert restored.isLargerBetter() is case["larger"]
     assert restored.evaluate(frame) == pytest.approx(case["value"])
+
+
+def test_standard_vector_stages_transform_and_persist_in_rust(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import VectorAssembler, VectorSizeHint, VectorSlicer
+
+    frame = session.createDataFrame([
+        (0, Vectors.dense([2.0, 3.0]), 5.0),
+        (1, Vectors.sparse(2, {0: 7.0}), 11.0),
+        (2, Vectors.dense([13.0]), 17.0),
+    ], ["id", "raw", "extra"])
+    stages = [
+        VectorSizeHint(inputCol="raw", size=2, handleInvalid="skip"),
+        VectorAssembler(inputCols=["raw", "extra"], outputCol="features"),
+        VectorSlicer(inputCol="features", outputCol="selected", indices=[1], names=["extra"]),
+    ]
+    for stage in stages:
+        path = str(tmp_path / type(stage).__name__)
+        stage.save(path)
+        restored = type(stage).load(path)
+        assert type(restored) is type(stage) and restored.uid == stage.uid
+        frame = restored.transform(frame)
+
+    rows = frame.orderBy("id").select("id", "selected").collect()
+    assert [(row.id, list(row.selected)) for row in rows] == [(0, [3.0, 5.0]), (1, [0.0, 11.0])]
+    attrs = frame.schema["selected"].metadata["ml_attr"]
+    assert attrs["num_attrs"] == 2
+    assert [attr["name"] for attr in attrs["attrs"]["numeric"]] == ["raw_1", "extra"]
+    slicer = stages[-1]
+    alternate = slicer.transform(frame, {slicer.outputCol: "other", slicer.names: ["raw_0"]})
+    assert list(alternate.orderBy("id").first().other) == [3.0, 2.0]
+    assert slicer.getOutputCol() == "selected" and slicer.getNames() == ["extra"]
+
+
+def test_vector_transformer_uses_subclass_jvm_class(session, tmp_path, native_operations_only):
+    import json
+
+    from pyspark.ml.feature import VectorAssembler
+
+    class CustomAssembler(VectorAssembler):
+        pass
+
+    stage = CustomAssembler(inputCols=["id"], outputCol="features")
+    frame = session.range(1)
+    original = stage.transform(frame)
+    writer = stage.write()
+    stage._java_obj = "org.apache.spark.ml.feature.FeatureHasher"
+    assert original.first().features.size == 1
+    assert stage.transform(frame).first().features.size == 1 << 18
+    writer.save(str(tmp_path / "stage"))
+    metadata = next((tmp_path / "stage" / "metadata").glob("part-*"))
+    assert json.loads(metadata.read_text())["class"] == stage._java_obj
+
+    stage._java_obj = None
+    with pytest.raises(AssertionError):
+        stage.transform(frame)
+    with pytest.raises(AssertionError):
+        writer.save(str(tmp_path / "invalid"))

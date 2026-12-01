@@ -92,6 +92,9 @@ class ArrayAssembler(Transformer, HasInputCols, HasOutputCol, HasFeatureSizes, H
 # names: the public classes of PySpark's classes of pyspark.ml.feature (see
 # pyspark.ml._native_classes.publish).
 import pyspark.ml.feature as _pysparks
+from pyspark.ml.feature import VectorAssembler as VectorAssembler
+from pyspark.ml.feature import VectorSizeHint as VectorSizeHint
+from pyspark.ml.feature import VectorSlicer as VectorSlicer
 class Binarizer(_pysparks.Binarizer):
     """Binarize a column of continuous features given a threshold. Since 3.0.0,
     :py:class:`Binarize` can map multiple columns at once by setting the :py:attr:`inputCols`
@@ -1827,50 +1830,6 @@ class VarianceThresholdSelectorModel(_pysparks.VarianceThresholdSelectorModel):
 
     .. versionadded:: 3.1.0
     """
-class VectorAssembler(_pysparks.VectorAssembler):
-    """A feature transformer that merges multiple columns into a vector column.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame([(1, 0, 3)], ["a", "b", "c"])
-    >>> vecAssembler = VectorAssembler(outputCol="features")
-    >>> vecAssembler.setInputCols(["a", "b", "c"])
-    VectorAssembler...
-    >>> vecAssembler.transform(df).head().features
-    DenseVector([1.0, 0.0, 3.0])
-    >>> vecAssembler.setParams(outputCol="freqs").transform(df).head().freqs
-    DenseVector([1.0, 0.0, 3.0])
-    >>> params = {vecAssembler.inputCols: ["b", "a"], vecAssembler.outputCol: "vector"}
-    >>> vecAssembler.transform(df, params).head().vector
-    DenseVector([0.0, 1.0])
-    >>> vectorAssemblerPath = temp_path + "/vector-assembler"
-    >>> vecAssembler.save(vectorAssemblerPath)
-    >>> loadedAssembler = VectorAssembler.load(vectorAssemblerPath)
-    >>> loadedAssembler.transform(df).head().freqs == vecAssembler.transform(df).head().freqs
-    True
-    >>> dfWithNullsAndNaNs = spark.createDataFrame(
-    ...    [(1.0, 2.0, None), (3.0, float("nan"), 4.0), (5.0, 6.0, 7.0)], ["a", "b", "c"])
-    >>> vecAssembler2 = VectorAssembler(inputCols=["a", "b", "c"], outputCol="features",
-    ...    handleInvalid="keep")
-    >>> vecAssembler2.transform(dfWithNullsAndNaNs).show()
-    +---+---+----+-------------+
-    |  a|  b|   c|     features|
-    +---+---+----+-------------+
-    |1.0|2.0|NULL|[1.0,2.0,NaN]|
-    |3.0|NaN| 4.0|[3.0,NaN,4.0]|
-    |5.0|6.0| 7.0|[5.0,6.0,7.0]|
-    +---+---+----+-------------+
-    ...
-    >>> vecAssembler2.setParams(handleInvalid="skip").transform(dfWithNullsAndNaNs).show()
-    +---+---+---+-------------+
-    |  a|  b|  c|     features|
-    +---+---+---+-------------+
-    |5.0|6.0|7.0|[5.0,6.0,7.0]|
-    +---+---+---+-------------+
-    ...
-    """
 class VectorIndexer(_pysparks.VectorIndexer):
     """Class for indexing categorical feature columns in a dataset of `Vector`.
 
@@ -1971,74 +1930,6 @@ class VectorIndexerModel(_pysparks.VectorIndexerModel):
     This maintains vector sparsity.
 
     .. versionadded:: 1.4.0
-    """
-class VectorSizeHint(_pysparks.VectorSizeHint):
-    """A feature transformer that adds size information to the metadata of a vector column.
-    VectorAssembler needs size information for its input columns and cannot be used on streaming
-    dataframes without this metadata.
-
-    .. versionadded:: 2.3.0
-
-    Notes
-    -----
-    VectorSizeHint modifies `inputCol` to include size metadata and does not have an outputCol.
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> from pyspark.ml import Pipeline, PipelineModel
-    >>> data = [(Vectors.dense([1., 2., 3.]), 4.)]
-    >>> df = spark.createDataFrame(data, ["vector", "float"])
-    >>>
-    >>> sizeHint = VectorSizeHint(inputCol="vector", size=3, handleInvalid="skip")
-    >>> vecAssembler = VectorAssembler(inputCols=["vector", "float"], outputCol="assembled")
-    >>> pipeline = Pipeline(stages=[sizeHint, vecAssembler])
-    >>>
-    >>> pipelineModel = pipeline.fit(df)
-    >>> pipelineModel.transform(df).head().assembled
-    DenseVector([1.0, 2.0, 3.0, 4.0])
-    >>> vectorSizeHintPath = temp_path + "/vector-size-hint-pipeline"
-    >>> pipelineModel.save(vectorSizeHintPath)
-    >>> loadedPipeline = PipelineModel.load(vectorSizeHintPath)
-    >>> loaded = loadedPipeline.transform(df).head().assembled
-    >>> expected = pipelineModel.transform(df).head().assembled
-    >>> loaded == expected
-    True
-    """
-class VectorSlicer(_pysparks.VectorSlicer):
-    """This class takes a feature vector and outputs a new feature vector with a subarray
-    of the original features.
-
-    The subset of features can be specified with either indices (`setIndices()`)
-    or names (`setNames()`).  At least one feature must be selected. Duplicate features
-    are not allowed, so there can be no overlap between selected indices and names.
-
-    The output vector will order features with the selected indices first (in the order given),
-    followed by the selected names (in the order given).
-
-    .. versionadded:: 1.6.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([
-    ...     (Vectors.dense([-2.0, 2.3, 0.0, 0.0, 1.0]),),
-    ...     (Vectors.dense([0.0, 0.0, 0.0, 0.0, 0.0]),),
-    ...     (Vectors.dense([0.6, -1.1, -3.0, 4.5, 3.3]),)], ["features"])
-    >>> vs = VectorSlicer(outputCol="sliced", indices=[1, 4])
-    >>> vs.setInputCol("features")
-    VectorSlicer...
-    >>> vs.transform(df).head().sliced
-    DenseVector([2.3, 1.0])
-    >>> vectorSlicerPath = temp_path + "/vector-slicer"
-    >>> vs.save(vectorSlicerPath)
-    >>> loadedVs = VectorSlicer.load(vectorSlicerPath)
-    >>> loadedVs.getIndices() == vs.getIndices()
-    True
-    >>> loadedVs.getNames() == vs.getNames()
-    True
-    >>> loadedVs.transform(df).take(1) == vs.transform(df).take(1)
-    True
     """
 class Word2Vec(_pysparks.Word2Vec):
     """Word2Vec trains a model of `Map(String, Vector)`, i.e. transforms a word into a code for further

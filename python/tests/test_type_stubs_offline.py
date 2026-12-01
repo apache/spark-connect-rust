@@ -409,6 +409,8 @@ def user_mypy(tmp_path_factory):
         "    return model",
     ]
     ml_aliases += [
+        "import pyspark.ml.feature as feature",
+        "import pyspark.ml.connect.feature as native_feature",
         "import pyspark.ml.evaluation as evaluation",
         "import pyspark.ml.connect.evaluation as native_evaluation",
         "def score(evaluator: evaluation.Evaluator, df: DataFrame) -> float:",
@@ -422,6 +424,13 @@ def user_mypy(tmp_path_factory):
             f"def to_native_{name}(value: evaluation.{name}) -> native_evaluation.{name}:",
             "    return value",
             f"def to_standard_{name}(value: native_evaluation.{name}) -> evaluation.{name}:",
+            "    return value",
+        ]
+    for name in ("VectorAssembler", "VectorSizeHint", "VectorSlicer"):
+        ml_aliases += [
+            f"def to_native_{name}(value: feature.{name}) -> native_feature.{name}:",
+            "    return value",
+            f"def to_standard_{name}(value: native_feature.{name}) -> feature.{name}:",
             "    return value",
         ]
     (app / "probe_ml_aliases.py").write_text("\n".join(ml_aliases) + "\n")
@@ -774,6 +783,8 @@ def test_the_ml_connect_stubs_declare_the_public_classes_of_the_native_ones():
                     source = importlib.import_module(statement.module)
                     assert public is getattr(source, alias.name)
                     checked.append(f"{name}.{alias.asname or alias.name}")
+                    if name == "pyspark.ml.connect.feature":
+                        stages.add(alias.name)
         for cls in (s for s in tree.body if isinstance(s, ast.ClassDef)):
             bases = [ast.unparse(b) for b in cls.bases]
             if not bases or not bases[-1].startswith("_pysparks."):
@@ -1024,7 +1035,9 @@ def test_the_stubs_have_the_docstrings_of_pysparks_objects():
                     samples[key] = doc
         digests[module] = capture.digest(pairs)
     assert samples == golden["samples"]
-    assert samples["pyspark.ml.connect.feature:VectorAssembler"].startswith(
+    from pyspark.ml.connect.feature import VectorAssembler
+
+    assert VectorAssembler.__doc__.lstrip().startswith(
         "A feature transformer that merges multiple columns into a vector column."
     )
     # A stub of other docstrings than PySpark's, or of other declarations: regenerate the golden

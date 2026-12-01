@@ -1815,6 +1815,23 @@ pub(super) fn sent_params(
     Ok(sent)
 }
 
+/// PySpark uses the JVM class stored on the Python wrapper, including one set by a subclass.
+pub(super) fn apply_python_class<T: PyClass>(
+    slf: &Bound<'_, T>,
+    operator: &mut spark_connect::ml::MlOperator,
+) -> PyResult<()> {
+    if let Some(class) = object::public_class::<T>(slf.py()) {
+        if slf.as_any().is_instance(&class)? {
+            let value = slf.as_any().getattr("_java_obj")?;
+            operator.name = value
+                .cast::<PyString>()
+                .map_err(|_| pyo3::exceptions::PyAssertionError::new_err(()))?
+                .extract()?;
+        }
+    }
+    Ok(())
+}
+
 /// The writer of the operator `slf` of the JVM class `jvm` and type `op_type`, as
 /// `RemoteMLWriter` writes an estimator, transformer or evaluator: of its uid and of the params
 /// that PySpark's `serialize_ml_params` sends of it (see [`sent_params`], of its `_paramMap`),
@@ -1841,8 +1858,11 @@ pub(super) fn operator_writer<T: Native + PyClass<Frozen = False>>(
     };
     let map = param_map_items(slf.as_any())?;
     let mut operator = spark_connect::ml::MlOperator::with_uid(jvm, &uid, op_type);
-    let class = if op_type == spark_connect::ml::OperatorType::Evaluator {
-        super::evaluation::apply_python_class(slf, &mut operator)
+    let class = if matches!(
+        op_type,
+        spark_connect::ml::OperatorType::Transformer | spark_connect::ml::OperatorType::Evaluator
+    ) {
+        apply_python_class(slf, &mut operator)
     } else {
         Ok(())
     };
