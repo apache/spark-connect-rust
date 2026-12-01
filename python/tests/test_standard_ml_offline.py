@@ -1099,12 +1099,15 @@ from pyspark import _pyspark
 from pyspark.ml import feature
 from pyspark.ml import connect
 assert pickle.loads(pickle.dumps(feature.invoke_helper_attr)) is feature.invoke_helper_attr
-for name in ("Binarizer", "Bucketizer", "CountVectorizer", "CountVectorizerModel", "DCT",
+for name in ("Binarizer", "Bucketizer", "ChiSqSelector", "ChiSqSelectorModel",
+             "CountVectorizer", "CountVectorizerModel", "DCT",
              "ElementwiseProduct", "HashingTF", "IDF", "IDFModel", "IndexToString", "Interaction",
              "MaxAbsScaler", "MaxAbsScalerModel", "MinMaxScaler", "MinMaxScalerModel",
              "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PolynomialExpansion",
              "QuantileDiscretizer", "RegexTokenizer", "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
              "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
+             "UnivariateFeatureSelector", "UnivariateFeatureSelectorModel",
+             "VarianceThresholdSelector", "VarianceThresholdSelectorModel",
              "VectorAssembler", "VectorSizeHint", "VectorSlicer"):
     cls = getattr(feature, name)
     assert cls is getattr(connect, name) is getattr(connect.feature, name)
@@ -1117,6 +1120,9 @@ for name in ("Binarizer", "Bucketizer", "CountVectorizer", "CountVectorizerModel
 @pytest.mark.parametrize("name,param,first,second", [
     ("Binarizer", "thresholds", [0.5], [-1.0, 1.0]),
     ("Bucketizer", "splitsArray", [[0, 1, 2]], [[-1, 0, 1], [0, 2, 4]]),
+    ("ChiSqSelector", "numTopFeatures", 2, 1),
+    ("UnivariateFeatureSelector", "selectionMode", "percentile", "fpr"),
+    ("VarianceThresholdSelector", "varianceThreshold", 1.0, 0.5),
     ("QuantileDiscretizer", "numBucketsArray", [2], [2, 3]),
     ("DCT", "inverse", True, False),
     ("Interaction", "inputCols", ["x", "y"], ["v", "category"]),
@@ -1190,14 +1196,19 @@ def test_vector_transformer_dispatches_to_subclass_on_parameter_copy():
 
 
 @pytest.mark.parametrize("name", [
-    "CountVectorizerModel", "IDFModel", "MaxAbsScalerModel", "MinMaxScalerModel",
+    "ChiSqSelectorModel", "CountVectorizerModel", "IDFModel", "MaxAbsScalerModel", "MinMaxScalerModel",
     "OneHotEncoderModel", "RobustScalerModel", "StandardScalerModel", "StringIndexerModel",
+    "UnivariateFeatureSelectorModel", "VarianceThresholdSelectorModel",
 ])
 def test_feature_model_parameters_sync_without_fitting(name):
     from pyspark.ml import feature
 
     cls = getattr(feature, name)
-    model = cls().setInputCol("input").setOutputCol("result")
+    model = cls().setOutputCol("result")
+    if model.hasParam("featuresCol"):
+        model.setFeaturesCol("input")
+    else:
+        model.setInputCol("input")
     copied = model.copy({model.outputCol: "alternate"})
     assert copied.getOutputCol() == "alternate" and model.getOutputCol() == "result"
     for stage in (model, copied, pickle.loads(pickle.dumps(copied))):

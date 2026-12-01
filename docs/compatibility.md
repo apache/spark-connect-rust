@@ -5337,6 +5337,11 @@ use Rust for transformation and persistence. `ElementwiseProduct` accepts dense
 and sparse scaling vectors. `Interaction` uses the input column metadata to
 encode nominal features and name the output vector attributes.
 
+Standard `ChiSqSelector`, `UnivariateFeatureSelector`, and
+`VarianceThresholdSelector` use Rust for fitting and persistence. Their fitted
+models expose the learned feature indices through `selectedFeatures` and
+transform vectors using those indices.
+
 | Area | Stages |
 | --- | --- |
 | Text and categorical features | CountVectorizer, HashingTF, IDF, Word2Vec, Tokenizer, RegexTokenizer, NGram, StopWordsRemover, StringIndexer, IndexToString, OneHotEncoder, TargetEncoder, FeatureHasher |
