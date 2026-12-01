@@ -2242,8 +2242,8 @@ client:
 ## pyspark.ml
 
 The DataFrame-based `pyspark.ml` API follows Apache Spark v4.3.0. The standard
-classification and regression estimators, all five clustering algorithms, and both
-frequent-pattern algorithms delegate ML operations to the Rust API.
+classification and regression estimators, all five clustering algorithms, both
+frequent-pattern algorithms, and ALS delegate ML operations to the Rust API.
 Operations implemented by the vendored Python ML code build their `spark.connect` messages with
 `pyspark.sql.connect.proto`, which is the drop-in's own protobuf runtime in Rust
 (`pyspark.sql.connect.proto._rust`) in place of the generated modules of Apache Spark, whether or
@@ -5427,8 +5427,9 @@ predictions, model setters, sequence-length limits, invalid data, and model life
 
 ## Native ALS recommendation
 
-`ml::ALS` / `ml::ALSModel` in Rust and `pyspark.ml.connect.recommendation.ALS` /
-`ALSModel` in the Rust-backed Python package run Spark's standard ALS over Connect.
+The standard Python classes `pyspark.ml.recommendation.ALS` and `ALSModel` delegate
+fit, transform, model access, recommendations and persistence to Rust. Setting Python
+parameters updates native state immediately. The compatibility import exposes the same classes.
 The estimator exposes all 18 parameters, including explicit/implicit feedback,
 nonnegative factors, regularization, block counts, storage levels and seed.
 Python mirrors the 17 official constructor keywords; use `setPredictionCol` for

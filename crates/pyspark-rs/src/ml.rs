@@ -48,8 +48,6 @@ pub use evaluation::{
 pub(crate) mod feature;
 pub(crate) mod feature_api;
 
-pub(crate) mod recommendation;
-
 use crate::dataframe::PyDataFrame;
 use crate::errors::ResultExt;
 use crate::interrupt::interruptible;
@@ -305,6 +303,7 @@ macro_rules! native {
 }
 
 pub(crate) mod fpm;
+pub(crate) mod recommendation;
 
 /// Set the param `name` of `target` to `value`.
 fn apply<T: Native>(target: &mut T, name: &'static str, value: Converted) {
@@ -671,6 +670,60 @@ where
     params_api::copy_defaults(py, defaults, &mut model)?;
     // The object of the model's class, as `Fitted` returns it.
     object::ModelObject::into_object(model, py)
+}
+
+/// Fit an estimator whose Python subclass can override the model factory or parameter copying.
+/// The standard factory produces a typed native model. A custom factory takes ownership of the
+/// fitted reference after it has successfully constructed its Python model.
+fn fit_with_model_factory<T, M>(
+    slf: &Bound<'_, T>,
+    dataset: &Bound<'_, PyAny>,
+    params: Option<&Bound<'_, PyAny>>,
+    make_model: impl FnOnce(Python<'_>, Box<dyn Model>, &DataFrame) -> PyResult<M>,
+) -> PyResult<Fitted<Py<PyAny>>>
+where
+    T: Native + PyClass<Frozen = False>,
+    T::Core: Estimator,
+    M: params_api::ParamsHolder + pyo3::PyTypeInfo + object::ModelObject,
+{
+    fit_with(slf, dataset, params, || {
+        if !has_custom_model_hooks(slf)? {
+            return fit_native_model(slf, dataset, make_model).map(Py::into_any);
+        }
+        let py = slf.py();
+        let df = dataset_of(dataset, "fit")?;
+        let trained = run_estimator_fit(py, &mut snapshot(slf)?, &df)?;
+        let object = trained.ml_ref().ok_or_else(|| {
+            pyo3::exceptions::PyRuntimeError::new_err("The fitted model has no server reference")
+        })?;
+        let reference = object::remote_model_ref(py, object.id())?;
+        let slf = slf.as_any();
+        let model = slf.call_method1("_create_model", (reference,))?;
+        object.keep();
+        model.call_method1("_resetUid", (slf.getattr("uid")?,))?;
+        Ok(slf.call_method1("_copyValues", (model,))?.unbind())
+    })
+}
+
+fn has_custom_model_hooks<T: PyClass>(slf: &Bound<'_, T>) -> PyResult<bool> {
+    let Some(class) = object::public_class::<T>(slf.py()) else {
+        return Ok(false);
+    };
+    let slf = slf.as_any();
+    if !slf.is_instance(&class)? {
+        return Ok(false);
+    }
+    for name in ["_create_model", "_copyValues"] {
+        let default = class.getattr(name)?;
+        let method = slf.getattr(name)?;
+        if !method
+            .getattr_opt("__func__")?
+            .is_some_and(|f| f.is(&default))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Run a fit on the Rust estimator while retaining any resources used by the input plan.

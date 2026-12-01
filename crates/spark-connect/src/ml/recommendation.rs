@@ -114,50 +114,11 @@ impl ALSModel {
             cached,
         })
     }
-    fn fetch(
-        &self,
-        method: &str,
-        args: Vec<proto::fetch::method::Args>,
-        input: Option<&DataFrame>,
-    ) -> spark_connect_core::error::Result<DataFrame> {
-        let relation = proto::Relation {
-            rel_type: Some(proto::relation::RelType::MlRelation(Box::new(
-                proto::MlRelation {
-                    ml_type: Some(proto::ml_relation::MlType::Fetch(proto::Fetch {
-                        obj_ref: Some(self.cached.0.model_ref.clone()),
-                        methods: vec![proto::fetch::Method {
-                            method: method.into(),
-                            args,
-                        }],
-                    })),
-                    ..Default::default()
-                },
-            ))),
-            ..Default::default()
-        };
-        if let Some(df) = input {
-            Ok(DataFrame::new(
-                self.cached.0.session.clone(),
-                LogicalPlan::MlTransform {
-                    ml_relation: Box::new(relation),
-                    input: df.plan.clone(),
-                    owner: Some(RelationOwner(self.cached.0.clone())),
-                    input_at: crate::plan::MlInputAt::Nowhere,
-                },
-            ))
-        } else {
-            DataFrame::from_relation(
-                self.cached.0.session.clone(),
-                relation,
-                Some(self.cached.0.clone()),
-            )
-        }
-    }
     pub fn user_factors(&self) -> spark_connect_core::error::Result<DataFrame> {
-        self.fetch("userFactors", Vec::new(), None)
+        attribute_relation(&MlTarget::object(&self.cached), "userFactors", vec![])
     }
     pub fn item_factors(&self) -> spark_connect_core::error::Result<DataFrame> {
-        self.fetch("itemFactors", Vec::new(), None)
+        attribute_relation(&MlTarget::object(&self.cached), "itemFactors", vec![])
     }
     /// Binding seam that preserves the literal type of Python recommendation-count arguments.
     #[doc(hidden)]
@@ -167,7 +128,6 @@ impl ALSModel {
         subset: Option<&DataFrame>,
         count: proto::expression::Literal,
     ) -> spark_connect_core::error::Result<DataFrame> {
-        use proto::fetch::method::args::ArgsType;
         let mut args = Vec::new();
         if let Some(df) = subset {
             if df.session.session_id() != self.cached.0.session.session_id() {
@@ -175,20 +135,16 @@ impl ALSModel {
                     "A fitted ML model must recommend data from its fitting session",
                 ));
             }
-            args.push(proto::fetch::method::Args {
-                args_type: Some(ArgsType::Input(df.relation()?)),
-            });
+            args.push(FetchArg::Input(df.clone()));
         }
-        args.push(proto::fetch::method::Args {
-            args_type: Some(ArgsType::Param(count)),
-        });
+        args.push(FetchArg::Literal(count));
         let method = match (users, subset.is_some()) {
             (true, false) => "recommendForAllUsers",
             (false, false) => "recommendForAllItems",
             (true, true) => "recommendForUserSubset",
             (false, true) => "recommendForItemSubset",
         };
-        self.fetch(method, args, subset)
+        attribute_relation(&MlTarget::object(&self.cached), method, args)
     }
     pub fn recommend_for_all_users(
         &self,

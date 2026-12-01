@@ -28,28 +28,10 @@ const ALS_PARAMS: &[(&str, Kind)] = &[
 pub struct PyALS {
     inner: ALS,
     unsendable: Vec<&'static str>,
+    own_defaults: params_api::OwnDefaults,
+    gc_ready: crate::gc::GcReady,
 }
-impl Native for PyALS {
-    type Core = ALS;
-    fn inner(&self) -> &Self::Core {
-        &self.inner
-    }
-    fn core_params_mut(core: &mut Self::Core) -> &mut Params {
-        core.params_mut()
-    }
-    fn params(&self) -> &Params {
-        self.inner.params()
-    }
-    fn params_mut(&mut self) -> &mut Params {
-        self.inner.params_mut()
-    }
-    fn unsendable(&self) -> &[&'static str] {
-        &self.unsendable
-    }
-    fn unsendable_mut(&mut self) -> &mut Vec<&'static str> {
-        &mut self.unsendable
-    }
-}
+native!(PyALS => ALS { defaults: own_defaults });
 
 native_pymethods! {
     PyALS;
@@ -96,10 +78,25 @@ native_pymethods! {
         let mut this = Self {
             inner: ALS::new(),
             unsendable: Vec::new(),
+            own_defaults: Vec::new(),
+            gc_ready: crate::gc::GcReady::new(),
         };
         init_params(&mut this, "ALS", &[], ALS_PARAMS, args, kwargs)?;
         Ok(this)
     }
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        params_api::visit_values(&self.own_defaults, &visit)
+    }
+
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.own_defaults.clear();
+        }
+    }
+
     #[pyo3(
         name = "setParams",
         signature = (*args, **kwargs),
@@ -258,11 +255,9 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<PyALSModel>>> {
-        fit_with(slf, dataset, params, || {
-            fit_native_model(slf, dataset, |py, model, df| {
-                PyALSModel::fitted(py, model, df, object::SummaryDataset::None)
-            })
+    ) -> PyResult<Fitted<Py<PyAny>>> {
+        fit_with_model_factory(slf, dataset, params, |py, model, df| {
+            PyALSModel::fitted(py, model, df, object::SummaryDataset::None)
         })
     }
 
@@ -286,6 +281,8 @@ impl params_api::NativeInstance for PyALS {
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                gc_ready: crate::gc::GcReady::new(),
             },
         )
     }

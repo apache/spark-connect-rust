@@ -42,6 +42,7 @@ from pyspark.ml.clustering import (
     PowerIterationClustering,
 )
 from pyspark.ml.fpm import FPGrowth, FPGrowthModel, PrefixSpan
+from pyspark.ml.recommendation import ALS, ALSModel
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
     AFTSurvivalRegressionModel,
@@ -292,7 +293,8 @@ def test_partial_mutation_keeps_native_state_and_original_conversion_error(estim
         GeneralizedLinearRegression, GeneralizedLinearRegressionModel,
         AFTSurvivalRegression, AFTSurvivalRegressionModel,
         FMRegressor, FMRegressionModel, FMClassifier, FMClassificationModel,
-        IsotonicRegression, IsotonicRegressionModel, FPGrowth, FPGrowthModel, KMeans, KMeansModel,
+        IsotonicRegression, IsotonicRegressionModel, FPGrowth, FPGrowthModel, ALS, ALSModel,
+        KMeans, KMeansModel,
         BisectingKMeans, BisectingKMeansModel, GaussianMixture, GaussianMixtureModel,
         DecisionTreeRegressor, DecisionTreeRegressionModel,
         DecisionTreeClassifier, DecisionTreeClassificationModel,
@@ -357,15 +359,15 @@ def test_subclass_setters_and_fit_overrides_observe_current_native_params(estima
 
 
 def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.recommendation import ALS
+    from pyspark.ml.connect.evaluation import RegressionEvaluator
 
-    estimator = ALS()
-    previous = _pyspark._ml_params(estimator)
-    estimator.setRank(3)
-    assert estimator.getRank() == 3
-    assert _pyspark._ml_params(estimator) == previous
-    estimator.write()
-    _assert_native_params_match(estimator)
+    evaluator = RegressionEvaluator()
+    previous = _pyspark._ml_params(evaluator)
+    evaluator.setMetricName("mae")
+    assert evaluator.getMetricName() == "mae"
+    assert _pyspark._ml_params(evaluator) == previous
+    evaluator.write()
+    _assert_native_params_match(evaluator)
 
 
 def test_direct_dictionary_mutations_still_sync_before_native_operations(estimator_cls):
@@ -521,6 +523,43 @@ assert not any(hasattr(fpm.PrefixSpan, name) for name in ("fit", "transform", "r
 writer = pickle.loads(pickle.dumps(fpm.FPGrowth(itemsCol="basket").write()))
 assert writer.overwrite().shouldOverwrite and writer._instance.getItemsCol() == "basket"
 """)
+
+
+@pytest.mark.parametrize("first", ["pyspark.ml.recommendation", "pyspark.ml.connect.recommendation"])
+def test_als_imports_without_optional_dependencies(first):
+    from _standard_ml_cases import without_optional_dependencies
+
+    without_optional_dependencies(f"""
+import importlib
+import pickle
+from pyspark import _pyspark
+importlib.import_module({first!r})
+from pyspark.ml import recommendation
+from pyspark.ml.connect import recommendation as compat
+for cls in (recommendation.ALS, recommendation.ALSModel):
+    assert cls is getattr(compat, cls.__name__)
+    assert issubclass(cls, getattr(_pyspark, cls.__name__))
+    assert cls.__module__ == recommendation.__name__
+    assert pickle.loads(pickle.dumps(cls)) is cls
+    assert pickle.loads(pickle.dumps(cls.read()))._clazz is cls
+""")
+
+
+def test_als_block_counts_seed_and_parameter_overrides_sync_eagerly():
+    class RecordingALS(ALS):
+        def _fit(self, dataset):
+            _assert_native_params_match(self)
+            return self.getNumUserBlocks(), self.getNumItemBlocks()
+
+    als = RecordingALS(rank=2)
+    assert als.getSeed() == hash("RecordingALS") and not als.isSet(als.seed)
+    als._setDefault(seed=11)
+    assert als.setNumBlocks(3) is als
+    _assert_native_params_match(als)
+    assert als.fit(object(), {als.numItemBlocks: 4}) == (3, 4)
+    assert als.getNumItemBlocks() == 3 and als.getSeed() == 11
+    model = ALSModel().setUserCol("u").setItemCol("i").setColdStartStrategy("drop")
+    _assert_native_params_match(model)
 
 
 def test_prefixspan_syncs_explicit_and_default_parameters_on_copies():

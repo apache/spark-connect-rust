@@ -13,11 +13,10 @@ REFERENCE = os.environ.get("ALS_REFERENCE") == "1"
 
 
 def algorithm(name):
-    if REFERENCE:
-        from pyspark.ml import recommendation
-    else:
+    from pyspark.ml import recommendation
+
+    if not REFERENCE:
         from pyspark import _pyspark
-        from pyspark.ml.connect import recommendation
 
         assert issubclass(getattr(recommendation, name), getattr(_pyspark, name))
     return getattr(recommendation, name)

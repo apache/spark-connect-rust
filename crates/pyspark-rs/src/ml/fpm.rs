@@ -30,30 +30,6 @@ pub struct PyFPGrowth {
 
 native!(PyFPGrowth => FPGrowth { defaults: own_defaults });
 
-impl PyFPGrowth {
-    // The default factory returns the typed native model. Python overrides can return another
-    // model class or customize the parameters copied onto the result.
-    fn has_custom_model_hooks(slf: &Bound<'_, Self>) -> PyResult<bool> {
-        let Some(class) = object::public_class::<Self>(slf.py()) else {
-            return Ok(false);
-        };
-        if !slf.is_instance(&class)? {
-            return Ok(false);
-        }
-        for name in ["_create_model", "_copyValues"] {
-            let default = class.getattr(name)?;
-            let method = slf.getattr(name)?;
-            if !method
-                .getattr_opt("__func__")?
-                .is_some_and(|f| f.is(&default))
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-}
-
 native_pymethods! {
     PyFPGrowth;
     jvm: "org.apache.spark.ml.fpm.FPGrowth", op: Estimator;
@@ -142,22 +118,8 @@ native_pymethods! {
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Fitted<Py<PyAny>>> {
-        fit_with(slf, dataset, params, || {
-            if Self::has_custom_model_hooks(slf)? {
-                let py = slf.py();
-                let df = dataset_of(dataset, "fit")?;
-                let trained = run_estimator_fit(py, &mut snapshot(slf)?, &df)?;
-                let object = trained.ml_ref().expect("FPGrowth fits a cached model");
-                let reference = object::remote_model_ref(py, object.id())?;
-                let model = slf.call_method1("_create_model", (reference,))?;
-                // The custom wrapper now owns the server reference.
-                object.keep();
-                model.call_method1("_resetUid", (slf.getattr("uid")?,))?;
-                return Ok(slf.call_method1("_copyValues", (model,))?.unbind());
-            }
-            fit_native_model(slf, dataset, |py, model, df| {
-                PyFPGrowthModel::fitted(py, model, df, object::SummaryDataset::None)
-            }).map(Py::into_any)
+        fit_with_model_factory(slf, dataset, params, |py, model, df| {
+            PyFPGrowthModel::fitted(py, model, df, object::SummaryDataset::None)
         })
     }
 

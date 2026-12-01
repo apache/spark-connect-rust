@@ -1845,3 +1845,47 @@ def test_prefixspan_subclass_getters_are_captured_in_lazy_patterns(
     assert sorted((row.sequence, row.freq) for row in patterns.collect()) == [
         ([["a"]], 2), ([["a"], ["b"]], 2), ([["b"]], 2),
     ]
+
+
+def test_als_reloaded_model_builds_lazy_recommendations_in_rust(
+    session, tmp_path, monkeypatch, native_operations_only,
+):
+    from _als import GOLDEN, assert_frame, configured
+    from pyspark.ml.connect.proto import AttributeRelation
+    from pyspark.ml.recommendation import ALS, ALSModel
+    from pyspark.sql.types import StructType
+
+    def python_attribute_plan(*args):
+        pytest.fail("ALSModel used the Python attribute relation")
+
+    monkeypatch.setattr(AttributeRelation, "plan", python_attribute_plan)
+    case = GOLDEN["cases"][0]
+    estimator = configured(ALS, case["values"])
+    model = estimator.fit(session.sql(GOLDEN["train"]).coalesce(1))
+    assert type(model) is ALSModel and model.uid == estimator.uid
+    estimator_path, model_path = str(tmp_path / "estimator"), str(tmp_path / "model")
+    estimator.save(estimator_path)
+    model.save(model_path)
+    restored_estimator = ALS.load(estimator_path)
+    assert restored_estimator.uid == estimator.uid
+    assert restored_estimator.getSeed() == estimator.getSeed()
+    restored = ALSModel.load(model_path)
+    assert type(restored) is ALSModel and restored.uid == model.uid and restored.rank == case["rank"]
+    tables = {
+        "predictions": restored.transform(session.sql(GOLDEN["held"])),
+        "user_factors": restored.userFactors,
+        "item_factors": restored.itemFactors,
+        "all_users": restored.recommendForAllUsers(2),
+        "all_items": restored.recommendForAllItems(2),
+        "user_subset": restored.recommendForUserSubset(session.sql(GOLDEN["users"]), 2),
+        "item_subset": restored.recommendForItemSubset(session.sql(GOLDEN["items"]), 2),
+    }
+    del restored, model
+    gc.collect()
+    for key, frame in tables.items():
+        expected = case[key]
+        if key in ("user_factors", "item_factors"):
+            # Spark reads saved factor tables from Parquet with nullable fields and array elements.
+            schema = StructType.fromJson(expected["schema"]).toNullable()
+            expected = {**expected, "schema": schema.jsonValue()}
+        assert_frame(frame, expected)
