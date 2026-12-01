@@ -1,7 +1,5 @@
 """Native clustering algorithms backed by Spark Connect's JVM ML API."""
 
-from pyspark._pyspark import PowerIterationClustering
-
 # Share the standard clustering classes and upstream summary base across both import paths.
 from pyspark.ml.clustering import (
     LDA,
@@ -18,6 +16,7 @@ from pyspark.ml.clustering import (
     KMeansSummary,
     LDAModel,
     LocalLDAModel,
+    PowerIterationClustering,
 )
 
 __all__ = [
@@ -36,8 +35,3 @@ __all__ = [
     "DistributedLDAModel",
     "PowerIterationClustering",
 ]
-
-# The public classes of the native classes (see pyspark.ml._native_classes).
-from pyspark.ml._native_classes import publish as _publish  # noqa: E402
-
-_publish(globals(), "pyspark.ml.clustering")

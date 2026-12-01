@@ -5949,42 +5949,27 @@ impl PowerIterationClustering {
         &self,
         dataset: &DataFrame,
     ) -> spark_connect_core::error::Result<DataFrame> {
-        use proto::fetch::method::args::ArgsType;
+        Self::assign_clusters_with_args(
+            &dataset.session,
+            FetchArg::Input(dataset.clone()),
+            self.assign_clusters_arguments()
+                .into_iter()
+                .map(FetchArg::Literal),
+        )
+    }
 
-        let mut args = vec![proto::fetch::method::Args {
-            args_type: Some(ArgsType::Input(dataset.relation()?)),
-        }];
-        args.extend(self.assign_clusters_arguments().into_iter().map(|literal| {
-            proto::fetch::method::Args {
-                args_type: Some(ArgsType::Param(literal)),
-            }
-        }));
-        let relation = proto::Relation {
-            rel_type: Some(proto::relation::RelType::MlRelation(Box::new(
-                proto::MlRelation {
-                    ml_type: Some(proto::ml_relation::MlType::Fetch(proto::Fetch {
-                        obj_ref: Some(proto::ObjectRef {
-                            id: "______ML_CONNECT_HELPER______".into(),
-                        }),
-                        methods: vec![proto::fetch::Method {
-                            method: "powerIterationClusteringAssignClusters".into(),
-                            args,
-                        }],
-                    })),
-                    ..Default::default()
-                },
-            ))),
-            ..Default::default()
-        };
-        Ok(DataFrame::new(
-            dataset.session.clone(),
-            LogicalPlan::MlTransform {
-                ml_relation: Box::new(relation),
-                input: dataset.plan.clone(),
-                owner: None,
-                input_at: crate::plan::MlInputAt::Nowhere,
-            },
-        ))
+    /// Build the same helper relation for a client that resolves its own parameter getters.
+    /// The arguments after the input are k, maxIter, initMode, srcCol, dstCol and weightCol.
+    pub fn assign_clusters_with_args(
+        session: &SparkSession,
+        input: FetchArg,
+        params: impl IntoIterator<Item = FetchArg>,
+    ) -> spark_connect_core::error::Result<DataFrame> {
+        attribute_relation(
+            &MlTarget::helper(session),
+            "powerIterationClusteringAssignClusters",
+            std::iter::once(input).chain(params).collect(),
+        )
     }
 }
 

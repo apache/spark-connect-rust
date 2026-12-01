@@ -18,7 +18,6 @@
 # pyspark.ml.clustering of Apache Spark v4.3.0:
 # do not edit. Type checkers read this stub instead of the module of the drop-in.
 
-import pyspark.ml.clustering as _pysparks
 from pyspark.ml.clustering import LDA as LDA
 from pyspark.ml.clustering import BisectingKMeans as BisectingKMeans
 from pyspark.ml.clustering import BisectingKMeansModel as BisectingKMeansModel
@@ -33,55 +32,6 @@ from pyspark.ml.clustering import KMeansModel as KMeansModel
 from pyspark.ml.clustering import KMeansSummary as KMeansSummary
 from pyspark.ml.clustering import LDAModel as LDAModel
 from pyspark.ml.clustering import LocalLDAModel as LocalLDAModel
+from pyspark.ml.clustering import PowerIterationClustering as PowerIterationClustering
 
 __all__ = ['BisectingKMeans', 'BisectingKMeansModel', 'BisectingKMeansSummary', 'KMeans', 'KMeansModel', 'KMeansSummary', 'GaussianMixture', 'GaussianMixtureModel', 'GaussianMixtureSummary', 'LDA', 'LDAModel', 'LocalLDAModel', 'DistributedLDAModel', 'PowerIterationClustering']
-
-class PowerIterationClustering(_pysparks.PowerIterationClustering):
-    """Power Iteration Clustering (PIC), a scalable graph clustering algorithm developed by
-    `Lin and Cohen <http://www.cs.cmu.edu/~frank/papers/icml2010-pic-final.pdf>`_. From the
-    abstract: PIC finds a very low-dimensional embedding of a dataset using truncated power
-    iteration on a normalized pair-wise similarity matrix of the data.
-
-    This class is not yet an Estimator/Transformer, use :py:func:`assignClusters` method
-    to run the PowerIterationClustering algorithm.
-
-    .. versionadded:: 2.4.0
-
-    Notes
-    -----
-    See `Wikipedia on Spectral clustering <http://en.wikipedia.org/wiki/Spectral_clustering>`_
-
-    Examples
-    --------
-    >>> data = [(1, 0, 0.5),
-    ...         (2, 0, 0.5), (2, 1, 0.7),
-    ...         (3, 0, 0.5), (3, 1, 0.7), (3, 2, 0.9),
-    ...         (4, 0, 0.5), (4, 1, 0.7), (4, 2, 0.9), (4, 3, 1.1),
-    ...         (5, 0, 0.5), (5, 1, 0.7), (5, 2, 0.9), (5, 3, 1.1), (5, 4, 1.3)]
-    >>> df = spark.createDataFrame(data).toDF("src", "dst", "weight").repartition(1)
-    >>> pic = PowerIterationClustering(k=2, weightCol="weight")
-    >>> pic.setMaxIter(40)
-    PowerIterationClustering...
-    >>> assignments = pic.assignClusters(df)
-    >>> assignments.sort(assignments.id).show(truncate=False)
-    +---+-------+
-    |id |cluster|
-    +---+-------+
-    |0  |0      |
-    |1  |0      |
-    |2  |0      |
-    |3  |0      |
-    |4  |0      |
-    |5  |1      |
-    +---+-------+
-    ...
-    >>> pic_path = temp_path + "/pic"
-    >>> pic.save(pic_path)
-    >>> pic2 = PowerIterationClustering.load(pic_path)
-    >>> pic2.getK()
-    2
-    >>> pic2.getMaxIter()
-    40
-    >>> pic2.assignClusters(df).take(6) == assignments.take(6)
-    True
-    """

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Standard clustering APIs, with selected estimators delegated to Rust."""
+"""Standard clustering APIs backed by Rust."""
 
 from typing import TYPE_CHECKING
 
@@ -29,6 +29,7 @@ def _load_clustering():
         "BisectingKMeans", "BisectingKMeansModel", "BisectingKMeansSummary",
         "GaussianMixture", "GaussianMixtureModel", "GaussianMixtureSummary",
         "LDA", "LDAModel", "LocalLDAModel", "DistributedLDAModel",
+        "PowerIterationClustering",
     )
     native = {name: getattr(_pyspark, name) for name in names}
     publish(
@@ -37,6 +38,7 @@ def _load_clustering():
             "KMeans", "KMeansModel", "BisectingKMeans", "BisectingKMeansModel",
             "GaussianMixture", "GaussianMixtureModel",
             "LDA", "LDAModel", "LocalLDAModel", "DistributedLDAModel",
+            "PowerIterationClustering",
         ),
     )
     vars(module).update(native)

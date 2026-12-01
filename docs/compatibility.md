@@ -2242,8 +2242,8 @@ client:
 ## pyspark.ml
 
 The DataFrame-based `pyspark.ml` API follows Apache Spark v4.3.0. The standard
-classification and regression estimators delegate ML operations to the Rust API, as do
-`KMeans`, `BisectingKMeans`, `GaussianMixture` and `LDA` in `pyspark.ml.clustering`.
+classification and regression estimators and all five clustering algorithms delegate ML
+operations to the Rust API.
 Operations implemented by the vendored Python ML code build their `spark.connect` messages with
 `pyspark.sql.connect.proto`, which is the drop-in's own protobuf runtime in Rust
 (`pyspark.sql.connect.proto._rust`) in place of the generated modules of Apache Spark, whether or
@@ -5264,7 +5264,8 @@ Both optimizers return a vector of topic probabilities per document; empty docum
 produce zero vectors. As with `pyspark.ml`, an array feature column is sent as it is, and the JVM
 rejects one whose elements may be null, such as the arrays of `createDataFrame`.
 
-`ml::PowerIterationClustering::assign_clusters` and Python `assignClusters` build
+`pyspark.ml.clustering.PowerIterationClustering` synchronizes parameters eagerly. Its
+`assignClusters` method and the Rust method `PowerIterationClustering::assign_clusters` build
 Spark Connect's `powerIterationClusteringAssignClusters` helper relation. This algorithm
 has no fit/transform API or fitted model. It accepts source/destination vertex columns
 and optional nonnegative edge weights, with `k`, `maxIter` and `initMode` settings, and
