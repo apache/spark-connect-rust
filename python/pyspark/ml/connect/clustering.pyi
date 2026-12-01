@@ -19,6 +19,9 @@
 # do not edit. Type checkers read this stub instead of the module of the drop-in.
 
 import pyspark.ml.clustering as _pysparks
+from pyspark.ml.clustering import BisectingKMeans as BisectingKMeans
+from pyspark.ml.clustering import BisectingKMeansModel as BisectingKMeansModel
+from pyspark.ml.clustering import BisectingKMeansSummary as BisectingKMeansSummary
 from pyspark.ml.clustering import ClusteringSummary as ClusteringSummary
 from pyspark.ml.clustering import KMeans as KMeans
 from pyspark.ml.clustering import KMeansModel as KMeansModel
@@ -93,93 +96,6 @@ class LDA(_pysparks.LDA):
     >>> sameLocalModel = LocalLDAModel.load(local_model_path)
     >>> model.transform(df).take(1) == sameLocalModel.transform(df).take(1)
     True
-    """
-class BisectingKMeans(_pysparks.BisectingKMeans):
-    """A bisecting k-means algorithm based on the paper "A comparison of document clustering
-    techniques" by Steinbach, Karypis, and Kumar, with modification to fit Spark.
-    The algorithm starts from a single cluster that contains all points.
-    Iteratively it finds divisible clusters on the bottom level and bisects each of them using
-    k-means, until there are `k` leaf clusters in total or no leaf clusters are divisible.
-    The bisecting steps of clusters on the same level are grouped together to increase parallelism.
-    If bisecting all divisible clusters on the bottom level would result more than `k` leaf
-    clusters, larger clusters get higher priority.
-
-    .. versionadded:: 2.0.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> data = [(Vectors.dense([0.0, 0.0]), 2.0), (Vectors.dense([1.0, 1.0]), 2.0),
-    ...         (Vectors.dense([9.0, 8.0]), 2.0), (Vectors.dense([8.0, 9.0]), 2.0)]
-    >>> df = spark.createDataFrame(data, ["features", "weighCol"])
-    >>> bkm = BisectingKMeans(k=2, minDivisibleClusterSize=1.0)
-    >>> bkm.setMaxIter(10)
-    BisectingKMeans...
-    >>> bkm.getMaxIter()
-    10
-    >>> bkm.clear(bkm.maxIter)
-    >>> bkm.setSeed(1)
-    BisectingKMeans...
-    >>> bkm.setWeightCol("weighCol")
-    BisectingKMeans...
-    >>> bkm.getSeed()
-    1
-    >>> bkm.clear(bkm.seed)
-    >>> model = bkm.fit(df)
-    >>> model.getMaxIter()
-    20
-    >>> model.setPredictionCol("newPrediction")
-    BisectingKMeansModel...
-    >>> model.predict(df.head().features)
-    0
-    >>> centers = model.clusterCenters()
-    >>> len(centers)
-    2
-    >>> model.computeCost(df)
-    2.0
-    >>> model.hasSummary
-    True
-    >>> summary = model.summary
-    >>> summary.k
-    2
-    >>> summary.clusterSizes
-    [2, 2]
-    >>> summary.trainingCost
-    4.000...
-    >>> transformed = model.transform(df).select("features", "newPrediction")
-    >>> rows = transformed.collect()
-    >>> rows[0].newPrediction == rows[1].newPrediction
-    True
-    >>> rows[2].newPrediction == rows[3].newPrediction
-    True
-    >>> bkm_path = temp_path + "/bkm"
-    >>> bkm.save(bkm_path)
-    >>> bkm2 = BisectingKMeans.load(bkm_path)
-    >>> bkm2.getK()
-    2
-    >>> bkm2.getDistanceMeasure()
-    'euclidean'
-    >>> model_path = temp_path + "/bkm_model"
-    >>> model.save(model_path)
-    >>> model2 = BisectingKMeansModel.load(model_path)
-    >>> model2.hasSummary
-    False
-    >>> model.clusterCenters()[0] == model2.clusterCenters()[0]
-    array([ True,  True], dtype=bool)
-    >>> model.clusterCenters()[1] == model2.clusterCenters()[1]
-    array([ True,  True], dtype=bool)
-    >>> model.transform(df).take(1) == model2.transform(df).take(1)
-    True
-    """
-class BisectingKMeansModel(_pysparks.BisectingKMeansModel):
-    """Model fitted by BisectingKMeans.
-
-    .. versionadded:: 2.0.0
-    """
-class BisectingKMeansSummary(_pysparks.BisectingKMeansSummary):
-    """Bisecting KMeans clustering results for a given model.
-
-    .. versionadded:: 2.1.0
     """
 class LDAModel(_pysparks.LDAModel):
     """Latent Dirichlet Allocation (LDA) model.

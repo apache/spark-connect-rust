@@ -15,8 +15,8 @@ from _native_classes import native_class
 # The classes of each case set: (module of the native class, name, module of PySpark's).
 CLASSES = {
     "BisectingKMeans": [
-        ("pyspark.ml.connect.clustering", "BisectingKMeans", "pyspark.ml.clustering"),
-        ("pyspark.ml.connect.clustering", "BisectingKMeansModel", "pyspark.ml.clustering"),
+        ("pyspark.ml.clustering", "BisectingKMeans", "pyspark.ml.clustering"),
+        ("pyspark.ml.clustering", "BisectingKMeansModel", "pyspark.ml.clustering"),
     ],
     "GaussianMixture": [
         ("pyspark.ml.connect.clustering", "GaussianMixture", "pyspark.ml.clustering"),

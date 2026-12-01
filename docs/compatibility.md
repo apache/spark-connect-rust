@@ -2242,7 +2242,7 @@ client:
 ## pyspark.ml
 
 The DataFrame-based `pyspark.ml` API follows Apache Spark v4.3.0. The standard
-classification and regression estimators and `pyspark.ml.clustering.KMeans`
+classification and regression estimators, `pyspark.ml.clustering.KMeans`, and `BisectingKMeans`
 delegate ML operations to the Rust API. Operations implemented by the vendored
 Python ML code build their `spark.connect` messages with
 `pyspark.sql.connect.proto`, which is the drop-in's own protobuf runtime in Rust
@@ -4932,9 +4932,11 @@ and save and load.
 ## Native BisectingKMeans
 
 The Rust `ml::BisectingKMeans` and `ml::BisectingKMeansModel` support training and
-DataFrame cluster assignment through Spark Connect's cached-model protocol. Python
-exports the native estimator from `pyspark.ml.connect` and
-`pyspark.ml.connect.clustering`; `fit` returns its `BisectingKMeansModel`.
+DataFrame cluster assignment through Spark Connect's cached-model protocol. The standard Python
+import, `from pyspark.ml.clustering import BisectingKMeans`, uses Rust for fit,
+transform, prediction, model cost, summary access and persistence. Python parameter
+setters update the native state immediately. The compatibility imports in
+`pyspark.ml.connect` and `pyspark.ml.connect.clustering` expose the same estimator.
 
 All eight constructor parameters and named setters are supported: `featuresCol`,
 `predictionCol`, `maxIter`, `seed`, `k`, `minDivisibleClusterSize`, `distanceMeasure`
@@ -4953,8 +4955,7 @@ Python, `BisectingKMeans`, its `BisectingKMeansModel` and `BisectingKMeansSummar
 API of `pyspark.ml` (see "Native ML classes of the full pyspark.ml API"): the Params API,
 `clusterCenters()`, `computeCost(dataset)`, `numFeatures`, `predict` of a vector, the training
 summary (`k`, `clusterSizes`, `trainingCost`, `numIter`, `predictions` and `cluster`, of the
-transform of the training dataset, as PySpark's), and save and load. The vendored
-`pyspark.ml.clustering` API is unchanged.
+transform of the training dataset, as PySpark's), and save and load.
 
 ## Native GeneralizedLinearRegression
 

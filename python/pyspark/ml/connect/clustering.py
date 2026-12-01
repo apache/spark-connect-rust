@@ -2,9 +2,6 @@
 
 from pyspark._pyspark import (
     LDA,
-    BisectingKMeans,
-    BisectingKMeansModel,
-    BisectingKMeansSummary,
     DistributedLDAModel,
     GaussianMixture,
     GaussianMixtureModel,
@@ -14,8 +11,11 @@ from pyspark._pyspark import (
     PowerIterationClustering,
 )
 
-# Share the standard KMeans classes and upstream summary base across both import paths.
+# Share the standard clustering classes and upstream summary base across both import paths.
 from pyspark.ml.clustering import (
+    BisectingKMeans,
+    BisectingKMeansModel,
+    BisectingKMeansSummary,
     ClusteringSummary,  # noqa: F401
     KMeans,
     KMeansModel,
