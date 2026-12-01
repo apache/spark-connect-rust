@@ -878,7 +878,6 @@ def test_the_class_and_static_methods_are_pysparks_functions():
     # arguments and does nothing over Spark Connect.
     import inspect
 
-    import pyspark.ml.feature as feature_reference
     import pyspark.ml.pipeline as pipeline_reference
 
     LR = _cls("classification", "LogisticRegression")
@@ -887,6 +886,7 @@ def test_the_class_and_static_methods_are_pysparks_functions():
     Vectorizer = _cls("feature", "CountVectorizerModel")
     Remover = _cls("feature", "StopWordsRemover")
     # The public class inherits the original PySpark definition under its canonical module name.
+    indexer_reference = Indexer.__bases__[-1] if native_module() is not None else Indexer
     vectorizer_reference = Vectorizer.__bases__[-1] if native_module() is not None else Vectorizer
     remover_reference = Remover.__bases__[-1] if native_module() is not None else Remover
     import pyspark.ml.classification as classification_reference
@@ -894,10 +894,10 @@ def test_the_class_and_static_methods_are_pysparks_functions():
     for public, pysparks, name, qualname in [
         (LR, classification_reference.LogisticRegression, "read", "JavaMLReadable.read"),
         (Pipeline, pipeline_reference.Pipeline, "read", "Pipeline.read"),
-        (Indexer, feature_reference.StringIndexerModel, "from_labels", "StringIndexerModel.from_labels"),
+        (Indexer, indexer_reference, "from_labels", "StringIndexerModel.from_labels"),
         (
             Indexer,
-            feature_reference.StringIndexerModel,
+            indexer_reference,
             "from_arrays_of_labels",
             "StringIndexerModel.from_arrays_of_labels",
         ),

@@ -1100,7 +1100,8 @@ from pyspark.ml import feature
 from pyspark.ml import connect
 assert pickle.loads(pickle.dumps(feature.invoke_helper_attr)) is feature.invoke_helper_attr
 for name in ("CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
-             "NGram", "RegexTokenizer", "StopWordsRemover", "Tokenizer",
+             "IndexToString", "NGram", "OneHotEncoder", "OneHotEncoderModel", "RegexTokenizer",
+             "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
              "VectorAssembler", "VectorSizeHint", "VectorSlicer"):
     cls = getattr(feature, name)
     assert cls is getattr(connect, name) is getattr(connect.feature, name)
@@ -1114,6 +1115,9 @@ for name in ("CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDF
     ("CountVectorizer", "vocabSize", 8, 4),
     ("HashingTF", "binary", False, True),
     ("IDF", "minDocFreq", 1, 2),
+    ("IndexToString", "labels", ["first"], ["second", "third"]),
+    ("OneHotEncoder", "dropLast", False, True),
+    ("StringIndexer", "stringOrderType", "alphabetAsc", "frequencyDesc"),
     ("Tokenizer", "inputCol", "text", "other_text"),
     ("RegexTokenizer", "gaps", False, True),
     ("NGram", "n", 2, 3),
@@ -1151,12 +1155,12 @@ def test_vector_transformer_dispatches_to_subclass_on_parameter_copy():
     assert stage.getIndices() == [0]
 
 
-@pytest.mark.parametrize("name", ["CountVectorizerModel", "IDFModel"])
-def test_term_model_parameters_sync_without_fitting(name):
+@pytest.mark.parametrize("name", ["CountVectorizerModel", "IDFModel", "OneHotEncoderModel", "StringIndexerModel"])
+def test_feature_model_parameters_sync_without_fitting(name):
     from pyspark.ml import feature
 
     cls = getattr(feature, name)
-    model = cls().setInputCol("terms").setOutputCol("result")
+    model = cls().setInputCol("input").setOutputCol("result")
     copied = model.copy({model.outputCol: "alternate"})
     assert copied.getOutputCol() == "alternate" and model.getOutputCol() == "result"
     for stage in (model, copied, pickle.loads(pickle.dumps(copied))):

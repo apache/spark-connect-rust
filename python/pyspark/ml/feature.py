@@ -12,7 +12,8 @@ if TYPE_CHECKING:
 
 _NATIVE_FEATURES = (
     "CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
-    "NGram", "RegexTokenizer", "StopWordsRemover", "Tokenizer",
+    "IndexToString", "NGram", "OneHotEncoder", "OneHotEncoderModel", "RegexTokenizer",
+    "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
     "VectorAssembler", "VectorSizeHint", "VectorSlicer",
 )
 

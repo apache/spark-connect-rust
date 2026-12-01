@@ -428,7 +428,8 @@ def user_mypy(tmp_path_factory):
         ]
     for name in (
         "CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
-        "NGram", "RegexTokenizer", "StopWordsRemover", "Tokenizer",
+        "IndexToString", "NGram", "OneHotEncoder", "OneHotEncoderModel", "RegexTokenizer",
+        "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
         "VectorAssembler", "VectorSizeHint", "VectorSlicer",
     ):
         ml_aliases += [

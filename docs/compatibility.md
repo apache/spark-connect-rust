@@ -5315,6 +5315,12 @@ vocabulary, IDF vector and document counts. These five classes share the same
 eager parameter updates and compatibility aliases. As in PySpark Connect,
 `HashingTF.indexOf` requires classic PySpark.
 
+Standard `StringIndexer`, `OneHotEncoder`, their fitted models, and `IndexToString`
+also delegate to Rust. `StringIndexerModel.from_labels` and `from_arrays_of_labels`
+create models with a supplied label order. The fitted models expose `labels`,
+`labelsArray`, and `categorySizes` through Rust. Category metadata survives
+transformation and persistence, so `IndexToString` can recover the original labels.
+
 | Area | Stages |
 | --- | --- |
 | Text and categorical features | CountVectorizer, HashingTF, IDF, Word2Vec, Tokenizer, RegexTokenizer, NGram, StopWordsRemover, StringIndexer, IndexToString, OneHotEncoder, TargetEncoder, FeatureHasher |

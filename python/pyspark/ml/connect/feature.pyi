@@ -97,9 +97,14 @@ from pyspark.ml.feature import CountVectorizerModel as CountVectorizerModel
 from pyspark.ml.feature import HashingTF as HashingTF
 from pyspark.ml.feature import IDF as IDF
 from pyspark.ml.feature import IDFModel as IDFModel
+from pyspark.ml.feature import IndexToString as IndexToString
 from pyspark.ml.feature import NGram as NGram
+from pyspark.ml.feature import OneHotEncoder as OneHotEncoder
+from pyspark.ml.feature import OneHotEncoderModel as OneHotEncoderModel
 from pyspark.ml.feature import RegexTokenizer as RegexTokenizer
 from pyspark.ml.feature import StopWordsRemover as StopWordsRemover
+from pyspark.ml.feature import StringIndexer as StringIndexer
+from pyspark.ml.feature import StringIndexerModel as StringIndexerModel
 from pyspark.ml.feature import Tokenizer as Tokenizer
 from pyspark.ml.feature import VectorAssembler as VectorAssembler
 from pyspark.ml.feature import VectorSizeHint as VectorSizeHint
@@ -605,18 +610,6 @@ class ImputerModel(_pysparks.ImputerModel):
 
     .. versionadded:: 2.2.0
     """
-class IndexToString(_pysparks.IndexToString):
-    """A :py:class:`pyspark.ml.base.Transformer` that maps a column of indices back to a new column of
-    corresponding string values.
-    The index-string mapping is either from the ML attributes of the input column,
-    or from user-supplied labels (which take precedence over ML attributes).
-
-    .. versionadded:: 1.6.0
-
-    See Also
-    --------
-    StringIndexer : for converting categorical values into category indices
-    """
 class Interaction(_pysparks.Interaction):
     """Implements the feature interaction transform. This transformer takes in Double and Vector type
     columns and outputs a flattened vector of their feature interactions. To handle interaction,
@@ -862,72 +855,6 @@ class Normalizer(_pysparks.Normalizer):
     True
     >>> loadedNormalizer.transform(df).take(1) == normalizer.transform(df).take(1)
     True
-    """
-class OneHotEncoder(_pysparks.OneHotEncoder):
-    """A one-hot encoder that maps a column of category indices to a column of binary vectors, with
-    at most a single one-value per row that indicates the input category index.
-    For example with 5 categories, an input value of 2.0 would map to an output vector of
-    `[0.0, 0.0, 1.0, 0.0]`.
-    The last category is not included by default (configurable via :py:attr:`dropLast`),
-    because it makes the vector entries sum up to one, and hence linearly dependent.
-    So an input value of 4.0 maps to `[0.0, 0.0, 0.0, 0.0]`.
-
-    When :py:attr:`handleInvalid` is configured to 'keep', an extra "category" indicating invalid
-    values is added as last category. So when :py:attr:`dropLast` is true, invalid values are
-    encoded as all-zeros vector.
-
-    .. versionadded:: 2.3.0
-
-    Notes
-    -----
-    This is different from scikit-learn's OneHotEncoder, which keeps all categories.
-    The output vectors are sparse.
-
-    When encoding multi-column by using :py:attr:`inputCols` and
-    :py:attr:`outputCols` params, input/output cols come in pairs, specified by the order in
-    the arrays, and each pair is treated independently.
-
-    See Also
-    --------
-    StringIndexer : for converting categorical values into category indices
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([(0.0,), (1.0,), (2.0,)], ["input"])
-    >>> ohe = OneHotEncoder()
-    >>> ohe.setInputCols(["input"])
-    OneHotEncoder...
-    >>> ohe.setOutputCols(["output"])
-    OneHotEncoder...
-    >>> model = ohe.fit(df)
-    >>> model.setOutputCols(["output"])
-    OneHotEncoderModel...
-    >>> model.getHandleInvalid()
-    'error'
-    >>> model.transform(df).head().output
-    SparseVector(2, {0: 1.0})
-    >>> single_col_ohe = OneHotEncoder(inputCol="input", outputCol="output")
-    >>> single_col_model = single_col_ohe.fit(df)
-    >>> single_col_model.transform(df).head().output
-    SparseVector(2, {0: 1.0})
-    >>> ohePath = temp_path + "/ohe"
-    >>> ohe.save(ohePath)
-    >>> loadedOHE = OneHotEncoder.load(ohePath)
-    >>> loadedOHE.getInputCols() == ohe.getInputCols()
-    True
-    >>> modelPath = temp_path + "/ohe-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = OneHotEncoderModel.load(modelPath)
-    >>> loadedModel.categorySizes == model.categorySizes
-    True
-    >>> loadedModel.transform(df).take(1) == model.transform(df).take(1)
-    True
-    """
-class OneHotEncoderModel(_pysparks.OneHotEncoderModel):
-    """Model fitted by :py:class:`OneHotEncoder`.
-
-    .. versionadded:: 2.3.0
     """
 class PCA(_pysparks.PCA):
     """PCA trains a model to project vectors to a lower dimensional space of the
@@ -1299,92 +1226,6 @@ class StandardScaler(_pysparks.StandardScaler):
     """
 class StandardScalerModel(_pysparks.StandardScalerModel):
     """Model fitted by :py:class:`StandardScaler`.
-
-    .. versionadded:: 1.4.0
-    """
-class StringIndexer(_pysparks.StringIndexer):
-    """A label indexer that maps a string column of labels to an ML column of label indices.
-    If the input column is numeric, we cast it to string and index the string values.
-    The indices are in [0, numLabels). By default, this is ordered by label frequencies
-    so the most frequent label gets index 0. The ordering behavior is controlled by
-    setting :py:attr:`stringOrderType`. Its default value is 'frequencyDesc'.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> stringIndexer = StringIndexer(inputCol="label", outputCol="indexed",
-    ...     stringOrderType="frequencyDesc")
-    >>> stringIndexer.setHandleInvalid("error")
-    StringIndexer...
-    >>> model = stringIndexer.fit(stringIndDf)
-    >>> model.setHandleInvalid("error")
-    StringIndexerModel...
-    >>> td = model.transform(stringIndDf)
-    >>> sorted(set([(i[0], i[1]) for i in td.select(td.id, td.indexed).collect()]),
-    ...     key=lambda x: x[0])
-    [(0, 0.0), (1, 2.0), (2, 1.0), (3, 0.0), (4, 0.0), (5, 1.0)]
-    >>> inverter = IndexToString(inputCol="indexed", outputCol="label2", labels=model.labels)
-    >>> itd = inverter.transform(td)
-    >>> sorted(set([(i[0], str(i[1])) for i in itd.select(itd.id, itd.label2).collect()]),
-    ...     key=lambda x: x[0])
-    [(0, 'a'), (1, 'b'), (2, 'c'), (3, 'a'), (4, 'a'), (5, 'c')]
-    >>> stringIndexerPath = temp_path + "/string-indexer"
-    >>> stringIndexer.save(stringIndexerPath)
-    >>> loadedIndexer = StringIndexer.load(stringIndexerPath)
-    >>> loadedIndexer.getHandleInvalid() == stringIndexer.getHandleInvalid()
-    True
-    >>> modelPath = temp_path + "/string-indexer-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = StringIndexerModel.load(modelPath)
-    >>> loadedModel.labels == model.labels
-    True
-    >>> indexToStringPath = temp_path + "/index-to-string"
-    >>> inverter.save(indexToStringPath)
-    >>> loadedInverter = IndexToString.load(indexToStringPath)
-    >>> loadedInverter.getLabels() == inverter.getLabels()
-    True
-    >>> loadedModel.transform(stringIndDf).take(1) == model.transform(stringIndDf).take(1)
-    True
-    >>> stringIndexer.getStringOrderType()
-    'frequencyDesc'
-    >>> stringIndexer = StringIndexer(inputCol="label", outputCol="indexed", handleInvalid="error",
-    ...     stringOrderType="alphabetDesc")
-    >>> model = stringIndexer.fit(stringIndDf)
-    >>> td = model.transform(stringIndDf)
-    >>> sorted(set([(i[0], i[1]) for i in td.select(td.id, td.indexed).collect()]),
-    ...     key=lambda x: x[0])
-    [(0, 2.0), (1, 1.0), (2, 0.0), (3, 2.0), (4, 2.0), (5, 0.0)]
-    >>> fromlabelsModel = StringIndexerModel.from_labels(["a", "b", "c"],
-    ...     inputCol="label", outputCol="indexed", handleInvalid="error")
-    >>> result = fromlabelsModel.transform(stringIndDf)
-    >>> sorted(set([(i[0], i[1]) for i in result.select(result.id, result.indexed).collect()]),
-    ...     key=lambda x: x[0])
-    [(0, 0.0), (1, 1.0), (2, 2.0), (3, 0.0), (4, 0.0), (5, 2.0)]
-    >>> testData = sc.parallelize([Row(id=0, label1="a", label2="e"),
-    ...                            Row(id=1, label1="b", label2="f"),
-    ...                            Row(id=2, label1="c", label2="e"),
-    ...                            Row(id=3, label1="a", label2="f"),
-    ...                            Row(id=4, label1="a", label2="f"),
-    ...                            Row(id=5, label1="c", label2="f")], 3)
-    >>> multiRowDf = spark.createDataFrame(testData)
-    >>> inputs = ["label1", "label2"]
-    >>> outputs = ["index1", "index2"]
-    >>> stringIndexer = StringIndexer(inputCols=inputs, outputCols=outputs)
-    >>> model = stringIndexer.fit(multiRowDf)
-    >>> result = model.transform(multiRowDf)
-    >>> sorted(set([(i[0], i[1], i[2]) for i in result.select(result.id, result.index1,
-    ...     result.index2).collect()]), key=lambda x: x[0])
-    [(0, 0.0, 1.0), (1, 2.0, 0.0), (2, 1.0, 1.0), (3, 0.0, 0.0), (4, 0.0, 0.0), (5, 1.0, 0.0)]
-    >>> fromlabelsModel = StringIndexerModel.from_arrays_of_labels([["a", "b", "c"], ["e", "f"]],
-    ...     inputCols=inputs, outputCols=outputs)
-    >>> result = fromlabelsModel.transform(multiRowDf)
-    >>> sorted(set([(i[0], i[1], i[2]) for i in result.select(result.id, result.index1,
-    ...     result.index2).collect()]), key=lambda x: x[0])
-    [(0, 0.0, 0.0), (1, 1.0, 1.0), (2, 2.0, 0.0), (3, 0.0, 1.0), (4, 0.0, 1.0), (5, 2.0, 1.0)]
-    """
-class StringIndexerModel(_pysparks.StringIndexerModel):
-    """Model fitted by :py:class:`StringIndexer`.
 
     .. versionadded:: 1.4.0
     """
