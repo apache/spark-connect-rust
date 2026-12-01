@@ -5321,6 +5321,12 @@ create models with a supplied label order. The fitted models expose `labels`,
 `labelsArray`, and `categorySizes` through Rust. Category metadata survives
 transformation and persistence, so `IndexToString` can recover the original labels.
 
+Standard `MaxAbsScaler`, `MinMaxScaler`, `RobustScaler`, and `StandardScaler` use
+Rust for fitting, transforming, and persistence. Their fitted models fetch the
+learned vectors through Rust, including the original minima and maxima, median and
+quantile range, mean, and standard deviation. `Normalizer` uses the native
+transformer directly.
+
 | Area | Stages |
 | --- | --- |
 | Text and categorical features | CountVectorizer, HashingTF, IDF, Word2Vec, Tokenizer, RegexTokenizer, NGram, StopWordsRemover, StringIndexer, IndexToString, OneHotEncoder, TargetEncoder, FeatureHasher |

@@ -2165,3 +2165,67 @@ def test_standard_string_indexer_supplied_labels(session, native_operations_only
         StringIndexerModel.from_labels(["red", 3], "color")
     with pytest.raises(AssertionError):
         StringIndexerModel.from_arrays_of_labels([["red"], [3]], ["color", "size"])
+
+
+@pytest.mark.parametrize("name,options,learned,expected", [
+    ("MaxAbsScaler", {}, {"maxAbs": [2, 4, 0]}, [[-1, 1, 0], [0, 1, 0], [1, 1, 0]]),
+    ("MinMaxScaler", {"min": -1.0, "max": 3.0},
+     {"originalMin": [-2, 4, 0], "originalMax": [2, 4, 0]}, [[-1, 1, 1], [1, 1, 1], [3, 1, 1]]),
+    ("RobustScaler", {"withCentering": True, "relativeError": 0.0},
+     {"median": [0, 4, 0], "range": [4, 0, 0]}, [[-0.5, 0, 0], [0, 0, 0], [0.5, 0, 0]]),
+    ("StandardScaler", {"withMean": True},
+     {"mean": [0, 4, 0], "std": [2, 0, 0]}, [[-1, 0, 0], [0, 0, 0], [1, 0, 0]]),
+])
+def test_standard_scaler_fit_statistics_and_persistence(
+    session, tmp_path, native_operations_only, name, options, learned, expected,
+):
+    from pyspark.ml import feature
+
+    frame = session.createDataFrame([
+        (0, Vectors.sparse(3, {0: -2.0, 1: 4.0})),
+        (1, Vectors.dense([0.0, 4.0, 0.0])),
+        (2, Vectors.dense([2.0, 4.0, 0.0])),
+    ], ["id", "v"])
+
+    cls = getattr(feature, name)
+    estimator = cls(inputCol="v", outputCol="configured", **options)
+    path = str(tmp_path / "estimator")
+    estimator.save(path)
+    restored = cls.load(path)
+    assert type(restored) is cls and restored.uid == estimator.uid
+    model = restored.fit(frame, {restored.outputCol: "scaled"})
+    assert restored.getOutputCol() == "configured" and model.getOutputCol() == "scaled"
+    model_cls = getattr(feature, name + "Model")
+    assert type(model) is model_cls and model.uid == estimator.uid
+    path = str(tmp_path / "model")
+    model.save(path)
+    loaded = model_cls.load(path)
+    assert type(loaded) is model_cls and loaded.uid == model.uid
+    for prop, values in learned.items():
+        assert list(getattr(loaded, prop)) == values
+    rows = loaded.transform(frame, {loaded.outputCol: "result"}).orderBy("id").collect()
+    assert [list(row.result) for row in rows] == expected
+    assert loaded.getOutputCol() == "scaled"
+
+
+def test_standard_normalizer_preserves_sparse_vectors_and_zero_norm(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import Normalizer
+    from pyspark.ml.linalg import DenseVector, SparseVector
+
+    frame = session.createDataFrame([
+        (0, Vectors.sparse(3, {0: -2.0, 1: 4.0})),
+        (1, Vectors.dense([0.0, 4.0, 0.0])),
+        (2, Vectors.sparse(3, {})),
+    ], ["id", "v"])
+    normalizer = Normalizer(inputCol="v", outputCol="scaled", p=float("inf"))
+    path = str(tmp_path / "normalizer")
+    normalizer.save(path)
+    restored = Normalizer.load(path)
+    assert type(restored) is Normalizer and restored.uid == normalizer.uid
+    l1 = restored.transform(frame, {restored.p: 1.0})
+    sparse, dense, zero = [r.scaled for r in l1.orderBy("id").collect()]
+    assert isinstance(sparse, SparseVector) and list(sparse) == pytest.approx([-1 / 3, 2 / 3, 0])
+    assert isinstance(dense, DenseVector) and list(dense) == [0, 1, 0]
+    assert isinstance(zero, SparseVector) and zero.size == 3 and len(zero.indices) == 0
+    result = restored.transform(frame).orderBy("id").first().scaled
+    assert list(result) == [-0.5, 1, 0] and restored.getP() == float("inf")

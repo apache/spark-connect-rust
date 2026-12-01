@@ -1100,7 +1100,9 @@ from pyspark.ml import feature
 from pyspark.ml import connect
 assert pickle.loads(pickle.dumps(feature.invoke_helper_attr)) is feature.invoke_helper_attr
 for name in ("CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDFModel",
-             "IndexToString", "NGram", "OneHotEncoder", "OneHotEncoderModel", "RegexTokenizer",
+             "IndexToString", "MaxAbsScaler", "MaxAbsScalerModel", "MinMaxScaler", "MinMaxScalerModel",
+             "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "RegexTokenizer",
+             "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
              "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
              "VectorAssembler", "VectorSizeHint", "VectorSlicer"):
     cls = getattr(feature, name)
@@ -1116,7 +1118,12 @@ for name in ("CountVectorizer", "CountVectorizerModel", "HashingTF", "IDF", "IDF
     ("HashingTF", "binary", False, True),
     ("IDF", "minDocFreq", 1, 2),
     ("IndexToString", "labels", ["first"], ["second", "third"]),
+    ("MaxAbsScaler", "inputCol", "features", "other"),
+    ("MinMaxScaler", "min", -1.0, -2.0),
+    ("Normalizer", "p", 1.0, float("inf")),
     ("OneHotEncoder", "dropLast", False, True),
+    ("RobustScaler", "withCentering", True, False),
+    ("StandardScaler", "withMean", True, False),
     ("StringIndexer", "stringOrderType", "alphabetAsc", "frequencyDesc"),
     ("Tokenizer", "inputCol", "text", "other_text"),
     ("RegexTokenizer", "gaps", False, True),
@@ -1155,7 +1162,10 @@ def test_vector_transformer_dispatches_to_subclass_on_parameter_copy():
     assert stage.getIndices() == [0]
 
 
-@pytest.mark.parametrize("name", ["CountVectorizerModel", "IDFModel", "OneHotEncoderModel", "StringIndexerModel"])
+@pytest.mark.parametrize("name", [
+    "CountVectorizerModel", "IDFModel", "MaxAbsScalerModel", "MinMaxScalerModel",
+    "OneHotEncoderModel", "RobustScalerModel", "StandardScalerModel", "StringIndexerModel",
+])
 def test_feature_model_parameters_sync_without_fitting(name):
     from pyspark.ml import feature
 
