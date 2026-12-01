@@ -19,109 +19,23 @@
 # do not edit. Type checkers read this stub instead of the module of the drop-in.
 
 import pyspark.ml.clustering as _pysparks
+from pyspark.ml.clustering import LDA as LDA
 from pyspark.ml.clustering import BisectingKMeans as BisectingKMeans
 from pyspark.ml.clustering import BisectingKMeansModel as BisectingKMeansModel
 from pyspark.ml.clustering import BisectingKMeansSummary as BisectingKMeansSummary
 from pyspark.ml.clustering import ClusteringSummary as ClusteringSummary
+from pyspark.ml.clustering import DistributedLDAModel as DistributedLDAModel
 from pyspark.ml.clustering import GaussianMixture as GaussianMixture
 from pyspark.ml.clustering import GaussianMixtureModel as GaussianMixtureModel
 from pyspark.ml.clustering import GaussianMixtureSummary as GaussianMixtureSummary
 from pyspark.ml.clustering import KMeans as KMeans
 from pyspark.ml.clustering import KMeansModel as KMeansModel
 from pyspark.ml.clustering import KMeansSummary as KMeansSummary
+from pyspark.ml.clustering import LDAModel as LDAModel
+from pyspark.ml.clustering import LocalLDAModel as LocalLDAModel
 
 __all__ = ['BisectingKMeans', 'BisectingKMeansModel', 'BisectingKMeansSummary', 'KMeans', 'KMeansModel', 'KMeansSummary', 'GaussianMixture', 'GaussianMixtureModel', 'GaussianMixtureSummary', 'LDA', 'LDAModel', 'LocalLDAModel', 'DistributedLDAModel', 'PowerIterationClustering']
 
-class LDA(_pysparks.LDA):
-    """Latent Dirichlet Allocation (LDA), a topic model designed for text documents.
-
-    Terminology:
-
-     - "term" = "word": an element of the vocabulary
-     - "token": instance of a term appearing in a document
-     - "topic": multinomial distribution over terms representing some concept
-     - "document": one piece of text, corresponding to one row in the input data
-
-    Original LDA paper (journal version):
-      Blei, Ng, and Jordan.  "Latent Dirichlet Allocation."  JMLR, 2003.
-
-    Input data (featuresCol):
-    LDA is given a collection of documents as input data, via the featuresCol parameter.
-    Each document is specified as a :py:class:`Vector` of length vocabSize, where each entry is the
-    count for the corresponding term (word) in the document.  Feature transformers such as
-    :py:class:`pyspark.ml.feature.Tokenizer` and :py:class:`pyspark.ml.feature.CountVectorizer`
-    can be useful for converting text to word count vectors.
-
-    .. versionadded:: 2.0.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors, SparseVector
-    >>> from pyspark.ml.clustering import LDA
-    >>> df = spark.createDataFrame([[1, Vectors.dense([0.0, 1.0])],
-    ...      [2, SparseVector(2, {0: 1.0})],], ["id", "features"])
-    >>> lda = LDA(k=2, seed=1, optimizer="em")
-    >>> lda.setMaxIter(10)
-    LDA...
-    >>> lda.getMaxIter()
-    10
-    >>> lda.clear(lda.maxIter)
-    >>> model = lda.fit(df)
-    >>> model.setSeed(1)
-    DistributedLDAModel...
-    >>> model.getTopicDistributionCol()
-    'topicDistribution'
-    >>> model.isDistributed()
-    True
-    >>> localModel = model.toLocal()
-    >>> localModel.isDistributed()
-    False
-    >>> model.vocabSize()
-    2
-    >>> model.describeTopics().show()
-    +-----+-----------+--------------------+
-    |topic|termIndices|         termWeights|
-    +-----+-----------+--------------------+
-    |    0|     [1, 0]|[0.50401530077160...|
-    |    1|     [0, 1]|[0.50401530077160...|
-    +-----+-----------+--------------------+
-    ...
-    >>> model.topicsMatrix()
-    DenseMatrix(2, 2, [0.496, 0.504, 0.504, 0.496], 0)
-    >>> lda_path = temp_path + "/lda"
-    >>> lda.save(lda_path)
-    >>> sameLDA = LDA.load(lda_path)
-    >>> distributed_model_path = temp_path + "/lda_distributed_model"
-    >>> model.save(distributed_model_path)
-    >>> sameModel = DistributedLDAModel.load(distributed_model_path)
-    >>> local_model_path = temp_path + "/lda_local_model"
-    >>> localModel.save(local_model_path)
-    >>> sameLocalModel = LocalLDAModel.load(local_model_path)
-    >>> model.transform(df).take(1) == sameLocalModel.transform(df).take(1)
-    True
-    """
-class LDAModel(_pysparks.LDAModel):
-    """Latent Dirichlet Allocation (LDA) model.
-    This abstraction permits for different underlying representations,
-    including local and distributed data structures.
-
-    .. versionadded:: 2.0.0
-    """
-class DistributedLDAModel(LDAModel, _pysparks.DistributedLDAModel):
-    """Distributed model fitted by :py:class:`LDA`.
-    This type of model is currently only produced by Expectation-Maximization (EM).
-
-    This model stores the inferred topics, the full training dataset, and the topic distribution
-    for each training document.
-
-    .. versionadded:: 2.0.0
-    """
-class LocalLDAModel(LDAModel, _pysparks.LocalLDAModel):
-    """Local (non-distributed) model fitted by :py:class:`LDA`.
-    This model stores the inferred topics only; it does not store info about the training dataset.
-
-    .. versionadded:: 2.0.0
-    """
 class PowerIterationClustering(_pysparks.PowerIterationClustering):
     """Power Iteration Clustering (PIC), a scalable graph clustering algorithm developed by
     `Lin and Cohen <http://www.cs.cmu.edu/~frank/papers/icml2010-pic-final.pdf>`_. From the

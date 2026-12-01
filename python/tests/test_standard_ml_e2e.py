@@ -1651,3 +1651,64 @@ def test_gaussian_mixture_weighted_components_and_persistence(session, tmp_path,
     rows = pending.collect()
     assert [r.group for r in rows] == expected_labels
     assert [np.argmax(r.posterior) for r in rows] == expected_labels
+
+
+@pytest.mark.parametrize("optimizer", ["online", "em"])
+def test_lda_topics_model_type_and_persistence(session, tmp_path, native_operations_only, optimizer):
+    import numpy as np
+    from pyspark.ml.clustering import LDA, DistributedLDAModel, LDAModel, LocalLDAModel
+
+    docs = session.createDataFrame(
+        [
+            (0, Vectors.sparse(4, {0: 6.0, 1: 3.0})),
+            (1, Vectors.dense([4.0, 5.0, 0.0, 0.0])),
+            (2, Vectors.sparse(4, {2: 5.0, 3: 3.0})),
+            (3, Vectors.dense([0.0, 0.0, 2.0, 7.0])),
+            (4, Vectors.sparse(4, {})),
+        ],
+        ["id", "terms"],
+    ).coalesce(1)
+    est = LDA(
+        k=2,
+        seed=19,
+        maxIter=4,
+        optimizer=optimizer,
+        subsamplingRate=1.0,
+        featuresCol="terms",
+        topicDistributionCol="posterior",
+    )
+    model = est.fit(docs)
+    distributed = optimizer == "em"
+    model_cls = DistributedLDAModel if distributed else LocalLDAModel
+    assert type(model) is model_cls and isinstance(model, LDAModel) and model.uid == est.uid
+    assert model.isDistributed() == distributed and model.vocabSize() == 4
+    matrix = model.topicsMatrix().toArray()
+    assert matrix.shape == (4, 2) and np.isfinite(matrix).all() and (matrix >= 0).all()
+    topics = model.describeTopics(2).orderBy("topic").collect()
+    assert [r.topic for r in topics] == [0, 1]
+    assert all(len(r.termIndices) == len(r.termWeights) == 2 for r in topics)
+    assert np.isfinite(model.logLikelihood(docs)) and np.isfinite(model.logPerplexity(docs))
+    if distributed:
+        local = model.toLocal()
+        assert local is model.toLocal()
+        assert type(local) is LocalLDAModel
+        assert not local.isDistributed()
+        np.testing.assert_allclose(local.topicsMatrix().toArray(), matrix)
+        assert np.isfinite(model.trainingLogLikelihood()) and np.isfinite(model.logPrior())
+
+    est_path, model_path = str(tmp_path / "est"), str(tmp_path / "model")
+    est.save(est_path)
+    loaded_est = LDA.load(est_path)
+    assert loaded_est.uid == est.uid and loaded_est.getOptimizer() == optimizer
+    model.save(model_path)
+    restored = model_cls.load(model_path)
+    assert type(restored) is model_cls and restored.uid == model.uid
+    np.testing.assert_allclose(restored.topicsMatrix().toArray(), matrix)
+    original = [r.posterior.toArray() for r in model.transform(docs).orderBy("id").collect()]
+    pending = restored.transform(docs).orderBy("id").select("posterior")
+    del restored
+    gc.collect()
+    posterior = np.array([r.posterior.toArray() for r in pending.collect()])
+    # A reloaded EM model creates a local inference model with a fresh random seed.
+    np.testing.assert_allclose(posterior, original, atol=1e-4 if distributed else 0.0)
+    np.testing.assert_allclose(posterior.sum(axis=1), [1, 1, 1, 1, 0])

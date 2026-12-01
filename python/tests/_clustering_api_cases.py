@@ -23,10 +23,10 @@ CLASSES = {
         ("pyspark.ml.clustering", "GaussianMixtureModel", "pyspark.ml.clustering"),
     ],
     "LDA": [
-        ("pyspark.ml.connect.clustering", "LDA", "pyspark.ml.clustering"),
-        ("pyspark.ml.connect.clustering", "LocalLDAModel", "pyspark.ml.clustering"),
-        ("pyspark.ml.connect.clustering", "DistributedLDAModel", "pyspark.ml.clustering"),
-        ("pyspark.ml.connect.clustering", "LDAModel", "pyspark.ml.clustering"),
+        ("pyspark.ml.clustering", "LDA", "pyspark.ml.clustering"),
+        ("pyspark.ml.clustering", "LocalLDAModel", "pyspark.ml.clustering"),
+        ("pyspark.ml.clustering", "DistributedLDAModel", "pyspark.ml.clustering"),
+        ("pyspark.ml.clustering", "LDAModel", "pyspark.ml.clustering"),
     ],
     "PowerIterationClustering": [
         ("pyspark.ml.connect.clustering", "PowerIterationClustering", "pyspark.ml.clustering"),

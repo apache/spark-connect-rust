@@ -422,17 +422,7 @@ macro_rules! lda_model {
                 let class = crate::ml::object::public_class::<Self>(py)
                     .unwrap_or_else(|| py.get_type::<Self>());
                 let model = class.call0()?.cast_into::<Self>()?;
-                // The uid that PySpark's constructor gave the attributes of the object.
-                params_api::sync_uid(model.as_super())?;
-                let uid = model.as_super().try_borrow()?.core.uid();
-                let object = object(&uid)?;
-                model.as_super().try_borrow_mut()?.core.bind(object);
-                // PySpark's `_java_obj` of the object, the `RemoteModelRef` of its id, in place of
-                // the None of the constructor.
-                if let Ok(attributes) = model.getattr(pyo3::intern!(py, "__dict__")) {
-                    let reference = model.as_super().try_borrow()?.core.java_obj(py)?;
-                    attributes.set_item("_java_obj", reference)?;
-                }
+                PyLDAModel::__bind_constructed(model.as_super(), object)?;
                 Ok(model)
             }
 
@@ -454,20 +444,14 @@ macro_rules! lda_model {
 
         #[pymethods]
         impl $ty {
-            /// A model of no server-side object, as the base class's constructor.
+            /// Initialize the concrete model with the same constructor semantics as LDAModel.
             #[new]
             #[pyo3(signature = (java_model=None))]
             fn __new__(
                 py: Python<'_>,
                 java_model: Option<&Bound<'_, PyAny>>,
             ) -> PyResult<PyClassInitializer<Self>> {
-                if java_model.is_some() {
-                    return Err(pyo3::exceptions::PyAssertionError::new_err(()));
-                }
-                let core = object::ModelCore::unbound(py, $jvm, $name)?;
-                // The `_java_obj` attribute of PySpark's `JavaWrapper.__init__` (see the base
-                // class's constructor).
-                core.made_java_obj();
+                let core = object::ModelCore::from_java_model::<Self>(py, $jvm, $name, java_model)?;
                 let base = PyLDAModel { core, make: Self::__make };
                 Ok(PyClassInitializer::from(base).add_subclass(Self))
             }

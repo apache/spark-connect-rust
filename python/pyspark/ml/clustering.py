@@ -28,6 +28,7 @@ def _load_clustering():
         "KMeans", "KMeansModel", "KMeansSummary",
         "BisectingKMeans", "BisectingKMeansModel", "BisectingKMeansSummary",
         "GaussianMixture", "GaussianMixtureModel", "GaussianMixtureSummary",
+        "LDA", "LDAModel", "LocalLDAModel", "DistributedLDAModel",
     )
     native = {name: getattr(_pyspark, name) for name in names}
     publish(
@@ -35,6 +36,7 @@ def _load_clustering():
         eager_params=(
             "KMeans", "KMeansModel", "BisectingKMeans", "BisectingKMeansModel",
             "GaussianMixture", "GaussianMixtureModel",
+            "LDA", "LDAModel", "LocalLDAModel", "DistributedLDAModel",
         ),
     )
     vars(module).update(native)

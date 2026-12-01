@@ -355,6 +355,10 @@ def user_mypy(tmp_path_factory):
     ml_aliases += [
         "import pyspark.ml.clustering as clustering",
         "import pyspark.ml.connect.clustering as native_clustering",
+        "def fit_lda(df: DataFrame) -> clustering.LDAModel:",
+        "    return native_clustering.LDA(k=2).setOptimizer('em').fit(df)",
+        "def to_local(model: native_clustering.DistributedLDAModel) -> clustering.LocalLDAModel:",
+        "    return model.toLocal()",
         "def fit_mixture(df: DataFrame) -> clustering.GaussianMixtureModel:",
         "    return native_clustering.GaussianMixture(k=2).setProbabilityCol('posterior').fit(df)",
         "def fit_bisecting(df: DataFrame) -> clustering.BisectingKMeansModel:",
@@ -366,6 +370,7 @@ def user_mypy(tmp_path_factory):
         "KMeans", "KMeansModel", "KMeansSummary",
         "BisectingKMeans", "BisectingKMeansModel", "BisectingKMeansSummary",
         "GaussianMixture", "GaussianMixtureModel", "GaussianMixtureSummary",
+        "LDA", "LDAModel", "LocalLDAModel", "DistributedLDAModel",
     ):
         ml_aliases += [
             f"def to_native_{name}(value: clustering.{name}) -> native_clustering.{name}:",

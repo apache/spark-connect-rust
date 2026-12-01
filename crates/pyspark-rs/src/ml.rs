@@ -6515,6 +6515,8 @@ impl params_api::NativeInstance for PyKMeans {
 pub struct PyLDA {
     inner: LDA,
     unsendable: Vec<&'static str>,
+    own_defaults: params_api::OwnDefaults,
+    gc_ready: crate::gc::GcReady,
 }
 
 const LDA_PARAMS: &[(&str, Kind)] = &[
@@ -6583,9 +6585,24 @@ native_pymethods! {
         let mut this = Self {
             inner: LDA::new(),
             unsendable: Vec::new(),
+            own_defaults: Vec::new(),
+            gc_ready: crate::gc::GcReady::new(),
         };
         init_params(&mut this, "LDA", &[], LDA_PARAMS, args, kwargs)?;
         Ok(this)
+    }
+
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        params_api::visit_values(&self.own_defaults, &visit)
+    }
+
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.own_defaults.clear();
+        }
     }
 
     #[pyo3(
@@ -6757,6 +6774,8 @@ impl params_api::NativeInstance for PyLDA {
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                gc_ready: crate::gc::GcReady::new(),
             },
         )
     }
@@ -7384,7 +7403,7 @@ native!(
     PyRandomForestClassifier => RandomForestClassifier { defaults: own_defaults },
     PyDecisionTreeRegressor => DecisionTreeRegressor { defaults: own_defaults },
     PyRandomForestRegressor => RandomForestRegressor { defaults: own_defaults },
-    PyLDA => LDA,
+    PyLDA => LDA { defaults: own_defaults },
     PyPowerIterationClustering => PowerIterationClustering,
     PyGaussianMixture => GaussianMixture { defaults: own_defaults },
     PyKMeans => KMeans { defaults: own_defaults },

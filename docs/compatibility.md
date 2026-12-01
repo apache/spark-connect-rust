@@ -2243,8 +2243,8 @@ client:
 
 The DataFrame-based `pyspark.ml` API follows Apache Spark v4.3.0. The standard
 classification and regression estimators delegate ML operations to the Rust API, as do
-`KMeans`, `BisectingKMeans` and `GaussianMixture` in `pyspark.ml.clustering`. Operations implemented by the vendored
-Python ML code build their `spark.connect` messages with
+`KMeans`, `BisectingKMeans`, `GaussianMixture` and `LDA` in `pyspark.ml.clustering`.
+Operations implemented by the vendored Python ML code build their `spark.connect` messages with
 `pyspark.sql.connect.proto`, which is the drop-in's own protobuf runtime in Rust
 (`pyspark.sql.connect.proto._rust`) in place of the generated modules of Apache Spark, whether or
 not `protobuf` is installed, so `protobuf` is not a dependency of `pyspark-client-rust`. The runtime
@@ -5254,11 +5254,12 @@ PySpark 4.3.0: KMeans, BisectingKMeans, GaussianMixture, LDA and PowerIterationC
 The Rust models' members and persistence are in "Native clustering models (Rust API)".
 
 Rust `ml::LDA` supports online and EM training and cached-model DataFrame transforms.
-Python exposes `LDA` through `pyspark.ml.connect` and `pyspark.ml.connect.clustering`;
-`fit` returns a `DistributedLDAModel` of the `em` optimizer and a `LocalLDAModel` of the `online`
-one, as PySpark's. All 14 constructor parameters have Python setters and Rust builder
-setters/getters, including document/topic concentrations, learning settings, checkpoint settings,
-seed and topic-distribution output column.
+The standard Python import, `from pyspark.ml.clustering import LDA`, uses Rust for
+fitting, model operations and persistence. Python setters update native parameters immediately.
+The compatibility imports expose the same classes. The `em` optimizer returns a
+`DistributedLDAModel` and `online` returns a `LocalLDAModel`. All 14 constructor parameters
+have Python setters and Rust builder setters/getters, including document/topic concentrations,
+learning settings, checkpoint settings, seed and topic-distribution output column.
 Both optimizers return a vector of topic probabilities per document; empty documents
 produce zero vectors. As with `pyspark.ml`, an array feature column is sent as it is, and the JVM
 rejects one whose elements may be null, such as the arrays of `createDataFrame`.
@@ -5287,7 +5288,7 @@ load. `PowerIterationClustering` has its uid and the Params API, and saves and l
 does: as the params of the server's `PowerIterationClusteringWrapper`. `LDAModel` is the base class
 of the two LDA models, as PySpark's, with the members of an LDA model but no persistence of its own:
 an LDA model is an instance of it, `LDAModel.load` is an AttributeError, and a copy or a load of a
-model is of the model's class. The vendored `pyspark.ml.clustering` API is unchanged.
+model is of the model's class.
 
 ## Native feature stages
 

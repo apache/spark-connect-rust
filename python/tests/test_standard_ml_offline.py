@@ -29,12 +29,16 @@ from pyspark.ml.classification import (
     RandomForestClassifier,
 )
 from pyspark.ml.clustering import (
+    LDA,
     BisectingKMeans,
     BisectingKMeansModel,
+    DistributedLDAModel,
     GaussianMixture,
     GaussianMixtureModel,
     KMeans,
     KMeansModel,
+    LDAModel,
+    LocalLDAModel,
 )
 from pyspark.ml.regression import (
     AFTSurvivalRegression,
@@ -70,7 +74,7 @@ def _model_name(estimator_cls):
     params=[
         LogisticRegression, LinearSVC, MultilayerPerceptronClassifier, LinearRegression,
         GeneralizedLinearRegression, AFTSurvivalRegression, FMRegressor, FMClassifier,
-        KMeans, BisectingKMeans, GaussianMixture,
+        KMeans, BisectingKMeans, GaussianMixture, LDA,
     ],
     ids=lambda cls: cls.__name__,
 )
@@ -83,67 +87,54 @@ def estimator_cls(request):
 )
 @pytest.mark.parametrize("persistence_first", ["read", "write"])
 def test_public_classes_are_identical_in_either_import_order(first, persistence_first, estimator_cls):
+    module = estimator_cls.__module__
+    first_module = module if first == "standard" else module.replace("pyspark.ml.", "pyspark.ml.connect.")
     code = """
 import importlib
 import pickle
+import sys
 from pyspark import _pyspark
-importlib.import_module(FIRST)
-public = importlib.import_module("pyspark.ml.classification")
-# Exercise persistence before the explicit legacy import. That import used to be necessary
-# to register the native reader/writer classes with their Python API (overwrite, option, ...).
-estimator = public.LogisticRegression(maxIter=3)
-getattr(estimator, PERSISTENCE_FIRST)()
+first, module, operation, name, model_name = sys.argv[1:]
+importlib.import_module(first)
+public = importlib.import_module(module)
+estimator_cls = getattr(public, name)
+estimator = estimator_cls(maxIter=3)
+# Exercise persistence before importing the compatibility module explicitly.
+getattr(estimator, operation)()
 writer = estimator.write()
 assert writer.overwrite() is writer and writer.shouldOverwrite
 assert writer.option("example", "value") is writer
-assert public.LogisticRegression.read()._clazz is public.LogisticRegression
-legacy = importlib.import_module("pyspark.ml.connect.classification")
-names = (
-    "LogisticRegression", "LogisticRegressionModel", "LogisticRegressionSummary",
-    "LogisticRegressionTrainingSummary", "BinaryLogisticRegressionSummary",
-    "BinaryLogisticRegressionTrainingSummary",
-)
-from pyspark.ml._upstream import classification as reference
-for name in names:
-    cls = getattr(public, name)
-    assert cls.__doc__ == getattr(reference, name).__doc__
-    assert cls is getattr(legacy, name)
-    assert cls.__module__ == "pyspark.ml.classification"
-    assert issubclass(cls, getattr(_pyspark, name))
-    assert pickle.loads(pickle.dumps(cls)) is cls
+assert estimator_cls.read()._clazz is estimator_cls
+legacy = importlib.import_module(module.replace("pyspark.ml.", "pyspark.ml.connect."))
+reference = importlib.import_module(module.replace("pyspark.ml.", "pyspark.ml._upstream."))
+model_cls = getattr(reference, model_name)
+stem = model_name.removesuffix("Model")
+summaries = {p + stem + s for p in ("", "Binary") for s in ("Summary", "TrainingSummary")}
+for member in reference.__all__:
+    ref = getattr(reference, member)
+    if member == name or member in summaries or issubclass(ref, model_cls):
+        cls = getattr(public, member)
+        assert cls.__doc__ == ref.__doc__
+        assert cls is getattr(legacy, member)
+        assert cls.__module__ == module
+        assert issubclass(cls, getattr(_pyspark, member))
+        assert pickle.loads(pickle.dumps(cls)) is cls
 """
-    if estimator_cls is not LogisticRegression:
-        code = code.replace('"BinaryLogisticRegressionSummary",', "").replace(
-            '"BinaryLogisticRegressionTrainingSummary",', "",
-        )
-    if estimator_cls in (AFTSurvivalRegression, FMRegressor):
-        code = code.replace('"LogisticRegressionSummary",', "").replace(
-            '"LogisticRegressionTrainingSummary",', "",
-        )
-    if estimator_cls in (KMeans, BisectingKMeans, GaussianMixture):
-        code = code.replace('"LogisticRegressionTrainingSummary",', "")
-    model_prefix = _model_name(estimator_cls).removesuffix("Model")
-    for suffix in ("Model", "Summary", "TrainingSummary"):
-        code = code.replace("LogisticRegression" + suffix, model_prefix + suffix)
-    code = code.replace("LogisticRegression", estimator_cls.__name__)
-    module = estimator_cls.__module__
-    code = code.replace("classification", module.rsplit(".", 1)[1])
-    first_module = module if first == "standard" else module.replace("pyspark.ml.", "pyspark.ml.connect.")
-    code = code.replace("PERSISTENCE_FIRST", repr(persistence_first)).replace("FIRST", repr(first_module))
     subprocess.run(
-        [sys.executable, "-c", code],
+        [sys.executable, "-c", code, first_module, module, persistence_first,
+         estimator_cls.__name__, _model_name(estimator_cls)],
         env=dict(os.environ), check=True, capture_output=True, text=True,
     )
 
 
 def test_params_copy_and_pickle_keep_the_standard_api(estimator_cls):
-    estimator = estimator_cls(maxIter=3, predictionCol="group")
+    estimator = estimator_cls(maxIter=3)
     assert isinstance(estimator, getattr(_pyspark, estimator_cls.__name__))
     assert estimator.fit.__func__ is Estimator.fit
-    assert estimator.setParams(maxIter=5) is estimator
-    assert estimator.getMaxIter() == 5 and estimator.getPredictionCol() == "group"
     assert estimator.isSet(estimator.maxIter) and not estimator.isSet(estimator.featuresCol)
     assert estimator.getFeaturesCol() == "features"
+    assert estimator.setParams(maxIter=5, featuresCol="input") is estimator
+    assert estimator.getMaxIter() == 5 and estimator.getFeaturesCol() == "input"
     copied = estimator.copy({estimator.maxIter: 2})
     assert type(copied) is estimator_cls and copied.uid == estimator.uid
     assert copied.getMaxIter() == 2 and estimator.getMaxIter() == 5
@@ -225,8 +216,8 @@ from pyspark import _pyspark
 from pyspark.ml.classification import LogisticRegression
 estimator = LogisticRegression(maxIter=3)
 assert isinstance(estimator, _pyspark.LogisticRegression)
-estimator.setPredictionCol("group")
-assert copy.deepcopy(estimator).getPredictionCol() == "group"
+estimator.setFeaturesCol("input")
+assert copy.deepcopy(estimator).getFeaturesCol() == "input"
 assert pickle.loads(pickle.dumps(estimator)).getMaxIter() == 3
 assert estimator.write().overwrite().shouldOverwrite
 assert LogisticRegression.read()._clazz is LogisticRegression
@@ -244,11 +235,11 @@ def _assert_native_params_match(instance):
 
 
 def test_constructor_and_parameter_mutations_update_native_estimator_immediately(estimator_cls):
-    estimator = estimator_cls(maxIter=3, predictionCol="group")
+    estimator = estimator_cls(maxIter=3, featuresCol="input")
     _assert_native_params_match(estimator)
     assert estimator.setMaxIter(20) is estimator
     _assert_native_params_match(estimator)
-    assert estimator.setParams(maxIter=21, predictionCol="new_prediction") is estimator
+    assert estimator.setParams(maxIter=21, featuresCol="new_input") is estimator
     _assert_native_params_match(estimator)
     assert estimator.set(estimator.maxIter, 22) is None
     _assert_native_params_match(estimator)
@@ -281,13 +272,13 @@ def test_model_and_estimator_threshold_setters_update_native_params(cls):
 
 
 def test_partial_mutation_keeps_native_state_and_original_conversion_error(estimator_cls):
-    estimator = estimator_cls(maxIter=3, predictionCol="group")
-    with pytest.raises(TypeError, match='Invalid param value given for param "predictionCol"'):
-        estimator._set(maxIter=9, predictionCol=object())
-    assert estimator.getMaxIter() == 9 and estimator.getPredictionCol() == "group"
+    estimator = estimator_cls(maxIter=3, featuresCol="input")
+    with pytest.raises(TypeError, match='Invalid param value given for param "featuresCol"'):
+        estimator._set(maxIter=9, featuresCol=object())
+    assert estimator.getMaxIter() == 9 and estimator.getFeaturesCol() == "input"
     _assert_native_params_match(estimator)
-    with pytest.raises(TypeError, match='Invalid default param value given for param "predictionCol"'):
-        estimator._setDefault(maxIter=8, predictionCol=object())
+    with pytest.raises(TypeError, match='Invalid default param value given for param "featuresCol"'):
+        estimator._setDefault(maxIter=8, featuresCol=object())
     _assert_native_params_match(estimator)
 
 
@@ -364,9 +355,9 @@ def test_subclass_setters_and_fit_overrides_observe_current_native_params(estima
 
 
 def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.clustering import LDA
+    from pyspark.ml.connect.clustering import PowerIterationClustering
 
-    estimator = LDA()
+    estimator = PowerIterationClustering()
     previous = _pyspark._ml_params(estimator)
     estimator.setMaxIter(17)
     assert estimator.getMaxIter() == 17
@@ -460,6 +451,19 @@ def test_gaussian_mixture_probability_params_sync_on_estimator_and_model():
         copied = instance.copy({instance.probabilityCol: "copied"})
         assert copied.getProbabilityCol() == "copied" and instance.getProbabilityCol() == "posterior"
         _assert_native_params_match(copied)
+
+
+@pytest.mark.parametrize("cls", [LDA, LDAModel, LocalLDAModel, DistributedLDAModel])
+def test_lda_params_sync_across_estimator_and_model_hierarchy(cls):
+    instance = cls().setSeed(17).setTopicDistributionCol("posterior")
+    if cls is LDA:
+        instance.setParams(docConcentration=[1.2, 1.3], topicConcentration=1.1, optimizer="em")
+    _assert_native_params_match(instance)
+    copied = instance.copy({instance.topicDistributionCol: "copied"})
+    assert type(copied) is cls and copied.getTopicDistributionCol() == "copied"
+    assert instance.getTopicDistributionCol() == "posterior"
+    for other in (copied, pickle.loads(pickle.dumps(instance)), copy.deepcopy(instance)):
+        _assert_native_params_match(other)
 
 
 def test_factorization_regression_setters_and_seed_update_native_params():

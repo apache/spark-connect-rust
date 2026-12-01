@@ -5974,6 +5974,30 @@ def test_native_ml_rejects_pandas_before_any_requests(ml_mock, pandas_ml_input, 
         assert requests() == sent
 
 
+@pytest.mark.parametrize("name", ["LocalLDAModel", "DistributedLDAModel"])
+def test_lda_concrete_models_wrap_an_existing_model_reference(ml_mock, name):
+    import gc
+
+    from pyspark.ml import clustering
+    from pyspark.ml.util import RemoteModelRef
+
+    spark, service = ml_mock
+    cls = getattr(clustering, name)
+    with pytest.raises(AssertionError):
+        cls("existing-lda")
+    reference = RemoteModelRef("existing-lda")
+    model = cls(reference)
+    assert model._java_obj is reference and reference._ref_count == 1
+    copied = model.copy()
+    assert type(copied) is cls and copied._java_obj is reference and reference._ref_count == 2
+    transform = _relation(copied.transform(spark.range(1))).ml_relation.transform
+    assert transform.obj_ref.id == "existing-lda"
+    del copied, model
+    gc.collect()
+    assert "existing-lda" in _deleted_ids(service, ["existing-lda"])
+    assert reference._ref_count == 0
+
+
 def test_the_models_of_objects_of_the_server_are_of_their_constructors_as_pysparks(ml_mock):
     # PySpark makes the model of an object that a fetch returns of its class's constructor, of
     # no params (`DecisionTreeClassificationModel(RemoteModelRef(m))` of a tree of an ensemble,
@@ -5981,7 +6005,7 @@ def test_the_models_of_objects_of_the_server_are_of_their_constructors_as_pyspar
     # and its param maps, of the defaults in the order in which its classes set them, which is
     # not of their names (as the maps of a fit or a load are, of `_resetUid`).
     import pyspark.ml.classification as classification_reference
-    import pyspark.ml.clustering as clustering_reference
+    from pyspark.ml._upstream import clustering as clustering_reference
     from pyspark.ml.connect import classification, clustering
 
     spark, service = ml_mock
