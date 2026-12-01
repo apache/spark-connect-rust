@@ -5327,6 +5327,11 @@ learned vectors through Rust, including the original minima and maxima, median a
 quantile range, mean, and standard deviation. `Normalizer` uses the native
 transformer directly.
 
+Standard `Binarizer`, `Bucketizer`, and `QuantileDiscretizer` use Rust for their
+Spark Connect operations. A fitted discretizer returns a new `Bucketizer` with
+its own UID and the learned `splits` or `splitsArray`. It can transform data and
+be saved and loaded independently of the estimator.
+
 | Area | Stages |
 | --- | --- |
 | Text and categorical features | CountVectorizer, HashingTF, IDF, Word2Vec, Tokenizer, RegexTokenizer, NGram, StopWordsRemover, StringIndexer, IndexToString, OneHotEncoder, TargetEncoder, FeatureHasher |

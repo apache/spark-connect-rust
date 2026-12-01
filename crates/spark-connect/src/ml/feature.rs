@@ -1468,19 +1468,7 @@ impl QuantileDiscretizer {
     /// `getSplitsArray`, with its `inputCols` and `outputCols`. The bucketizer is a new stage,
     /// of its own uid, which holds no server-side object.
     pub fn fit_bucketizer(&mut self, df: &DataFrame) -> MlResult<Bucketizer> {
-        let model = Estimator::fit(self, df)?;
-        let object = model
-            .ml_ref()
-            .ok_or_else(|| SparkError::connect_msg("QuantileDiscretizer: no fitted model"))?
-            .clone();
-        let model = QuantileDiscretizerModel {
-            operator: MlOperator::new(
-                "org.apache.spark.ml.feature.Bucketizer",
-                OperatorType::Model,
-            ),
-            params: Params::new(),
-            cached: object,
-        };
+        let model = self.fit(df)?;
         let bucketizer = Bucketizer::new().set_handle_invalid(self.handle_invalid());
         Ok(match self.input_col() {
             Some(input_col) => bucketizer

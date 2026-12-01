@@ -2229,3 +2229,74 @@ def test_standard_normalizer_preserves_sparse_vectors_and_zero_norm(session, tmp
     assert isinstance(zero, SparseVector) and zero.size == 3 and len(zero.indices) == 0
     result = restored.transform(frame).orderBy("id").first().scaled
     assert list(result) == [-0.5, 1, 0] and restored.getP() == float("inf")
+
+
+def test_standard_discretization_boundaries_and_persistence(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import Binarizer, Bucketizer, QuantileDiscretizer
+
+    inf = float("inf")
+    train = session.createDataFrame([(i, float(i), float(7 - i)) for i in range(8)], ["id", "x", "y"])
+    test = session.createDataFrame([
+        (0, -inf, inf), (1, 0.0, 3.0), (2, 2.0, 6.0), (3, inf, -inf),
+        (4, float("nan"), float("nan")),
+    ], train.schema)
+
+    def roundtrip(stage, name):
+        path = str(tmp_path / name)
+        stage.save(path)
+        restored = type(stage).load(path)
+        assert type(restored) is type(stage) and restored.uid == stage.uid
+        return restored
+
+    binary = roundtrip(Binarizer(inputCols=["x", "y"], outputCols=["bx", "by"], thresholds=[0, 3]), "binary")
+    fixed = roundtrip(Bucketizer(inputCol="x", outputCol="fixed", splits=[-inf, 0, 2, inf],
+                                 handleInvalid="keep"), "fixed")
+    quantiles = roundtrip(QuantileDiscretizer(
+        inputCols=["x", "y"], outputCols=["qx", "qy"], relativeError=0.0, handleInvalid="keep",
+    ), "quantiles")
+    learned = quantiles.fit(train, {quantiles.numBucketsArray: [2, 4]})
+    assert type(learned) is Bucketizer and learned.uid != quantiles.uid
+    assert not quantiles.isSet(quantiles.numBucketsArray)
+    learned = roundtrip(learned, "learned")
+    assert learned.getSplitsArray() == [[-inf, 3, inf], [-inf, 1, 3, 5, inf]]
+    result = learned.transform(fixed.transform(binary.transform(test)))
+    assert [tuple(r) for r in result.orderBy("id").select("bx", "by", "fixed", "qx", "qy").collect()] == [
+        (0, 1, 0, 0, 3), (0, 0, 1, 0, 2), (1, 1, 2, 0, 3), (1, 0, 2, 1, 0), (0, 0, 3, 2, 4),
+    ]
+    assert learned.transform(test, {learned.handleInvalid: "skip"}).count() == 4
+    assert learned.getHandleInvalid() == "keep"
+
+
+def test_standard_discretizer_model_factory_and_getters(session, native_operations_only):
+    from pyspark.ml.feature import Bucketizer, QuantileDiscretizer, StringIndexerModel
+
+    class WithGetter(QuantileDiscretizer):
+        def getOutputCol(self):
+            return "fromGetter"
+
+        def _copyValues(self, to, extra=None):
+            return (super()._copyValues(to, extra), self.uid)
+
+    train = session.createDataFrame([(float(i),) for i in range(8)], ["x"])
+    stage = WithGetter(inputCol="x", numBuckets=3, relativeError=0.0)
+    bucket, source = stage.fit(train)
+    assert type(bucket) is Bucketizer and source == stage.uid and bucket.uid != source
+    assert bucket.getSplits() == [-float("inf"), 2, 5, float("inf")]
+    assert bucket.getOutputCol() == "fromGetter" and bucket.transform(train).count() == 8
+
+    class Indexer(QuantileDiscretizer):
+        def _create_model(self, reference):
+            return StringIndexerModel(reference)
+
+    indexer = Indexer(inputCol="x", outputCol="idx")
+    indexer._java_obj = "org.apache.spark.ml.feature.StringIndexer"
+    model = indexer.fit(train)
+    assert type(model) is StringIndexerModel and model.uid == indexer.uid
+    assert model.labels == [str(float(i)) for i in range(8)]
+    predictions = model.transform(train)
+    del model
+    gc.collect()
+    assert predictions.select("idx").count() == 8
+    native_operations_only.undo()
+    del predictions
+    gc.collect()

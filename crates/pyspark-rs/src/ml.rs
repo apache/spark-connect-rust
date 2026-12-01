@@ -687,25 +687,36 @@ where
     M: params_api::ParamsHolder + pyo3::PyTypeInfo + object::ModelObject,
 {
     fit_with(slf, dataset, params, || {
-        if !has_custom_model_hooks(slf)? {
+        if !has_custom_model_hooks(slf, &["_create_model", "_copyValues"])? {
             return fit_native_model(slf, dataset, make_model).map(Py::into_any);
         }
-        let py = slf.py();
         let df = dataset_of(dataset, "fit")?;
         let trained = run_estimator_fit(slf, &mut snapshot(slf)?, &df)?;
-        let object = trained.ml_ref().ok_or_else(|| {
-            pyo3::exceptions::PyRuntimeError::new_err("The fitted model has no server reference")
-        })?;
-        let reference = object::remote_model_ref(py, object.id())?;
-        let slf = slf.as_any();
-        let model = slf.call_method1("_create_model", (reference,))?;
-        object.keep();
-        model.call_method1("_resetUid", (slf.getattr("uid")?,))?;
-        Ok(slf.call_method1("_copyValues", (model,))?.unbind())
+        finish_custom_fit(slf, trained.as_ref())
     })
 }
 
-fn has_custom_model_hooks<T: PyClass>(slf: &Bound<'_, T>) -> PyResult<bool> {
+/// Pass the fitted server reference to a Python model factory, then copy its parameters.
+/// PySpark keeps a returned Bucketizer's fresh UID.
+fn finish_custom_fit<T: PyClass>(slf: &Bound<'_, T>, trained: &dyn Model) -> PyResult<Py<PyAny>> {
+    let object = trained.ml_ref().ok_or_else(|| {
+        pyo3::exceptions::PyRuntimeError::new_err("The fitted model has no server reference")
+    })?;
+    let slf = slf.as_any();
+    let reference = object::remote_model_ref(slf.py(), object.id())?;
+    let model = slf.call_method1("_create_model", (reference,))?;
+    object.keep();
+    if !model
+        .getattr("__class__")?
+        .getattr("__name__")?
+        .eq("Bucketizer")?
+    {
+        model.call_method1("_resetUid", (slf.getattr("uid")?,))?;
+    }
+    Ok(slf.call_method1("_copyValues", (model,))?.unbind())
+}
+
+fn has_custom_model_hooks<T: PyClass>(slf: &Bound<'_, T>, names: &[&str]) -> PyResult<bool> {
     let Some(class) = object::public_class::<T>(slf.py()) else {
         return Ok(false);
     };
@@ -713,7 +724,7 @@ fn has_custom_model_hooks<T: PyClass>(slf: &Bound<'_, T>) -> PyResult<bool> {
     if !slf.is_instance(&class)? {
         return Ok(false);
     }
-    for name in ["_create_model", "_copyValues"] {
+    for &name in names {
         let default = class.getattr(name)?;
         let method = slf.getattr(name)?;
         if !method
