@@ -2375,3 +2375,83 @@ def test_standard_interaction_metadata_and_polynomial_expansion(session, native_
         assert isinstance(row.quadratic, SparseVector) and row.quadratic == quadratic
     assert all(r.linear == r.v for r in (dense, sparse, zero))
     assert poly.getDegree() == 2
+
+
+@pytest.mark.parametrize("name,param,value,indices", [
+    ("ChiSqSelector", "numTopFeatures", 2, [0, 3]),
+    ("UnivariateFeatureSelector", "selectionThreshold", 0.5, [0, 3]),
+    ("VarianceThresholdSelector", "varianceThreshold", 0.5, [2, 3]),
+])
+def test_standard_feature_selectors_fit_project_and_persist(
+    session, tmp_path, native_operations_only, name, param, value, indices,
+):
+    from pyspark.ml import feature
+    from pyspark.ml.linalg import DenseVector, SparseVector
+
+    train = session.createDataFrame([
+        (float(i % 2), Vectors.dense([i % 2, 1, 10 * (i // 2), 2 * (i % 2)]))
+        for i in range(8)
+    ], ["label", "features"])
+    cls = getattr(feature, name)
+    selector = cls(outputCol="selected")
+    if name == "UnivariateFeatureSelector":
+        selector.setFeatureType("categorical").setLabelType("categorical").setSelectionMode("percentile")
+    path = str(tmp_path / "selector")
+    selector.save(path)
+    restored = cls.load(path)
+    assert type(restored) is cls and restored.uid == selector.uid
+    model = restored.fit(train, {restored.getParam(param): value})
+    model_cls = getattr(feature, name + "Model")
+    assert type(model) is model_cls and model.uid == selector.uid
+    assert model.getOrDefault(param) == value and not restored.isSet(param)
+    assert model.selectedFeatures == indices
+
+    path = str(tmp_path / "model")
+    model.save(path)
+    loaded = model_cls.load(path)
+    assert type(loaded) is model_cls and loaded.uid == model.uid
+    assert loaded.selectedFeatures == indices
+    # Model transformation accepts unlabeled data and preserves selected attribute names.
+    probe = session.createDataFrame([
+        (0, Vectors.dense([7, 5, 2, -1])),
+        (1, Vectors.sparse(4, {0: 4, 2: 6})),
+        (2, Vectors.sparse(4, {})),
+    ], ["id", "features"])
+    attrs = [{"idx": i, "name": name} for i, name in enumerate("abcd")]
+    probe = probe.withMetadata("features", {"ml_attr": {"num_attrs": 4, "attrs": {"numeric": attrs}}})
+    output = loaded.transform(probe, {loaded.outputCol: "picked"})
+    assert loaded.getOutputCol() == "selected"
+    assert output.schema["picked"].metadata["ml_attr"]["attrs"]["numeric"] == [
+        {"idx": i, "name": attrs[source]["name"]} for i, source in enumerate(indices)
+    ]
+    dense, sparse, zero = output.orderBy("id").collect()
+    assert isinstance(dense.picked, DenseVector)
+    assert isinstance(sparse.picked, SparseVector) and isinstance(zero.picked, SparseVector)
+    for row in (dense, sparse, zero):
+        assert list(row.picked) == [row.features[i] for i in indices]
+
+
+def test_variance_selector_model_factory_with_no_selected_features(session, native_operations_only):
+    from pyspark.ml.feature import VarianceThresholdSelector, VarianceThresholdSelectorModel
+
+    class SelectedModel(VarianceThresholdSelectorModel):
+        pass
+
+    class Selector(VarianceThresholdSelector):
+        def _create_model(self, reference):
+            return SelectedModel(reference)
+
+    frame = session.createDataFrame([
+        (0, Vectors.sparse(2, {0: 1})), (1, Vectors.dense([1, 0])),
+    ], ["id", "features"])
+    selector = Selector(outputCol="selected")
+    model = selector.fit(frame)
+    assert type(model) is SelectedModel and model.uid == selector.uid
+    assert model.selectedFeatures == []
+    for row in model.transform(frame).orderBy("id").collect():
+        assert type(row.selected) is type(row.features) and len(row.selected) == 0
+
+    # The Python model factory owns a remote reference that it releases on destruction.
+    native_operations_only.undo()
+    del model
+    gc.collect()

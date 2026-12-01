@@ -94,6 +94,8 @@ class ArrayAssembler(Transformer, HasInputCols, HasOutputCol, HasFeatureSizes, H
 import pyspark.ml.feature as _pysparks
 from pyspark.ml.feature import Binarizer as Binarizer
 from pyspark.ml.feature import Bucketizer as Bucketizer
+from pyspark.ml.feature import ChiSqSelector as ChiSqSelector
+from pyspark.ml.feature import ChiSqSelectorModel as ChiSqSelectorModel
 from pyspark.ml.feature import CountVectorizer as CountVectorizer
 from pyspark.ml.feature import CountVectorizerModel as CountVectorizerModel
 from pyspark.ml.feature import DCT as DCT
@@ -122,6 +124,10 @@ from pyspark.ml.feature import StopWordsRemover as StopWordsRemover
 from pyspark.ml.feature import StringIndexer as StringIndexer
 from pyspark.ml.feature import StringIndexerModel as StringIndexerModel
 from pyspark.ml.feature import Tokenizer as Tokenizer
+from pyspark.ml.feature import UnivariateFeatureSelector as UnivariateFeatureSelector
+from pyspark.ml.feature import UnivariateFeatureSelectorModel as UnivariateFeatureSelectorModel
+from pyspark.ml.feature import VarianceThresholdSelector as VarianceThresholdSelector
+from pyspark.ml.feature import VarianceThresholdSelectorModel as VarianceThresholdSelectorModel
 from pyspark.ml.feature import VectorAssembler as VectorAssembler
 from pyspark.ml.feature import VectorSizeHint as VectorSizeHint
 from pyspark.ml.feature import VectorSlicer as VectorSlicer
@@ -210,71 +216,6 @@ class BucketedRandomProjectionLSHModel(_pysparks.BucketedRandomProjectionLSHMode
     bucketLength`.
 
     .. versionadded:: 2.2.0
-    """
-class ChiSqSelector(_pysparks.ChiSqSelector):
-    """Chi-Squared feature selection, which selects categorical features to use for predicting a
-    categorical label.
-    The selector supports different selection methods: `numTopFeatures`, `percentile`, `fpr`,
-    `fdr`, `fwe`.
-
-     * `numTopFeatures` chooses a fixed number of top features according to a chi-squared test.
-
-     * `percentile` is similar but chooses a fraction of all features
-       instead of a fixed number.
-
-     * `fpr` chooses all features whose p-values are below a threshold,
-       thus controlling the false positive rate of selection.
-
-     * `fdr` uses the `Benjamini-Hochberg procedure <https://en.wikipedia.org/wiki/
-       False_discovery_rate#Benjamini.E2.80.93Hochberg_procedure>`_
-       to choose all features whose false discovery rate is below a threshold.
-
-     * `fwe` chooses all features whose p-values are below a threshold. The threshold is scaled by
-       1/numFeatures, thus controlling the family-wise error rate of selection.
-
-    By default, the selection method is `numTopFeatures`, with the default number of top features
-    set to 50.
-
-    .. deprecated:: 3.1.0
-        Use UnivariateFeatureSelector
-
-    .. versionadded:: 2.0.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame(
-    ...    [(Vectors.dense([0.0, 0.0, 18.0, 1.0]), 1.0),
-    ...     (Vectors.dense([0.0, 1.0, 12.0, 0.0]), 0.0),
-    ...     (Vectors.dense([1.0, 0.0, 15.0, 0.1]), 0.0)],
-    ...    ["features", "label"])
-    >>> selector = ChiSqSelector(numTopFeatures=1, outputCol="selectedFeatures")
-    >>> model = selector.fit(df)
-    >>> model.getFeaturesCol()
-    'features'
-    >>> model.setFeaturesCol("features")
-    ChiSqSelectorModel...
-    >>> model.transform(df).head().selectedFeatures
-    DenseVector([18.0])
-    >>> model.selectedFeatures
-    [2]
-    >>> chiSqSelectorPath = temp_path + "/chi-sq-selector"
-    >>> selector.save(chiSqSelectorPath)
-    >>> loadedSelector = ChiSqSelector.load(chiSqSelectorPath)
-    >>> loadedSelector.getNumTopFeatures() == selector.getNumTopFeatures()
-    True
-    >>> modelPath = temp_path + "/chi-sq-selector-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = ChiSqSelectorModel.load(modelPath)
-    >>> loadedModel.selectedFeatures == model.selectedFeatures
-    True
-    >>> loadedModel.transform(df).take(1) == model.transform(df).take(1)
-    True
-    """
-class ChiSqSelectorModel(_pysparks.ChiSqSelectorModel):
-    """Model fitted by :py:class:`ChiSqSelector`.
-
-    .. versionadded:: 2.0.0
     """
 class FeatureHasher(_pysparks.FeatureHasher):
     """Feature hashing projects a set of categorical or numerical features into a feature vector of
@@ -694,128 +635,6 @@ class TargetEncoderModel(_pysparks.TargetEncoderModel):
     """Model fitted by :py:class:`TargetEncoder`.
 
     .. versionadded:: 4.0.0
-    """
-class UnivariateFeatureSelector(_pysparks.UnivariateFeatureSelector):
-    """UnivariateFeatureSelector
-    Feature selector based on univariate statistical tests against labels. Currently, Spark
-    supports three Univariate Feature Selectors: chi-squared, ANOVA F-test and F-value.
-    User can choose Univariate Feature Selector by setting `featureType` and `labelType`,
-    and Spark will pick the score function based on the specified `featureType` and `labelType`.
-
-    The following combination of `featureType` and `labelType` are supported:
-
-    - `featureType` `categorical` and `labelType` `categorical`, Spark uses chi-squared,
-      i.e. chi2 in sklearn.
-    - `featureType` `continuous` and `labelType` `categorical`, Spark uses ANOVA F-test,
-      i.e. f_classif in sklearn.
-    - `featureType` `continuous` and `labelType` `continuous`, Spark uses F-value,
-      i.e. f_regression in sklearn.
-
-    The `UnivariateFeatureSelector` supports different selection modes: `numTopFeatures`,
-    `percentile`, `fpr`, `fdr`, `fwe`.
-
-    - `numTopFeatures` chooses a fixed number of top features according to a according to a
-      hypothesis.
-    - `percentile` is similar but chooses a fraction of all features
-      instead of a fixed number.
-    - `fpr` chooses all features whose p-values are below a threshold,
-      thus controlling the false positive rate of selection.
-    - `fdr` uses the `Benjamini-Hochberg procedure       <https://en.wikipedia.org/wiki/False_discovery_rate#Benjamini.E2.80.93Hochberg_procedure>`_
-      to choose all features whose false discovery rate is below a threshold.
-    - `fwe` chooses all features whose p-values are below a threshold. The threshold is scaled by
-      1 / `numFeatures`, thus controlling the family-wise error rate of selection.
-
-    By default, the selection mode is `numTopFeatures`.
-
-    .. versionadded:: 3.1.1
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame(
-    ...    [(Vectors.dense([1.7, 4.4, 7.6, 5.8, 9.6, 2.3]), 3.0),
-    ...     (Vectors.dense([8.8, 7.3, 5.7, 7.3, 2.2, 4.1]), 2.0),
-    ...     (Vectors.dense([1.2, 9.5, 2.5, 3.1, 8.7, 2.5]), 1.0),
-    ...     (Vectors.dense([3.7, 9.2, 6.1, 4.1, 7.5, 3.8]), 2.0),
-    ...     (Vectors.dense([8.9, 5.2, 7.8, 8.3, 5.2, 3.0]), 4.0),
-    ...     (Vectors.dense([7.9, 8.5, 9.2, 4.0, 9.4, 2.1]), 4.0)],
-    ...    ["features", "label"])
-    >>> selector = UnivariateFeatureSelector(outputCol="selectedFeatures")
-    >>> selector.setFeatureType("continuous").setLabelType("categorical").setSelectionThreshold(1)
-    UnivariateFeatureSelector...
-    >>> model = selector.fit(df)
-    >>> model.getFeaturesCol()
-    'features'
-    >>> model.setFeaturesCol("features")
-    UnivariateFeatureSelectorModel...
-    >>> model.transform(df).head().selectedFeatures
-    DenseVector([7.6])
-    >>> model.selectedFeatures
-    [2]
-    >>> selectorPath = temp_path + "/selector"
-    >>> selector.save(selectorPath)
-    >>> loadedSelector = UnivariateFeatureSelector.load(selectorPath)
-    >>> loadedSelector.getSelectionThreshold() == selector.getSelectionThreshold()
-    True
-    >>> modelPath = temp_path + "/selector-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = UnivariateFeatureSelectorModel.load(modelPath)
-    >>> loadedModel.selectedFeatures == model.selectedFeatures
-    True
-    >>> loadedModel.transform(df).take(1) == model.transform(df).take(1)
-    True
-    """
-class UnivariateFeatureSelectorModel(_pysparks.UnivariateFeatureSelectorModel):
-    """Model fitted by :py:class:`UnivariateFeatureSelector`.
-
-    .. versionadded:: 3.1.1
-    """
-class VarianceThresholdSelector(_pysparks.VarianceThresholdSelector):
-    """Feature selector that removes all low-variance features. Features with a
-    (sample) variance not greater than the threshold will be removed. The default is to keep
-    all features with non-zero variance, i.e. remove the features that have the
-    same value in all samples.
-
-    .. versionadded:: 3.1.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame(
-    ...    [(Vectors.dense([6.0, 7.0, 0.0, 7.0, 6.0, 0.0]),),
-    ...     (Vectors.dense([0.0, 9.0, 6.0, 0.0, 5.0, 9.0]),),
-    ...     (Vectors.dense([0.0, 9.0, 3.0, 0.0, 5.0, 5.0]),),
-    ...     (Vectors.dense([0.0, 9.0, 8.0, 5.0, 6.0, 4.0]),),
-    ...     (Vectors.dense([8.0, 9.0, 6.0, 5.0, 4.0, 4.0]),),
-    ...     (Vectors.dense([8.0, 9.0, 6.0, 0.0, 0.0, 0.0]),)],
-    ...    ["features"])
-    >>> selector = VarianceThresholdSelector(varianceThreshold=8.2, outputCol="selectedFeatures")
-    >>> model = selector.fit(df)
-    >>> model.getFeaturesCol()
-    'features'
-    >>> model.setFeaturesCol("features")
-    VarianceThresholdSelectorModel...
-    >>> model.transform(df).head().selectedFeatures
-    DenseVector([6.0, 7.0, 0.0])
-    >>> model.selectedFeatures
-    [0, 3, 5]
-    >>> varianceThresholdSelectorPath = temp_path + "/variance-threshold-selector"
-    >>> selector.save(varianceThresholdSelectorPath)
-    >>> loadedSelector = VarianceThresholdSelector.load(varianceThresholdSelectorPath)
-    >>> loadedSelector.getVarianceThreshold() == selector.getVarianceThreshold()
-    True
-    >>> modelPath = temp_path + "/variance-threshold-selector-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = VarianceThresholdSelectorModel.load(modelPath)
-    >>> loadedModel.selectedFeatures == model.selectedFeatures
-    True
-    >>> loadedModel.transform(df).take(1) == model.transform(df).take(1)
-    True
-    """
-class VarianceThresholdSelectorModel(_pysparks.VarianceThresholdSelectorModel):
-    """Model fitted by :py:class:`VarianceThresholdSelector`.
-
-    .. versionadded:: 3.1.0
     """
 class VectorIndexer(_pysparks.VectorIndexer):
     """Class for indexing categorical feature columns in a dataset of `Vector`.
