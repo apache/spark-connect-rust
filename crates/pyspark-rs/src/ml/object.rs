@@ -208,8 +208,10 @@ pub(crate) type SyncOf =
     for<'py> fn(&Bound<'py, PyAny>, &Bound<'py, PyDict>, &Bound<'py, PyDict>) -> PyResult<()>;
 /// The native `_java_obj` of an object.
 pub(crate) type JavaObjOf = for<'py> fn(&Bound<'py, PyAny>) -> PyResult<Option<Py<PyAny>>>;
-/// What the `__del__` of PySpark's class of an object does.
-pub(crate) type FinalizeOf = for<'py> fn(&Bound<'py, PyAny>) -> PyResult<()>;
+/// Create the Python `_java_obj` for an object constructed by this client.
+pub(crate) type MakeJavaObj = for<'py> fn(&Bound<'py, PyAny>) -> PyResult<()>;
+/// Finalize an object using the Python reference-release callback held by its class.
+pub(crate) type FinalizeOf = for<'py> fn(&Bound<'py, PyAny>, &Bound<'py, PyAny>) -> PyResult<()>;
 /// The shallow copy of an object of a server-side object.
 pub(crate) type CopyOf = for<'py> fn(&Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>>;
 /// The uid of the native object of an object.
@@ -234,7 +236,7 @@ pub(crate) struct NativeHelpers {
     pub(crate) finalize: Option<FinalizeOf>,
     pub(crate) copy: Option<CopyOf>,
     /// Make the `_java_obj` attribute of an object that this client made (see [`new_object`]).
-    pub(crate) make_java_obj: Option<FinalizeOf>,
+    pub(crate) make_java_obj: Option<MakeJavaObj>,
     /// Make the training summary object of a model a holder of the model's object, of the
     /// holders of the model's (see [`Holding`]).
     pub(crate) join: Option<JoinOf>,
@@ -502,9 +504,12 @@ pub(crate) fn ml_watch_traverses(
 /// class runs (see `ModelCore::finalize`); of an object of no release, nothing. Not a stable API.
 #[pyfunction]
 #[pyo3(name = "_ml_finalize")]
-pub(crate) fn ml_finalize(obj: &Bound<'_, PyAny>) -> PyResult<()> {
+pub(crate) fn ml_finalize<'py>(
+    obj: &Bound<'py, PyAny>,
+    release_reference: &Bound<'py, PyAny>,
+) -> PyResult<()> {
     match helpers_of_class(&obj.get_type())?.and_then(|helpers| helpers.finalize) {
-        Some(finalize) => finalize(obj),
+        Some(finalize) => finalize(obj, release_reference),
         None => Ok(()),
     }
 }
@@ -1931,11 +1936,14 @@ pub(crate) struct OwnedFinalization {
 }
 
 impl OwnedFinalization {
-    pub(crate) fn run(self, py: Python<'_>, reference: Option<Bound<'_, PyAny>>) -> PyResult<()> {
+    pub(crate) fn run<'py>(
+        self,
+        py: Python<'py>,
+        reference: Option<Bound<'py, PyAny>>,
+        release_reference: &Bound<'py, PyAny>,
+    ) -> PyResult<()> {
         let counted = match reference {
-            Some(reference) => py
-                .import("pyspark.ml._native_classes")?
-                .getattr("_release_native_reference")?
+            Some(reference) => release_reference
                 .call1((reference, self.remaining))
                 .map(drop),
             None => Ok(()),

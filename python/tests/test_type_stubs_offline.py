@@ -427,10 +427,12 @@ def user_mypy(tmp_path_factory):
             "    return value",
         ]
     for name in (
-        "Binarizer", "Bucketizer", "ChiSqSelector", "ChiSqSelectorModel",
+        "Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjectionLSHModel",
+        "Bucketizer", "ChiSqSelector", "ChiSqSelectorModel",
         "CountVectorizer", "CountVectorizerModel", "DCT",
         "ElementwiseProduct", "HashingTF", "IDF", "IDFModel", "IndexToString", "Interaction",
-        "MaxAbsScaler", "MaxAbsScalerModel", "MinMaxScaler", "MinMaxScalerModel",
+        "MaxAbsScaler", "MaxAbsScalerModel", "MinHashLSH", "MinHashLSHModel",
+        "MinMaxScaler", "MinMaxScalerModel",
         "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PolynomialExpansion",
         "QuantileDiscretizer", "RegexTokenizer", "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
         "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",

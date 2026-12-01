@@ -93,6 +93,8 @@ class ArrayAssembler(Transformer, HasInputCols, HasOutputCol, HasFeatureSizes, H
 # pyspark.ml._native_classes.publish).
 import pyspark.ml.feature as _pysparks
 from pyspark.ml.feature import Binarizer as Binarizer
+from pyspark.ml.feature import BucketedRandomProjectionLSH as BucketedRandomProjectionLSH
+from pyspark.ml.feature import BucketedRandomProjectionLSHModel as BucketedRandomProjectionLSHModel
 from pyspark.ml.feature import Bucketizer as Bucketizer
 from pyspark.ml.feature import ChiSqSelector as ChiSqSelector
 from pyspark.ml.feature import ChiSqSelectorModel as ChiSqSelectorModel
@@ -107,6 +109,8 @@ from pyspark.ml.feature import IndexToString as IndexToString
 from pyspark.ml.feature import Interaction as Interaction
 from pyspark.ml.feature import MaxAbsScaler as MaxAbsScaler
 from pyspark.ml.feature import MaxAbsScalerModel as MaxAbsScalerModel
+from pyspark.ml.feature import MinHashLSH as MinHashLSH
+from pyspark.ml.feature import MinHashLSHModel as MinHashLSHModel
 from pyspark.ml.feature import MinMaxScaler as MinMaxScaler
 from pyspark.ml.feature import MinMaxScalerModel as MinMaxScalerModel
 from pyspark.ml.feature import NGram as NGram
@@ -131,92 +135,6 @@ from pyspark.ml.feature import VarianceThresholdSelectorModel as VarianceThresho
 from pyspark.ml.feature import VectorAssembler as VectorAssembler
 from pyspark.ml.feature import VectorSizeHint as VectorSizeHint
 from pyspark.ml.feature import VectorSlicer as VectorSlicer
-class BucketedRandomProjectionLSH(_pysparks.BucketedRandomProjectionLSH):
-    """LSH class for Euclidean distance metrics.
-    The input is dense or sparse vectors, each of which represents a point in the Euclidean
-    distance space. The output will be vectors of configurable dimension. Hash values in the same
-    dimension are calculated by the same hash function.
-
-    .. versionadded:: 2.2.0
-
-    Notes
-    -----
-
-    - `Stable Distributions in Wikipedia article on Locality-sensitive hashing       <https://en.wikipedia.org/wiki/Locality-sensitive_hashing#Stable_distributions>`_
-    - `Hashing for Similarity Search: A Survey <https://arxiv.org/abs/1408.2927>`_
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> from pyspark.sql.functions import col
-    >>> data = [(0, Vectors.dense([-1.0, -1.0 ]),),
-    ...         (1, Vectors.dense([-1.0, 1.0 ]),),
-    ...         (2, Vectors.dense([1.0, -1.0 ]),),
-    ...         (3, Vectors.dense([1.0, 1.0]),)]
-    >>> df = spark.createDataFrame(data, ["id", "features"])
-    >>> brp = BucketedRandomProjectionLSH()
-    >>> brp.setInputCol("features")
-    BucketedRandomProjectionLSH...
-    >>> brp.setOutputCol("hashes")
-    BucketedRandomProjectionLSH...
-    >>> brp.setSeed(12345)
-    BucketedRandomProjectionLSH...
-    >>> brp.setBucketLength(1.0)
-    BucketedRandomProjectionLSH...
-    >>> model = brp.fit(df)
-    >>> model.getBucketLength()
-    1.0
-    >>> model.setOutputCol("hashes")
-    BucketedRandomProjectionLSHModel...
-    >>> model.transform(df).head()
-    Row(id=0, features=DenseVector([-1.0, -1.0]), hashes=[DenseVector([-1.0])])
-    >>> data2 = [(4, Vectors.dense([2.0, 2.0 ]),),
-    ...          (5, Vectors.dense([2.0, 3.0 ]),),
-    ...          (6, Vectors.dense([3.0, 2.0 ]),),
-    ...          (7, Vectors.dense([3.0, 3.0]),)]
-    >>> df2 = spark.createDataFrame(data2, ["id", "features"])
-    >>> model.approxNearestNeighbors(df2, Vectors.dense([1.0, 2.0]), 1).collect()
-    [Row(id=4, features=DenseVector([2.0, 2.0]), hashes=[DenseVector([1.0])], distCol=1.0)]
-    >>> model.approxSimilarityJoin(df, df2, 3.0, distCol="EuclideanDistance").select(
-    ...     col("datasetA.id").alias("idA"),
-    ...     col("datasetB.id").alias("idB"),
-    ...     col("EuclideanDistance")).show()
-    +---+---+-----------------+
-    |idA|idB|EuclideanDistance|
-    +---+---+-----------------+
-    |  3|  6| 2.23606797749979|
-    +---+---+-----------------+
-    ...
-    >>> model.approxSimilarityJoin(df, df2, 3, distCol="EuclideanDistance").select(
-    ...     col("datasetA.id").alias("idA"),
-    ...     col("datasetB.id").alias("idB"),
-    ...     col("EuclideanDistance")).show()
-    +---+---+-----------------+
-    |idA|idB|EuclideanDistance|
-    +---+---+-----------------+
-    |  3|  6| 2.23606797749979|
-    +---+---+-----------------+
-    ...
-    >>> brpPath = temp_path + "/brp"
-    >>> brp.save(brpPath)
-    >>> brp2 = BucketedRandomProjectionLSH.load(brpPath)
-    >>> brp2.getBucketLength() == brp.getBucketLength()
-    True
-    >>> modelPath = temp_path + "/brp-model"
-    >>> model.save(modelPath)
-    >>> model2 = BucketedRandomProjectionLSHModel.load(modelPath)
-    >>> model.transform(df).head().hashes == model2.transform(df).head().hashes
-    True
-    """
-class BucketedRandomProjectionLSHModel(_pysparks.BucketedRandomProjectionLSHModel):
-    r"""Model fitted by :py:class:`BucketedRandomProjectionLSH`, where multiple random vectors are
-    stored. The vectors are normalized to be unit vectors and each vector is used in a hash
-    function: :math:`h_i(x) = floor(r_i \cdot x / bucketLength)` where :math:`r_i` is the
-    i-th random unit vector. The number of buckets will be `(max L2 norm of input vectors) /
-    bucketLength`.
-
-    .. versionadded:: 2.2.0
-    """
 class FeatureHasher(_pysparks.FeatureHasher):
     """Feature hashing projects a set of categorical or numerical features into a feature vector of
     specified dimension (typically substantially smaller than that of the original feature
@@ -389,82 +307,6 @@ class ImputerModel(_pysparks.ImputerModel):
     """Model fitted by :py:class:`Imputer`.
 
     .. versionadded:: 2.2.0
-    """
-class MinHashLSH(_pysparks.MinHashLSH):
-    """LSH class for Jaccard distance.
-    The input can be dense or sparse vectors, but it is more efficient if it is sparse.
-    For example, `Vectors.sparse(10, [(2, 1.0), (3, 1.0), (5, 1.0)])` means there are 10 elements
-    in the space. This set contains elements 2, 3, and 5. Also, any input vector must have at
-    least 1 non-zero index, and all non-zero values are treated as binary "1" values.
-
-    .. versionadded:: 2.2.0
-
-    Notes
-    -----
-    See `Wikipedia on MinHash <https://en.wikipedia.org/wiki/MinHash>`_
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> from pyspark.sql.functions import col
-    >>> data = [(0, Vectors.sparse(6, [0, 1, 2], [1.0, 1.0, 1.0]),),
-    ...         (1, Vectors.sparse(6, [2, 3, 4], [1.0, 1.0, 1.0]),),
-    ...         (2, Vectors.sparse(6, [0, 2, 4], [1.0, 1.0, 1.0]),)]
-    >>> df = spark.createDataFrame(data, ["id", "features"])
-    >>> mh = MinHashLSH()
-    >>> mh.setInputCol("features")
-    MinHashLSH...
-    >>> mh.setOutputCol("hashes")
-    MinHashLSH...
-    >>> mh.setSeed(12345)
-    MinHashLSH...
-    >>> model = mh.fit(df)
-    >>> model.setInputCol("features")
-    MinHashLSHModel...
-    >>> model.transform(df).head()
-    Row(id=0, features=SparseVector(6, {0: 1.0, 1: 1.0, 2: 1.0}), hashes=[DenseVector([6179668...
-    >>> data2 = [(3, Vectors.sparse(6, [1, 3, 5], [1.0, 1.0, 1.0]),),
-    ...          (4, Vectors.sparse(6, [2, 3, 5], [1.0, 1.0, 1.0]),),
-    ...          (5, Vectors.sparse(6, [1, 2, 4], [1.0, 1.0, 1.0]),)]
-    >>> df2 = spark.createDataFrame(data2, ["id", "features"])
-    >>> key = Vectors.sparse(6, [1, 2], [1.0, 1.0])
-    >>> model.approxNearestNeighbors(df2, key, 1).collect()
-    [Row(id=5, features=SparseVector(6, {1: 1.0, 2: 1.0, 4: 1.0}), hashes=[DenseVector([6179668...
-    >>> model.approxSimilarityJoin(df, df2, 0.6, distCol="JaccardDistance").select(
-    ...     col("datasetA.id").alias("idA"),
-    ...     col("datasetB.id").alias("idB"),
-    ...     col("JaccardDistance")).show()
-    +---+---+---------------+
-    |idA|idB|JaccardDistance|
-    +---+---+---------------+
-    |  0|  5|            0.5|
-    |  1|  4|            0.5|
-    +---+---+---------------+
-    ...
-    >>> mhPath = temp_path + "/mh"
-    >>> mh.save(mhPath)
-    >>> mh2 = MinHashLSH.load(mhPath)
-    >>> mh2.getOutputCol() == mh.getOutputCol()
-    True
-    >>> modelPath = temp_path + "/mh-model"
-    >>> model.save(modelPath)
-    >>> model2 = MinHashLSHModel.load(modelPath)
-    >>> model.transform(df).head().hashes == model2.transform(df).head().hashes
-    True
-    """
-class MinHashLSHModel(_pysparks.MinHashLSHModel):
-    r"""Model produced by :py:class:`MinHashLSH`, where where multiple hash functions are stored. Each
-    hash function is picked from the following family of hash functions, where :math:`a_i` and
-    :math:`b_i` are randomly chosen integers less than prime:
-    :math:`h_i(x) = ((x \cdot a_i + b_i) \mod prime)` This hash family is approximately min-wise
-    independent according to the reference.
-
-    .. versionadded:: 2.2.0
-
-    Notes
-    -----
-    See Tom Bohman, Colin Cooper, and Alan Frieze. "Min-wise independent linear permutations."
-    Electronic Journal of Combinatorics 7 (2000): R26.
     """
 class PCA(_pysparks.PCA):
     """PCA trains a model to project vectors to a lower dimensional space of the

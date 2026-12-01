@@ -815,7 +815,7 @@ macro_rules! native_model {
 
             /// What PySpark's `__del__` of the model `obj` does (see `ModelCore::finalize`): the
             /// release of a reference of its `RemoteModelRef`, of no borrow of the model.
-            fn __ml_finalize(obj: &Bound<'_, PyAny>) -> PyResult<()> {
+            fn __ml_finalize<'py>(obj: &Bound<'py, PyAny>, release_reference: &Bound<'py, PyAny>) -> PyResult<()> {
                 let py = obj.py();
                 let model = obj.cast::<Self>()?;
                 <Self as $crate::ml::params_api::NativeInstance>::apply_attributes(model)?;
@@ -824,7 +824,7 @@ macro_rules! native_model {
                     (model.core.finalize(py)?, model.core.finalize_owned(py))
                 };
                 if let Some((finalized, reference)) = owned {
-                    finalized.run(py, reference.map(|reference| reference.into_bound(py)))?;
+                    finalized.run(py, reference.map(|reference| reference.into_bound(py)), release_reference)?;
                 }
                 if let Some(reference) = reference {
                     reference.call_method0(pyo3::intern!(py, "release_ref"))?;
@@ -1182,13 +1182,13 @@ macro_rules! native_summary {
             /// What PySpark's `__del__` of the summary `obj` does (`try_remote_del`): the release
             /// of its reference of the `RemoteModelRef` of its model (`_remote_model_obj`), of a
             /// training summary of a fit (see `object::Holding::finalize`).
-            fn __ml_finalize(obj: &Bound<'_, PyAny>) -> PyResult<()> {
+            fn __ml_finalize<'py>(obj: &Bound<'py, PyAny>, release_reference: &Bound<'py, PyAny>) -> PyResult<()> {
                 // A summary that is borrowed mutably (never, as only `__clear__` borrows it so)
                 // releases nothing, of no error of the `__del__`.
                 let finalized = obj.cast::<Self>()?.try_borrow().ok()
                     .and_then(|summary| summary.holding.get().and_then(|holding| holding.finalize()));
                 if let Some(finalized) = finalized {
-                    finalized.run(obj.py(), obj.getattr("_remote_model_obj").ok())?;
+                    finalized.run(obj.py(), obj.getattr("_remote_model_obj").ok(), release_reference)?;
                 }
                 Ok(())
             }
