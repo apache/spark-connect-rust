@@ -1,29 +1,684 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The typed accessors of OneVsRestModel. Its fit and transform run in the reduction of
-//! [`crate::ml::OneVsRest`] and [`crate::ml::OneVsRestModel`], of the class count and the pool
-//! of PySpark's `OneVsRest._fit` (see [`python_int`] and [`class_threads`]). Their persistence is
-//! PySpark's Python format (`OneVsRestWriter`, `OneVsRestModelWriter` and their readers, see the
-//! persistence section at the end of this file): what each of PySpark and this client saves, the
-//! other loads.
+//! One-vs-rest reduction and its fitted collection of binary classifiers.
+//!
+//! Class counts and worker pools follow PySpark (see [`python_int`] and [`class_threads`]).
+//! The estimator and model use PySpark’s Python persistence format.
 
+use crate::dataframe::DataFrame;
 use crate::ml::meta::{
     json_to_ml_value, load_python_metadata, metadata_item, metadata_str, ml_value_json,
     ONE_VS_REST_CLASS, ONE_VS_REST_MODEL_CLASS,
 };
 use crate::ml::{
-    join_path, json_object, load_stage, save_metadata, Classifier, DecisionTreeClassificationModel,
-    DecisionTreeClassifier, FMClassificationModel, FMClassifier, GBTClassificationModel,
-    GBTClassifier, LinearSVC, LinearSVCModel, LogisticRegression, LogisticRegressionModel,
-    MetaSave, Metadata, MlOperator, MlValue, MlWriter, Model,
-    MultilayerPerceptronClassificationModel, MultilayerPerceptronClassifier, NaiveBayes,
-    NaiveBayesModel, OneVsRest, OneVsRestModel, OperatorType, Params, PipelineStage,
-    RandomForestClassificationModel, RandomForestClassifier,
+    join_path, json_object, load_stage, meta, save_metadata, validators,
+    DecisionTreeClassificationModel, DecisionTreeClassifier, Estimator, FMClassificationModel,
+    FMClassifier, GBTClassificationModel, GBTClassifier, LinearSVC, LinearSVCModel,
+    LogisticRegression, LogisticRegressionModel, MetaSave, Metadata, MlOperator, MlValue, MlWriter,
+    Model, MultilayerPerceptronClassificationModel, MultilayerPerceptronClassifier, NaiveBayes,
+    NaiveBayesModel, OperatorType, ParamMap, Params, PipelineStage,
+    RandomForestClassificationModel, RandomForestClassifier, Transformer,
 };
 use crate::row::Value;
 use crate::session::SparkSession;
 use spark_connect_core::error::{Result, SparkError, SparkErrorKind};
+use spark_connect_proto as proto;
 use std::collections::HashMap;
 use std::sync::Arc;
+use uuid::Uuid;
+
+/// A native binary classifier that can be fitted independently for each OneVsRest class.
+#[derive(Debug, Clone)]
+pub enum Classifier {
+    LogisticRegression(LogisticRegression),
+    LinearSVC(LinearSVC),
+    DecisionTreeClassifier(DecisionTreeClassifier),
+    RandomForestClassifier(RandomForestClassifier),
+    GBTClassifier(GBTClassifier),
+    NaiveBayes(NaiveBayes),
+    FMClassifier(FMClassifier),
+    MultilayerPerceptronClassifier(MultilayerPerceptronClassifier),
+}
+
+macro_rules! classifier_from {
+    ($($name:ident),* $(,)?) => {$(
+        impl From<$name> for Classifier {
+            fn from(value: $name) -> Self { Self::$name(value) }
+        }
+    )*};
+}
+classifier_from!(
+    LogisticRegression,
+    LinearSVC,
+    DecisionTreeClassifier,
+    RandomForestClassifier,
+    GBTClassifier,
+    NaiveBayes,
+    FMClassifier,
+    MultilayerPerceptronClassifier
+);
+
+impl Classifier {
+    fn estimator_mut(&mut self) -> &mut dyn Estimator {
+        match self {
+            Self::LogisticRegression(x) => x,
+            Self::LinearSVC(x) => x,
+            Self::DecisionTreeClassifier(x) => x,
+            Self::RandomForestClassifier(x) => x,
+            Self::GBTClassifier(x) => x,
+            Self::NaiveBayes(x) => x,
+            Self::FMClassifier(x) => x,
+            Self::MultilayerPerceptronClassifier(x) => x,
+        }
+    }
+
+    /// The classifier as its estimator, of which its writer and its uid are read.
+    pub(crate) fn estimator(&self) -> &dyn Estimator {
+        match self {
+            Self::LogisticRegression(x) => x,
+            Self::LinearSVC(x) => x,
+            Self::DecisionTreeClassifier(x) => x,
+            Self::RandomForestClassifier(x) => x,
+            Self::GBTClassifier(x) => x,
+            Self::NaiveBayes(x) => x,
+            Self::FMClassifier(x) => x,
+            Self::MultilayerPerceptronClassifier(x) => x,
+        }
+    }
+
+    /// Whether this classifier accepts instance weights, that is whether it is a `HasWeightCol` of
+    /// PySpark: every classifier but the multilayer perceptron, FM included.
+    pub fn supports_weight(&self) -> bool {
+        !matches!(self, Self::MultilayerPerceptronClassifier(_))
+    }
+}
+
+/// Multiclass reduction that fits one native binary classifier per class.
+///
+/// As in PySpark, the classes are `int(max label) + 1`, of Python's `int`. Fits use independent
+/// snapshots of the base classifier and at most `parallelism` threads.
+#[derive(Debug, Clone)]
+pub struct OneVsRest {
+    operator: MlOperator,
+    params: Params,
+    classifier: Option<Classifier>,
+}
+
+impl OneVsRest {
+    pub fn new() -> Self {
+        Self {
+            operator: MlOperator::new(
+                "org.apache.spark.ml.classification.OneVsRest",
+                OperatorType::Estimator,
+            ),
+            params: Params::new(),
+            classifier: None,
+        }
+    }
+
+    /// Set the native binary classifier. Fits do not mutate the supplied estimator.
+    pub fn set_classifier(mut self, classifier: impl Into<Classifier>) -> Self {
+        self.classifier = Some(classifier.into());
+        self
+    }
+
+    /// The `parallelism` that a fit reads, of either int width, unlike [`Self::parallelism`],
+    /// which narrows it: None when it is set to a null.
+    pub fn parallelism_i64(&self) -> Option<i64> {
+        use proto::expression::literal::LiteralType as L;
+        match self.params.literal("parallelism") {
+            Some(L::Null(_)) => None,
+            Some(L::Integer(value)) => Some(i64::from(*value)),
+            Some(L::Long(value)) => Some(*value),
+            _ => Some(1),
+        }
+    }
+
+    /// The column param `name` of a fit, as its getter gives it: the set string, or `default`
+    /// when it is not set; None when it is set to a null.
+    fn column_param<'a>(&'a self, name: &str, default: &'a str) -> Option<&'a str> {
+        match self.params.literal(name) {
+            Some(proto::expression::literal::LiteralType::Null(_)) => None,
+            _ => Some(self.params.string_or(name, default)),
+        }
+    }
+
+    /// The largest label of `df`, of which PySpark's `OneVsRest._fit` takes its classes, as
+    /// `int(max) + 1`. As PySpark's, it reads it first, as
+    /// `dataset.agg({labelCol: "max"}).head()["max(" + labelCol + ")"]`: the field of that name
+    /// of the first row of the aggregate of the label column as named (which the server resolves
+    /// and names), of the column's own type, so of a string column its greatest string. It is a
+    /// null when `df` has no rows or only null labels. A label column set to a null raises the
+    /// AttributeError of PySpark's `F.col(None)` (of `str.endswith`), before any request.
+    pub fn max_label(
+        &self,
+        df: &DataFrame,
+    ) -> spark_connect_core::error::Result<crate::row::Value> {
+        let label = self
+            .column_param("labelCol", "label")
+            .ok_or_else(|| SparkError {
+                kind: SparkErrorKind::AttributeError,
+                ..SparkError::value_msg("'NoneType' object has no attribute 'endswith'")
+            })?;
+        let rows = df
+            .agg([crate::functions::max(crate::functions::col(label))])
+            .limit(1)
+            .collect()?;
+        // `head()` of no row is None, whose subscript raises this TypeError.
+        let row = rows.first().ok_or_else(|| SparkError {
+            kind: SparkErrorKind::BuiltinTypeError,
+            ..SparkError::value_msg("'NoneType' object is not subscriptable")
+        })?;
+        // As `Row.__getitem__` of a name that the row has not.
+        let key = format!("max({label})");
+        row.get_by_name(&key)
+            .cloned()
+            .ok_or_else(|| SparkError::value("KEY_NOT_EXISTS", &[("key", &key)]))
+    }
+
+    /// The fits of the classifier of each of `num_classes` classes on `training`, `threads` at a
+    /// time, as the tasks of PySpark's `OneVsRest._fit` run in its pool. `training` is the
+    /// dataset of the label, the features and the weight columns of the fit, as cached
+    /// (PySpark's `multiclassLabeled`). The binary training set of the class `index` is `training`
+    /// with the binary label `mc2b$<index>`, `1.0` of the rows whose label (the column of
+    /// `training`, `multiclassLabeled[labelCol]`) is `float(index)` and `0.0` of the others. Its
+    /// classifier is a copy of the classifier with the binary label as its `labelCol`, and the
+    /// estimator's `featuresCol` and `predictionCol` (as set, a null too, else their defaults), and
+    /// `weight` as its `weightCol`, the weight column of a classifier that takes one.
+    ///
+    /// The model of the fits, of the classes' models in the order of the classes, and the binary
+    /// training set of each class, which its model's training summary is of.
+    pub fn fit_classes(
+        &self,
+        training: &DataFrame,
+        num_classes: usize,
+        threads: usize,
+        weight: Option<&str>,
+    ) -> spark_connect_core::error::Result<(OneVsRestModel, Vec<DataFrame>)> {
+        use crate::column::{lit_double, when};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let classifier = self
+            .classifier
+            .as_ref()
+            .ok_or_else(|| classifier_unset(&self.operator.uid))?;
+        let count = num_classes;
+        let label = self.label_col();
+        let next = AtomicUsize::new(0);
+        let results = std::thread::scope(|scope| {
+            let mut workers = Vec::new();
+            for _ in 0..threads.min(count) {
+                let next = &next;
+                workers.push(scope.spawn(move || {
+                    let mut results = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        if index >= count {
+                            break;
+                        }
+                        // PySpark's `OneVsRest._fit` names the binary label of the class
+                        // "mc2b$" + str(index).
+                        let binary_label = format!("mc2b${index}");
+                        let binary = training.with_column(
+                            &binary_label,
+                            when(
+                                training.col(label).eq(lit_double(index as f64)),
+                                lit_double(1.0),
+                            )
+                            .otherwise(lit_double(0.0)),
+                        );
+                        let mut base = classifier.clone();
+                        let estimator = base.estimator_mut();
+                        let mut params = std::mem::take(estimator.params_mut())
+                            .set_param_string("labelCol", &binary_label);
+                        // The values of the estimator's getters, which a null is too.
+                        for (name, default) in
+                            [("featuresCol", "features"), ("predictionCol", "prediction")]
+                        {
+                            match self.params.get_param(name) {
+                                Some(value) => {
+                                    params.params.insert(name.to_string(), value.clone());
+                                }
+                                None => params = params.set_param_string(name, default),
+                            }
+                        }
+                        if let Some(weight) = weight {
+                            params = params.set_param_string("weightCol", weight);
+                        }
+                        *estimator.params_mut() = params;
+                        let model = estimator.fit(&binary);
+                        results.push((index, model, binary));
+                    }
+                    results
+                }));
+            }
+            let mut results = Vec::new();
+            for worker in workers {
+                results.extend(
+                    worker
+                        .join()
+                        .map_err(|_| SparkError::connect_msg("OneVsRest worker panicked"))?,
+                );
+            }
+            Ok::<_, SparkError>(results)
+        })?;
+        let mut results = results;
+        results.sort_by_key(|(index, _, _)| *index);
+        let mut models = Vec::with_capacity(count);
+        let mut datasets = Vec::with_capacity(count);
+        for (_, model, binary) in results {
+            models.push(model?);
+            datasets.push(binary);
+        }
+        let model = OneVsRestModel {
+            operator: MlOperator::with_uid(
+                "org.apache.spark.ml.classification.OneVsRestModel",
+                &self.operator.uid,
+                OperatorType::Model,
+            ),
+            // The estimator's params, as `_copyValues` copies them, but `parallelism`, which a
+            // model has not.
+            params: self.params.clone().clear_param("parallelism"),
+            models,
+            session_id: training.session.session_id().to_string(),
+            classifier: self.classifier.clone(),
+        };
+        Ok((model, datasets))
+    }
+}
+
+impl Default for OneVsRest {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// PySpark's KeyError of the fit of a OneVsRest of the uid `uid` whose classifier is not set
+/// (`getClassifier`), of the repr of the param.
+fn classifier_unset(uid: &str) -> SparkError {
+    SparkError {
+        kind: SparkErrorKind::KeyError,
+        ..SparkError::value_msg(format!(
+            "Param(parent='{uid}', name='classifier', doc='base binary classifier')"
+        ))
+    }
+}
+
+/// The storage level of PySpark's `StorageLevel.MEMORY_AND_DISK`, at which `OneVsRest._fit` and
+/// `OneVsRestModel._transform` cache a dataset that is not persisted.
+fn memory_and_disk() -> proto::StorageLevel {
+    proto::StorageLevel {
+        use_disk: true,
+        use_memory: true,
+        use_off_heap: false,
+        deserialized: false,
+        replication: 1,
+    }
+}
+
+impl Estimator for OneVsRest {
+    fn operator(&self) -> &MlOperator {
+        &self.operator
+    }
+    fn operator_mut(&mut self) -> &mut MlOperator {
+        &mut self.operator
+    }
+    fn params(&self) -> &Params {
+        &self.params
+    }
+    fn params_mut(&mut self) -> &mut Params {
+        &mut self.params
+    }
+    fn fit_impl(&mut self, df: &DataFrame) -> spark_connect_core::error::Result<Box<dyn Model>> {
+        Ok(Box::new(self.fit(df)?))
+    }
+
+    /// The values of `map` of its own params, and of its classifier's (a copy of it with `map`,
+    /// as `OneVsRest.copy` does).
+    fn apply_param_map(&mut self, map: &ParamMap) -> spark_connect_core::error::Result<()> {
+        self.ensure_operator();
+        let class = self.operator().name.clone();
+        let uid = self.operator().uid.clone();
+        meta::apply_pairs(self.params_mut(), &class, &uid, map)?;
+        if let Some(classifier) = self.classifier.as_mut() {
+            classifier.estimator_mut().apply_param_map(map)?;
+        }
+        Ok(())
+    }
+
+    /// The writer of PySpark's Python format, as `OneVsRestWriter` (see `OneVsRest::writer`).
+    fn write(&self) -> MlWriter {
+        self.writer()
+    }
+}
+
+impl OneVsRest {
+    /// Fit the typed OneVsRest model, of one fitted binary classifier per class, as PySpark's
+    /// `OneVsRest._fit` fits it, in its order:
+    /// - the classifier, of which a fit of none raises PySpark's KeyError of the param;
+    /// - the classes, `int(max) + 1` of the max label of [`Self::max_label`], of Python's `int`
+    ///   and its errors: a TypeError of a null (of no rows), a ValueError of NaN or of a string
+    ///   that is no integer, an OverflowError of an infinity; and a fraction truncated, so that a
+    ///   max label of -0.5 fits one class;
+    /// - the dataset of the label, the features and, of a classifier that takes weights, the
+    ///   weight columns (`dataset.select(labelCol, featuresCol[, weightCol])`), cached while the
+    ///   classes fit when `df` is not persisted, as `_cache_spark_dataset(...,
+    ///   StorageLevel.MEMORY_AND_DISK)` caches it: persisted, or of a copy saved under
+    ///   `SPARKML_TEMP_DFS_PATH` when that is set, which the ML helper deletes after;
+    /// - in the cache, PySpark's list of the tasks of the classes, of at most `i32::MAX` of them
+    ///   here, and its pool of `min(parallelism, classes)` threads, which needs one at least
+    ///   ("Number of processes must be at least 1", of a negative max label too), and the fits of
+    ///   the classes ([`Self::fit_classes`]).
+    pub fn fit(&mut self, df: &DataFrame) -> spark_connect_core::error::Result<OneVsRestModel> {
+        self.ensure_operator();
+        let classifier = self
+            .classifier
+            .as_ref()
+            .ok_or_else(|| classifier_unset(&self.operator.uid))?;
+        let supports_weight = classifier.supports_weight();
+        let num_classes = python_int(&self.max_label(df)?)?.saturating_add(1);
+        let label = self.label_col();
+        // `dataset.select(labelCol, None)` raises PySpark's TypeError of a column that is None.
+        let features = self
+            .column_param("featuresCol", "features")
+            .ok_or_else(|| {
+                SparkError::classed(
+                    SparkErrorKind::TypeError,
+                    "NOT_EXPECTED_TYPE",
+                    &[
+                        ("arg_name", "cols"),
+                        ("expected_type", "Column or str"),
+                        ("arg_type", "NoneType"),
+                    ],
+                )
+            })?;
+        // `weightCol` when it is set to a non-empty name and the classifier is a `HasWeightCol`.
+        let weight = self
+            .weight_col()
+            .filter(|name| !name.is_empty() && supports_weight);
+        let mut columns = vec![
+            crate::functions::col(label),
+            crate::functions::col(features),
+        ];
+        if let Some(weight) = weight {
+            columns.push(crate::functions::col(weight));
+        }
+        let training = df.select(columns);
+        let enable = is_storage_level_none(&df.storage_level()?);
+        validators::with_cached_at(&training, memory_and_disk(), enable, |cached| {
+            let threads = class_threads(num_classes, self.parallelism_i64())?;
+            let (model, _) = self.fit_classes(cached, num_classes as usize, threads, weight)?;
+            Ok(model)
+        })
+    }
+}
+
+/// A composite model whose submodels remain alive through lazy transformed DataFrames.
+pub struct OneVsRestModel {
+    operator: MlOperator,
+    params: Params,
+    models: Vec<Box<dyn Model>>,
+    session_id: String,
+    /// The classifier that fitted the models (`classifier` of PySpark's `_OneVsRestParams`).
+    classifier: Option<Classifier>,
+}
+
+impl Clone for OneVsRestModel {
+    fn clone(&self) -> Self {
+        Self {
+            operator: self.operator.clone(),
+            params: self.params.clone(),
+            models: self.models.iter().map(|m| m.clone_box()).collect(),
+            session_id: self.session_id.clone(),
+            classifier: self.classifier.clone(),
+        }
+    }
+}
+
+impl OneVsRestModel {
+    pub fn num_classes(&self) -> usize {
+        self.models.len()
+    }
+
+    /// PySpark's `OneVsRestModel._transform`, of the same DataFrame operations (and so the same
+    /// requests): the scores of each submodel, of its own params, are appended to an accumulator
+    /// column, which the rawPrediction and the prediction are derived from.
+    fn transformed(&self, df: &DataFrame) -> spark_connect_core::error::Result<DataFrame> {
+        use crate::column::{col, lit, Column};
+        use crate::expression::Expression;
+        use crate::functions::{array, array_append};
+        if df.session.session_id() != self.session_id {
+            return Err(SparkError::value_msg(
+                "A fitted ML model must transform data from its fitting session",
+            ));
+        }
+        let original = df.columns()?;
+        let acc = format!("mbc$acc{}", Uuid::new_v4());
+        let raw = self.params.string_or("rawPredictionCol", "rawPrediction");
+        let new_dataset =
+            df.with_column(&acc, array(Vec::<Column>::new()).cast_str("array<double>"));
+        // PySpark persists the dataset when its input is not persisted, at MEMORY_AND_DISK.
+        let enable = is_storage_level_none(&df.storage_level()?);
+        let aggregated =
+            validators::with_cached_at(&new_dataset, memory_and_disk(), enable, |cached| {
+                let mut aggregated = cached.clone();
+                for base in &self.models {
+                    let tmp = format!("mbc$tmp{}", Uuid::new_v4());
+                    let mut model = base.clone_box();
+                    let transformed = model.transform(&aggregated)?.select(
+                        original
+                            .iter()
+                            .map(|name| col(name))
+                            .chain([col(raw), col(&acc)]),
+                    );
+                    let updated = transformed
+                        .with_column(&tmp, array_append(col(&acc), vector_get(col(raw), lit(1))));
+                    aggregated = updated
+                        .select(
+                            original
+                                .iter()
+                                .map(|name| col(name))
+                                .chain(std::iter::once(col(&tmp))),
+                        )
+                        .with_column_renamed(&tmp, &acc);
+                }
+                Ok(aggregated)
+            })?;
+        let mut result = aggregated;
+        if !raw.is_empty() {
+            result = result.with_column(
+                raw,
+                Column::new(Expression::function(
+                    "array_to_vector",
+                    vec![col(&acc).expression().clone()],
+                )),
+            );
+        }
+        let prediction = self.params.string_or("predictionCol", "prediction");
+        if !prediction.is_empty() {
+            // The index of the classifier with the highest score as the prediction.
+            result = result.with_column(prediction, array_argmax(col(&acc)).cast_str("double"));
+        }
+        Ok(result.drop([acc]))
+    }
+}
+
+/// Whether a storage level is PySpark's `StorageLevel(False, False, False, False)` (of replication
+/// 1, which its `==` compares too): the storage of a DataFrame that is not persisted.
+fn is_storage_level_none(level: &proto::StorageLevel) -> bool {
+    !level.use_disk
+        && !level.use_memory
+        && !level.use_off_heap
+        && !level.deserialized
+        && level.replication == 1
+}
+
+/// PySpark's `InternalFunction.vector_get`: the element `idx` of the vector `vec`, which is dense
+/// or sparse, and an error for an index out of range.
+fn vector_get(vec: crate::column::Column, idx: crate::column::Column) -> crate::column::Column {
+    use crate::column::{lit, lit_double, lit_string, when, Column};
+    use crate::expression::Expression;
+    use crate::functions::{array_size, get, raise_error, unwrap_udt};
+    let unwrapped = unwrap_udt(vec);
+    let is_dense = unwrapped.clone().get_field("type").eq(lit(1));
+    let values = unwrapped.clone().get_field("values");
+    let size = when(is_dense.clone(), array_size(values.clone()))
+        .otherwise(unwrapped.clone().get_field("size"));
+    // The internal function of the server, sent without a flag, as PySpark's connect client does.
+    let sparse_idx = Column::new(Expression::function(
+        "array_binary_search",
+        vec![
+            unwrapped.clone().get_field("indices").expression().clone(),
+            idx.expression().clone(),
+        ],
+    ));
+    let value = when(is_dense, get(values.clone(), idx.clone()))
+        .when(
+            sparse_idx.clone().ge(lit(0)),
+            get(values.clone(), sparse_idx),
+        )
+        .otherwise(lit_double(0.0));
+    let message = Column::new(Expression::function(
+        "printf",
+        vec![
+            lit_string("Vector index must be in [0, %s), but got %s")
+                .expression()
+                .clone(),
+            size.clone().expression().clone(),
+            idx.clone().expression().clone(),
+        ],
+    ));
+    when(
+        idx.clone().ge(lit(0)).and(idx.clone().lt(size.clone())),
+        value,
+    )
+    .otherwise(raise_error(message))
+}
+
+/// PySpark's `InternalFunction.array_argmax`: the index of the first greatest of `scores`, which
+/// ignores NaN and null, and is -1 when no score is above negative infinity.
+fn array_argmax(scores: crate::column::Column) -> crate::column::Column {
+    use crate::column::{lit, lit_double, when};
+    use crate::functions::{aggregate_with_finish, r#struct};
+    aggregate_with_finish(
+        scores,
+        r#struct([
+            lit_double(f64::NEG_INFINITY).alias("v"),
+            lit(-1).alias("i"),
+            lit(0).alias("j"),
+        ]),
+        |args| {
+            let acc = args[0].clone();
+            let value = args[1].clone();
+            let best = acc.clone().get_field("v");
+            let index = acc.clone().get_field("i");
+            let current = acc.get_field("j");
+            when(
+                value
+                    .clone()
+                    .is_nan()
+                    .not()
+                    .and(value.clone().is_null().not())
+                    .and(value.clone().gt(best.clone())),
+                r#struct([
+                    value.alias("v"),
+                    current.clone().alias("i"),
+                    current.clone() + lit(1),
+                ]),
+            )
+            .otherwise(r#struct([
+                best.alias("v"),
+                index.alias("i"),
+                current + lit(1),
+            ]))
+        },
+        |args| args[0].clone().get_field("i"),
+    )
+}
+
+impl Transformer for OneVsRestModel {
+    fn operator(&self) -> &MlOperator {
+        &self.operator
+    }
+    fn operator_mut(&mut self) -> &mut MlOperator {
+        &mut self.operator
+    }
+    fn params(&self) -> &Params {
+        &self.params
+    }
+    fn params_mut(&mut self) -> &mut Params {
+        &mut self.params
+    }
+    fn transform_impl(&mut self, df: &DataFrame) -> spark_connect_core::error::Result<DataFrame> {
+        self.transformed(df)
+    }
+
+    /// The values of `map` of its own params, and of each of its models' (a copy of each with
+    /// `map`, as `OneVsRestModel.copy` copies them: `[model.copy(extra) for model in
+    /// self.models]`), so that a value of a param of the classifier's uid, the models' own, sets
+    /// it in each model, as of `model.transform(dataset, {lr.featuresCol: "f2"})`.
+    fn apply_param_map(&mut self, map: &ParamMap) -> spark_connect_core::error::Result<()> {
+        self.ensure_operator();
+        let class = self.operator().name.clone();
+        let uid = self.operator().uid.clone();
+        meta::apply_pairs(self.params_mut(), &class, &uid, map)?;
+        for model in &mut self.models {
+            model.apply_param_map(map)?;
+        }
+        Ok(())
+    }
+
+    fn build_ml_relation(
+        &self,
+        df: &DataFrame,
+    ) -> spark_connect_core::error::Result<proto::MlRelation> {
+        // The composite transform is a SQL plan, represented as the input of an identity
+        // SQLTransformer when a caller specifically requests an MlRelation.
+        Ok(proto::MlRelation {
+            ml_type: Some(proto::ml_relation::MlType::Transform(Box::new(
+                proto::ml_relation::Transform {
+                    operator: Some(proto::ml_relation::transform::Operator::Transformer(
+                        MlOperator::new(
+                            "org.apache.spark.ml.feature.SQLTransformer",
+                            OperatorType::Transformer,
+                        )
+                        .to_proto(),
+                    )),
+                    input: Some(Box::new(self.transformed(df)?.relation()?)),
+                    params: Some(
+                        Params::new()
+                            .set_param_string("statement", "SELECT * FROM __THIS__")
+                            .to_proto(),
+                    ),
+                },
+            ))),
+            ..Default::default()
+        })
+    }
+}
+impl Model for OneVsRestModel {
+    fn clone_box(&self) -> Box<dyn Model> {
+        Box::new(self.clone())
+    }
+
+    /// Of the models of the classes, whose training summaries are of their binary training sets.
+    fn held_parts(&self) -> Vec<crate::gc::PartRef<'_>> {
+        self.models
+            .iter()
+            .flat_map(|model| model.held_parts())
+            .collect()
+    }
+
+    fn clear_held_parts(&mut self) {
+        for model in &mut self.models {
+            model.clear_held_parts();
+        }
+    }
+
+    /// The writer of PySpark's Python format, as `OneVsRestModelWriter` (see
+    /// `OneVsRestModel::writer`).
+    fn write(&self) -> spark_connect_core::error::Result<MlWriter> {
+        Ok(self.writer())
+    }
+}
 
 /// A binary submodel of a OneVsRestModel (`models`): its typed model, as the classifier that
 /// fitted it, or the boxed model of a classifier without a typed model.
@@ -112,7 +767,7 @@ impl OneVsRestModel {
 /// whitespace, else the ValueError of the literal (Python's `int` takes the decimal digits of other
 /// scripts too); of a decimal, its integer truncated toward zero. An integer beyond the range of
 /// i128 is its bound, as of any count beyond 2^63 a fit fails the same (see [`class_threads`]).
-pub(crate) fn python_int(value: &Value) -> Result<i128> {
+fn python_int(value: &Value) -> Result<i128> {
     let type_error = |name: &str| SparkError {
         kind: SparkErrorKind::BuiltinTypeError,
         ..SparkError::value_msg(format!(
@@ -324,7 +979,7 @@ fn invalid_literal(repr: &str) -> SparkError {
 /// `ThreadPool(processes=min(parallelism, numClasses))`: Python's `min`, of the TypeError of a
 /// None, and a pool of one process at least ("Number of processes must be at least 1", of a count
 /// of no class too).
-pub(crate) fn class_threads(num_classes: i128, parallelism: Option<i64>) -> Result<usize> {
+fn class_threads(num_classes: i128, parallelism: Option<i64>) -> Result<usize> {
     if num_classes > i128::from(i64::MAX) {
         return Err(SparkError {
             kind: SparkErrorKind::BuiltinOverflowError,
@@ -476,7 +1131,7 @@ impl MetaSave for OneVsRestSave {
         let classifier = self
             .classifier
             .as_ref()
-            .ok_or_else(|| crate::ml::classifier_unset(&self.uid))?
+            .ok_or_else(|| classifier_unset(&self.uid))?
             .estimator()
             .write();
         let model_writers = self
@@ -660,6 +1315,7 @@ impl OneVsRestModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ml::tests::offline_session;
     use crate::ml::{Estimator, ParamMap};
 
     #[test]
@@ -894,5 +1550,76 @@ mod tests {
         };
         let value = classifier.estimator().params().get_param("maxIter");
         assert!(format!("{value:?}").contains("Integer(7)"), "{value:?}");
+    }
+
+    #[test]
+    fn one_vs_rest_raises_pysparks_errors_of_no_classifier_and_a_null_label_before_requests() {
+        // PySpark's `_fit` reads the classifier first, whose KeyError of the param an unset one
+        // raises, and then `F.col(labelCol)` of its max query, of which a None label raises the
+        // AttributeError of `endswith`: both before any request, of a session of no server. The
+        // other params set to a null fail where PySpark's do, after the max query (see the e2e
+        // tests).
+        let session = offline_session();
+        let df = session.range(1).unwrap();
+        let mut unset = OneVsRest::new();
+        let uid = Estimator::operator(&unset).uid.clone();
+        let Err(error) = unset.fit(&df) else {
+            panic!("a fit of no classifier");
+        };
+        assert_eq!(error.kind, SparkErrorKind::KeyError);
+        assert_eq!(
+            error.to_string(),
+            format!("Param(parent='{uid}', name='classifier', doc='base binary classifier')")
+        );
+        let mut estimator = OneVsRest::new().set_classifier(LinearSVC::new());
+        *estimator.params_mut() = Params::new().set_param_null("labelCol");
+        let Err(error) = estimator.fit(&df) else {
+            panic!("a fit of a null label");
+        };
+        assert_eq!(error.kind, SparkErrorKind::AttributeError);
+        assert_eq!(
+            error.to_string(),
+            "'NoneType' object has no attribute 'endswith'"
+        );
+    }
+
+    #[test]
+    fn one_vs_rest_defaults_and_configured_getters() {
+        let default = OneVsRest::new();
+        assert_eq!(default.features_col(), "features");
+        assert_eq!(default.label_col(), "label");
+        assert_eq!(default.prediction_col(), "prediction");
+        assert_eq!(default.raw_prediction_col(), "rawPrediction");
+        assert_eq!(default.weight_col(), None);
+        assert_eq!(default.parallelism(), 1);
+        let configured = OneVsRest::new()
+            .set_features_col("input")
+            .set_label_col("target")
+            .set_prediction_col("pred")
+            .set_raw_prediction_col("scores")
+            .set_weight_col("weight")
+            .set_parallelism(3);
+        assert_eq!(configured.features_col(), "input");
+        assert_eq!(configured.label_col(), "target");
+        assert_eq!(configured.prediction_col(), "pred");
+        assert_eq!(configured.raw_prediction_col(), "scores");
+        assert_eq!(configured.weight_col(), Some("weight"));
+        assert_eq!(configured.parallelism(), 3);
+    }
+
+    #[test]
+    fn one_vs_rest_reads_its_parallelism_of_either_int_width() {
+        let ovr = OneVsRest::new();
+        assert_eq!(ovr.parallelism_i64(), Some(1));
+        let mut ovr = ovr.set_parallelism(3);
+        assert_eq!(ovr.parallelism_i64(), Some(3));
+        // The Python client narrows an int beyond 32 bits to a Long, which `parallelism` wraps.
+        *ovr.params_mut() = ovr
+            .params()
+            .clone()
+            .set_param_int_narrow("parallelism", 1 << 40);
+        assert_eq!(ovr.parallelism_i64(), Some(1 << 40));
+        *ovr.params_mut() = ovr.params().clone().set_param_null("parallelism");
+        assert_eq!(ovr.parallelism_i64(), None);
     }
 }

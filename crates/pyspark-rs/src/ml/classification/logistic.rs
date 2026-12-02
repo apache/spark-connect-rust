@@ -1,9 +1,405 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The typed models and summaries of LogisticRegression: LogisticRegressionModel and its four
-//! summaries, and the threshold methods that its estimator and its model share.
+//! Logistic regression estimator, fitted model and training and evaluation summaries.
 use super::params_api::ParamsHolder;
 use super::*;
 use pyo3::types::{PyFloat, PyString};
+use spark_connect::ml::LogisticRegression;
+
+/// LogisticRegression estimator, of the params of `pyspark.ml.classification.LogisticRegression`.
+#[pyclass(
+    subclass,
+    name = "LogisticRegression",
+    module = "pyspark.ml.connect.classification"
+)]
+pub struct PyLogisticRegression {
+    inner: LogisticRegression,
+    unsendable: Vec<&'static str>,
+    own_defaults: params_api::OwnDefaults,
+    // Guard traversal until PyO3 has initialized the Rust payload.
+    gc_ready: crate::gc::GcReady,
+}
+
+/// The params of `pyspark.ml.classification.LogisticRegression`, in the order of its constructor,
+/// with the `TypeConverters` of each: its bounds on the coefficients are matrices, and its bounds on
+/// the intercepts vectors.
+const LOGISTIC_REGRESSION_PARAMS: &[(&str, Kind)] = &[
+    ("featuresCol", Kind::Str),
+    ("labelCol", Kind::Str),
+    ("predictionCol", Kind::Str),
+    ("maxIter", Kind::Int),
+    ("regParam", Kind::Float),
+    ("elasticNetParam", Kind::Float),
+    ("tol", Kind::Float),
+    ("fitIntercept", Kind::Bool),
+    ("threshold", Kind::Float),
+    ("thresholds", Kind::FloatList),
+    ("probabilityCol", Kind::Str),
+    ("rawPredictionCol", Kind::Str),
+    ("standardization", Kind::Bool),
+    ("weightCol", Kind::Str),
+    ("aggregationDepth", Kind::Int),
+    ("family", Kind::Str),
+    ("lowerBoundsOnCoefficients", Kind::Matrix),
+    ("upperBoundsOnCoefficients", Kind::Matrix),
+    ("lowerBoundsOnIntercepts", Kind::Vector),
+    ("upperBoundsOnIntercepts", Kind::Vector),
+    ("maxBlockSizeInMB", Kind::Float),
+];
+
+native_pymethods! {
+    PyLogisticRegression;
+    jvm: "org.apache.spark.ml.classification.LogisticRegression", op: Estimator;
+    params: [
+        "aggregationDepth" => (
+            "getAggregationDepth",
+            get_aggregation_depth,
+            param_aggregation_depth
+        ),
+        "elasticNetParam" => ("getElasticNetParam", get_elastic_net_param, param_elastic_net_param),
+        "family" => ("getFamily", get_family, param_family),
+        "featuresCol" => ("getFeaturesCol", get_features_col, param_features_col),
+        "fitIntercept" => ("getFitIntercept", get_fit_intercept, param_fit_intercept),
+        "labelCol" => ("getLabelCol", get_label_col, param_label_col),
+        "lowerBoundsOnCoefficients" => (
+            "getLowerBoundsOnCoefficients",
+            get_lower_bounds_on_coefficients,
+            param_lower_bounds_on_coefficients
+        ),
+        "lowerBoundsOnIntercepts" => (
+            "getLowerBoundsOnIntercepts",
+            get_lower_bounds_on_intercepts,
+            param_lower_bounds_on_intercepts
+        ),
+        "maxBlockSizeInMB" => (
+            "getMaxBlockSizeInMB",
+            get_max_block_size_in_mb,
+            param_max_block_size_in_mb
+        ),
+        "maxIter" => ("getMaxIter", get_max_iter, param_max_iter),
+        "predictionCol" => ("getPredictionCol", get_prediction_col, param_prediction_col),
+        "probabilityCol" => ("getProbabilityCol", get_probability_col, param_probability_col),
+        "rawPredictionCol" => (
+            "getRawPredictionCol",
+            get_raw_prediction_col,
+            param_raw_prediction_col
+        ),
+        "regParam" => ("getRegParam", get_reg_param, param_reg_param),
+        "standardization" => ("getStandardization", get_standardization, param_standardization),
+        "tol" => ("getTol", get_tol, param_tol),
+        "upperBoundsOnCoefficients" => (
+            "getUpperBoundsOnCoefficients",
+            get_upper_bounds_on_coefficients,
+            param_upper_bounds_on_coefficients
+        ),
+        "upperBoundsOnIntercepts" => (
+            "getUpperBoundsOnIntercepts",
+            get_upper_bounds_on_intercepts,
+            param_upper_bounds_on_intercepts
+        ),
+        "weightCol" => ("getWeightCol", get_weight_col, param_weight_col),
+    ];
+    #[new]
+    #[pyo3(
+        signature = (*args, **kwargs),
+        text_signature = "(*, featuresCol='features', labelCol='label', predictionCol='prediction', maxIter=100, regParam=0.0, elasticNetParam=0.0, tol=1e-06, fitIntercept=True, threshold=0.5, thresholds=None, probabilityCol='probability', rawPredictionCol='rawPrediction', standardization=True, weightCol=None, aggregationDepth=2, family='auto', lowerBoundsOnCoefficients=None, upperBoundsOnCoefficients=None, lowerBoundsOnIntercepts=None, upperBoundsOnIntercepts=None, maxBlockSizeInMB=0.0)"
+    )]
+    fn new(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
+        let mut this = Self {
+            inner: LogisticRegression::new(),
+            unsendable: Vec::new(),
+            own_defaults: Vec::new(),
+            gc_ready: crate::gc::GcReady::new(),
+        };
+        init_params(
+            &mut this,
+            "LogisticRegression",
+            &[],
+            LOGISTIC_REGRESSION_PARAMS,
+            args,
+            kwargs,
+        )?;
+        check_threshold_consistency(args.py(), &this)?;
+        Ok(this)
+    }
+
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        params_api::visit_values(&self.own_defaults, &visit)
+    }
+
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.own_defaults.clear();
+        }
+    }
+
+
+    /// `setParams` of PySpark's LogisticRegression: as its constructor, it sets the params that it
+    /// is given (see [`set_params_of`]), then checks `threshold` and `thresholds`, whichever call
+    /// set them (see [`check_threshold_consistency`]).
+    #[pyo3(
+        name = "setParams",
+        signature = (*args, **kwargs),
+        text_signature = "(self, *, featuresCol='features', labelCol='label', predictionCol='prediction', maxIter=100, regParam=0.0, elasticNetParam=0.0, tol=1e-06, fitIntercept=True, threshold=0.5, thresholds=None, probabilityCol='probability', rawPredictionCol='rawPrediction', standardization=True, weightCol=None, aggregationDepth=2, family='auto', lowerBoundsOnCoefficients=None, upperBoundsOnCoefficients=None, lowerBoundsOnIntercepts=None, upperBoundsOnIntercepts=None, maxBlockSizeInMB=0.0)"
+    )]
+    fn set_params<'py>(
+        slf: Bound<'py, Self>,
+        args: &Bound<'py, PyTuple>,
+        kwargs: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Bound<'py, Self>> {
+        let slf = set_params_of(
+            slf,
+            "LogisticRegression",
+            LOGISTIC_REGRESSION_PARAMS,
+            args,
+            kwargs,
+        )?;
+        check_threshold_consistency(slf.py(), &*slf.try_borrow()?)?;
+        Ok(slf)
+    }
+
+    #[pyo3(name = "setFeaturesCol")]
+    fn set_features_col<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "featuresCol", Kind::Str, value)
+    }
+    #[pyo3(name = "setLabelCol")]
+    fn set_label_col<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "labelCol", Kind::Str, value)
+    }
+    #[pyo3(name = "setPredictionCol")]
+    fn set_prediction_col<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "predictionCol", Kind::Str, value)
+    }
+    #[pyo3(name = "setProbabilityCol")]
+    fn set_probability_col<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "probabilityCol", Kind::Str, value)
+    }
+    #[pyo3(name = "setMaxIter")]
+    fn set_max_iter<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "maxIter", Kind::Int, value)
+    }
+    #[pyo3(name = "setRegParam")]
+    fn set_reg_param<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "regParam", Kind::Float, value)
+    }
+    #[pyo3(name = "setElasticNetParam")]
+    fn set_elastic_net_param<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "elasticNetParam", Kind::Float, value)
+    }
+    #[pyo3(name = "setFitIntercept")]
+    fn set_fit_intercept<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "fitIntercept", Kind::Bool, value)
+    }
+    /// Set `threshold`, and leave `thresholds` as it is, as PySpark's does over Spark Connect,
+    /// where the `clear` of `JavaParams` does nothing: a fit sends both, which the JVM checks.
+    #[pyo3(name = "setThreshold")]
+    fn set_threshold<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "threshold", Kind::Float, value)
+    }
+    /// Set `thresholds`, and leave `threshold` as it is, as `setThresholds` of PySpark's
+    /// `ProbabilisticClassifier`, which LogisticRegression's is: a fit sends both, which the JVM
+    /// checks.
+    #[pyo3(name = "setThresholds")]
+    fn set_thresholds<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "thresholds", Kind::FloatList, value)
+    }
+    #[pyo3(name = "setRawPredictionCol")]
+    fn set_raw_prediction_col<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "rawPredictionCol", Kind::Str, value)
+    }
+    #[pyo3(name = "setStandardization")]
+    fn set_standardization<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "standardization", Kind::Bool, value)
+    }
+    #[pyo3(name = "setWeightCol")]
+    fn set_weight_col<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "weightCol", Kind::Str, value)
+    }
+    #[pyo3(name = "setAggregationDepth")]
+    fn set_aggregation_depth<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "aggregationDepth", Kind::Int, value)
+    }
+    #[pyo3(name = "setFamily")]
+    fn set_family<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "family", Kind::Str, value)
+    }
+    #[pyo3(name = "setLowerBoundsOnCoefficients")]
+    fn set_lower_bounds_on_coefficients<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "lowerBoundsOnCoefficients", Kind::Matrix, value)
+    }
+    #[pyo3(name = "setUpperBoundsOnCoefficients")]
+    fn set_upper_bounds_on_coefficients<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "upperBoundsOnCoefficients", Kind::Matrix, value)
+    }
+    #[pyo3(name = "setLowerBoundsOnIntercepts")]
+    fn set_lower_bounds_on_intercepts<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "lowerBoundsOnIntercepts", Kind::Vector, value)
+    }
+    #[pyo3(name = "setUpperBoundsOnIntercepts")]
+    fn set_upper_bounds_on_intercepts<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "upperBoundsOnIntercepts", Kind::Vector, value)
+    }
+    #[pyo3(name = "setMaxBlockSizeInMB")]
+    fn set_max_block_size_in_mb<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "maxBlockSizeInMB", Kind::Float, value)
+    }
+    #[pyo3(name = "setTol")]
+    fn set_tol<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_param(slf, "tol", Kind::Float, value)
+    }
+    /// `getThreshold()`, as PySpark's LogisticRegression (see
+    /// [`threshold_of`]).
+    #[pyo3(name = "getThreshold")]
+    fn get_threshold(slf: &Bound<'_, Self>) -> PyResult<Py<PyAny>> {
+        threshold_of(slf)
+    }
+
+    /// `getThresholds()`, as PySpark's LogisticRegression (see
+    /// [`thresholds_of`]).
+    #[pyo3(name = "getThresholds")]
+    fn get_thresholds(slf: &Bound<'_, Self>) -> PyResult<Py<PyAny>> {
+        thresholds_of(slf)
+    }
+
+    /// The Param attribute `threshold` of the class, as `params_only` of the macros makes it (the
+    /// class's Param, and of an instance, its Param of the uid).
+    #[classattr]
+    #[pyo3(name = "threshold")]
+    fn param_threshold() -> params_api::PyParamAttribute {
+        params_api::PyParamAttribute::new("threshold")
+    }
+
+    /// The Param attribute `thresholds` of the class (see `threshold`).
+    #[classattr]
+    #[pyo3(name = "thresholds")]
+    fn param_thresholds() -> params_api::PyParamAttribute {
+        params_api::PyParamAttribute::new("thresholds")
+    }
+
+    /// Fit `dataset`, a Spark DataFrame, as PySpark's `pyspark.ml` fits it:
+    /// its model outputs the JVM model's `rawPrediction` and `probability` vectors and `double`
+    /// prediction, and its training summary is of the training dataset.
+    #[pyo3(signature = (dataset, params=None))]
+    fn fit(
+        slf: &Bound<'_, Self>,
+        dataset: &Bound<'_, PyAny>,
+        params: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Fitted<Py<PyLogisticRegressionModel>>> {
+        fit_with(slf, dataset, params, || {
+            fit_native_model(slf, dataset, |py, model, df| {
+                PyLogisticRegressionModel::fitted(
+                    py,
+                    model,
+                    df,
+                    object::SummaryDataset::Train,
+                )
+            })
+        })
+    }
+
+    /// The fits of a copy of the estimator, one per param map, as `Estimator.fitMultiple`, of
+    /// PySpark's keywords.
+    #[pyo3(name = "fitMultiple")]
+    #[allow(non_snake_case)]
+    fn fit_multiple<'py>(
+        slf: &Bound<'py, Self>,
+        dataset: &Bound<'py, PyAny>,
+        paramMaps: &Bound<'py, PyAny>,
+    ) -> PyResult<Py<params_api::PyFitMultipleIterator>> {
+        params_api::fit_multiple(slf.as_any(), dataset, paramMaps)
+    }
+}
+
+impl params_api::NativeInstance for PyLogisticRegression {
+    fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
+        object::new_py(
+            py,
+            Self {
+                inner: self.inner.clone(),
+                unsendable: self.unsendable.clone(),
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                gc_ready: crate::gc::GcReady::new(),
+            },
+        )
+    }
+
+    fn uid(&self) -> String {
+        Estimator::operator(&self.inner).uid.clone()
+    }
+
+    fn set_uid(&mut self, uid: &str) {
+        Estimator::operator_mut(&mut self.inner).uid = uid.to_string();
+    }
+}
+
+native!(
+    PyLogisticRegression => LogisticRegression { defaults: own_defaults },
+);
 
 /// `_checkThresholdConsistency` of PySpark's `_LogisticRegressionParams`, which the constructor
 /// and `setParams` of LogisticRegression make once they have set their params, and whose getters
@@ -352,6 +748,7 @@ native_summary! {
 
 /// Register the typed LogisticRegression models and summaries.
 pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    object::register_class::<PyLogisticRegression>(m)?;
     crate::ml::object::register_class::<PyLogisticRegressionModel>(m)?;
     crate::ml::object::register_class::<PyLogisticRegressionSummary>(m)?;
     crate::ml::object::register_class::<PyLogisticRegressionTrainingSummary>(m)?;

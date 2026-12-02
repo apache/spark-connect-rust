@@ -1,22 +1,673 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The typed model of OneVsRest: OneVsRestModel, a container of the models of the classes of a fit,
-//! with its classifier and its other params as Python values (as PySpark's `PipelineModel`).
+//! One-vs-rest reduction and its fitted collection of binary classifiers.
+use super::fm::{PyFMClassificationModel, PyFMClassifier};
+use super::linear_svc::{PyLinearSVC, PyLinearSVCModel};
+use super::logistic::{PyLogisticRegression, PyLogisticRegressionModel};
+use super::mlp::{PyMultilayerPerceptronClassificationModel, PyMultilayerPerceptronClassifier};
+use super::naive_bayes::{PyNaiveBayes, PyNaiveBayesModel};
+use super::tree::{
+    PyDecisionTreeClassificationModel, PyDecisionTreeClassifier, PyGBTClassificationModel,
+    PyGBTClassifier, PyRandomForestClassificationModel, PyRandomForestClassifier,
+};
 use super::*;
 use crate::errors::ResultExt;
 use crate::ml::pipeline_api::{load_metadata_dict, load_params_instance, metadata_str, writable};
 use spark_connect::ml::{
     join_path, save_metadata, Metadata, OneVsRestModel as CoreOneVsRestModel, SubModel,
 };
+use spark_connect::ml::{Classifier, OneVsRest};
 use spark_connect::SparkSession;
 use std::sync::{Mutex, PoisonError};
+
+/// Native OneVsRest.
+#[pyclass(
+    subclass,
+    name = "OneVsRest",
+    module = "pyspark.ml.connect.classification"
+)]
+pub struct PyOneVsRest {
+    inner: OneVsRest,
+    /// The Python values of the identity params, which the core does not hold: the classifier.
+    raw: Vec<(&'static str, Py<PyAny>)>,
+    own_defaults: params_api::OwnDefaults,
+    /// The order of the set params, of which a load makes PySpark's `_paramMap` (the classifier,
+    /// then the params of the metadata in its order); the defaults of a load are of the names of
+    /// the params, as its `_resetUid` makes them.
+    set_order: params_api::SetOrder,
+    /// Whether the value is written, which `__traverse__` checks first (see `crate::gc::GcReady`).
+    gc_ready: crate::gc::GcReady,
+}
+
+const ONE_VS_REST_PARAMS: &[(&str, Kind)] = &[
+    ("classifier", Kind::Identity),
+    ("featuresCol", Kind::Str),
+    ("labelCol", Kind::Str),
+    ("predictionCol", Kind::Str),
+    ("rawPredictionCol", Kind::Str),
+    ("weightCol", Kind::Str),
+    // PySpark compares it in Python and never sends it, so an int of any size is kept as it is
+    // (an int beyond a long under the reserved key of `put_model_param`), as its `_paramMap`
+    // holds it, and saved and loaded as it is.
+    ("parallelism", Kind::Int),
+];
+
+impl params_api::ParamsHolder for PyOneVsRest {
+    fn set_value(&self, py: Python<'_>, name: &str) -> PyResult<Option<Py<PyAny>>> {
+        if let Some((_, value)) = self.raw.iter().find(|(n, _)| *n == name) {
+            return Ok(Some(value.clone_ref(py)));
+        }
+        params_api::literal_value(py, self.inner.params(), name)
+    }
+
+    fn put(&mut self, py: Python<'_>, name: &'static str, value: Converted) -> PyResult<()> {
+        self.raw.retain(|(n, _)| *n != name);
+        let params = std::mem::take(self.inner.params_mut());
+        *self.inner.params_mut() = match value {
+            Converted::Raw(value) => {
+                self.raw.push((name, value));
+                params.clear_param(name)
+            }
+            value => object::put_model_param(py, params, name, value)?,
+        };
+        self.set_order.put(name);
+        Ok(())
+    }
+
+    fn own_default(&self, py: Python<'_>, name: &str) -> Option<Py<PyAny>> {
+        params_api::own_default_of(py, &self.own_defaults, name)
+    }
+
+    fn put_own_default(&mut self, name: &'static str, value: Py<PyAny>) -> bool {
+        params_api::put_own_default_in(&mut self.own_defaults, name, value);
+        true
+    }
+
+    fn unset(&mut self, name: &'static str) -> PyResult<()> {
+        self.raw.retain(|(n, _)| *n != name);
+        let params = std::mem::take(self.inner.params_mut()).clear_param(name);
+        *self.inner.params_mut() = params;
+        self.set_order.unset(name);
+        Ok(())
+    }
+
+    /// The defaults of the names of the params, and the set params in the order of their setting.
+    fn map_order(&self) -> Option<(Vec<&'static str>, Vec<&'static str>)> {
+        Some((Vec::new(), self.set_order.names()))
+    }
+}
+
+native_pymethods! {
+    PyOneVsRest;
+    persistence: python;
+    params: [
+        "classifier" => ("getClassifier", get_classifier, param_classifier),
+        "featuresCol" => ("getFeaturesCol", get_features_col, param_features_col),
+        "labelCol" => ("getLabelCol", get_label_col, param_label_col),
+        "parallelism" => ("getParallelism", get_parallelism, param_parallelism),
+        "predictionCol" => ("getPredictionCol", get_prediction_col, param_prediction_col),
+        "rawPredictionCol" => (
+            "getRawPredictionCol",
+            get_raw_prediction_col,
+            param_raw_prediction_col
+        ),
+        "weightCol" => ("getWeightCol", get_weight_col, param_weight_col),
+    ];
+    #[new]
+    #[pyo3(signature = (*args, **kwargs), text_signature = "(*, featuresCol='features', labelCol='label', predictionCol='prediction', rawPredictionCol='rawPrediction', classifier=None, weightCol=None, parallelism=1)")]
+    fn new(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
+        let mut this = Self {
+            inner: OneVsRest::new(),
+            raw: Vec::new(),
+            own_defaults: Vec::new(),
+            set_order: params_api::SetOrder::default(),
+            gc_ready: crate::gc::GcReady::new(),
+        };
+        check_classifier_kwarg(kwargs)?;
+        set_ovr_params(&mut this, args.py(), "__init__", args, kwargs)?;
+        Ok(this)
+    }
+
+    /// Visit the classifier, of Python's garbage collector, as PySpark's param map holds it.
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        params_api::visit_values(&self.raw, &visit)?;
+        params_api::visit_values(&self.own_defaults, &visit)
+    }
+
+    /// Break a reference cycle that the garbage collector found unreachable: the estimator drops
+    /// its classifier.
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.raw.clear();
+            self.own_defaults.clear();
+        }
+    }
+
+    #[pyo3(
+        name = "setParams",
+        signature = (*args, **kwargs),
+        text_signature = "(self, *, featuresCol='features', labelCol='label', predictionCol='prediction', rawPredictionCol='rawPrediction', classifier=None, weightCol=None, parallelism=1)"
+    )]
+    fn set_params<'py>(
+        slf: Bound<'py, Self>,
+        args: &Bound<'py, PyTuple>,
+        kwargs: Option<&Bound<'py, PyDict>>,
+    ) -> PyResult<Bound<'py, Self>> {
+        check_classifier_kwarg(kwargs)?;
+        let py = slf.py();
+        for (name, kind, value) in
+            bind_params("setParams", "OneVsRest", &[], ONE_VS_REST_PARAMS, args, kwargs)?
+        {
+            let converted = convert(name, kind, &value)?;
+            params_api::ParamsHolder::put(&mut *slf.try_borrow_mut()?, py, name, converted)?;
+        }
+        Ok(slf)
+    }
+
+    #[pyo3(name = "setFeaturesCol")]
+    fn set_feature_col<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_ovr(slf, "featuresCol", Kind::Str, value)
+    }
+
+    #[pyo3(name = "setLabelCol")]
+    fn set_label_col<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_ovr(slf, "labelCol", Kind::Str, value)
+    }
+
+    #[pyo3(name = "setPredictionCol")]
+    fn set_prediction_col<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_ovr(slf, "predictionCol", Kind::Str, value)
+    }
+
+    #[pyo3(name = "setRawPredictionCol")]
+    fn set_raw_prediction_col<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_ovr(slf, "rawPredictionCol", Kind::Str, value)
+    }
+
+    #[pyo3(name = "setWeightCol")]
+    fn set_weight_col<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_ovr(slf, "weightCol", Kind::Str, value)
+    }
+
+    #[pyo3(name = "setParallelism")]
+    fn set_parallelism<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        set_ovr(slf, "parallelism", Kind::Int, value)
+    }
+
+    /// The classifier, as `OneVsRest.setClassifier`: a native classification estimator, or None.
+    #[pyo3(name = "setClassifier")]
+    fn set_classifier<'py>(
+        slf: Bound<'py, Self>,
+        value: &Bound<'py, PyAny>,
+    ) -> PyResult<Bound<'py, Self>> {
+        if !value.is_none() {
+            native_classifier(value, false)?;
+        }
+        set_ovr(slf, "classifier", Kind::Identity, value)
+    }
+
+    #[pyo3(signature = (dataset, params=None))]
+    fn fit(
+        slf: &Bound<'_, Self>,
+        dataset: &Bound<'_, PyAny>,
+        params: Option<&Bound<'_, PyAny>>,
+    ) -> PyResult<Fitted<Py<PyAny>>> {
+        // A list of param maps fits once per map (`fit_with`), each in PySpark's order below.
+        fit_with(slf, dataset, params, || -> PyResult<_> {
+            let py = slf.py();
+            // PySpark's `_fit` reads the classifier of the param, which raises its KeyError when
+            // it is unset.
+            let classifier = slf.call_method0("getClassifier")?;
+            // The native fit is that of a classifier of exactly a native class on a Spark
+            // DataFrame. PySpark's own `OneVsRest._fit` fits any other over this object's params,
+            // as PySpark does: a classifier that is not a native one (PySpark's own classes), or
+            // that is of a Python subclass of a native class, whose `fit` and `_fit` the fit of
+            // each class runs (`classifier.fit(trainingDataset, paramMap)`), and whose model is
+            // PySpark's `OneVsRestModel` of the classifier's models; a None classifier, which
+            // fails at its first use there; and a dataset that is not a Spark DataFrame, such as a
+            // pandas DataFrame, which fails at the read of its max label.
+            let native = dataset.extract::<PyRef<'_, PyDataFrame>>().is_ok()
+                && is_native_classifier(&classifier)?;
+            if !native {
+                return Ok(py
+                    .import("pyspark.ml.classification")?
+                    .getattr("_one_vs_rest_fit")?
+                    .call1((slf, dataset))?
+                    .unbind());
+            }
+            fit_one_vs_rest(slf, dataset, &classifier)
+        })
+    }
+
+    /// The fits of a copy of the estimator, one per param map, as `Estimator.fitMultiple`, of
+    /// PySpark's keywords.
+    #[pyo3(name = "fitMultiple")]
+    #[allow(non_snake_case)]
+    fn fit_multiple<'py>(
+        slf: &Bound<'py, Self>,
+        dataset: &Bound<'py, PyAny>,
+        paramMaps: &Bound<'py, PyAny>,
+    ) -> PyResult<Py<params_api::PyFitMultipleIterator>> {
+        params_api::fit_multiple(slf.as_any(), dataset, paramMaps)
+    }
+
+    /// As `OneVsRest.copy`: a copy of the same uid and params, with `extra`, and of the classifier
+    /// too, a copy of it with `extra` (`self.getClassifier().copy(extra)`).
+    #[pyo3(name = "copy", signature = (extra=None))]
+    fn __params_copy<'py>(
+        slf: &Bound<'py, Self>,
+        extra: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, Self>> {
+        let py = slf.py();
+        let that = params_api::copy(slf, extra)?;
+        let classifier =
+            params_api::ParamsHolder::set_value(&*slf.try_borrow()?, py, "classifier")?;
+        if let Some(classifier) = classifier.filter(|c| !c.bind(py).is_none()) {
+            let extra = pipeline_api::extra_or_empty(py, extra);
+            let copy = classifier.bind(py).call_method1("copy", (extra,))?;
+            params_api::ParamsHolder::put(
+                &mut *that.try_borrow_mut()?,
+                py,
+                "classifier",
+                Converted::Raw(copy.unbind()),
+            )?;
+        }
+        Ok(that)
+    }
+
+    /// The writer of the estimator, as `OneVsRest.write` over Spark Connect (`RemoteMLWriter`,
+    /// which saves it as `OneVsRestWriter` does).
+    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<object::PyMLWriter>> {
+        object::PyMLWriter::new(object::WriteTarget::Python(save_one_vs_rest))
+            .object_of(slf.as_any())
+    }
+
+    /// Save to `path`, as `MLWritable.save`: `self.write().save(path)`.
+    fn save(slf: &Bound<'_, Self>, path: &Bound<'_, PyAny>) -> PyResult<()> {
+        slf.call_method0("write")?.call_method1("save", (path,))?;
+        Ok(())
+    }
+
+    /// The reader of the class, as `OneVsRest.read` over Spark Connect (`RemoteMLReader`, which
+    /// loads it as `OneVsRestReader` does).
+    #[classmethod]
+    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<object::PyMLReader>> {
+        let reader = object::PyMLReader::python(load_one_vs_rest);
+        reader.object_of(cls.as_any())
+    }
+
+    /// Load from `path`, as `MLReadable.load`: `cls.read().load(path)`.
+    #[classmethod]
+    fn load(
+        cls: &Bound<'_, pyo3::types::PyType>,
+        path: &Bound<'_, PyAny>,
+    ) -> PyResult<Py<PyAny>> {
+        Ok(cls.call_method0("read")?.call_method1("load", (path,))?.unbind())
+    }
+}
+
+/// The fit of the OneVsRest `slf` of the classifier `classifier`, of a native class, on the Spark
+/// DataFrame `dataset`, as PySpark's `OneVsRest._fit`: its DataFrame operations are PySpark's own,
+/// of this client's DataFrame, in its order and of its Python values and errors, and the fits of
+/// the classes are native, of the classifier's params.
+fn fit_one_vs_rest(
+    slf: &Bound<'_, PyOneVsRest>,
+    dataset: &Bound<'_, PyAny>,
+    classifier: &Bound<'_, PyAny>,
+) -> PyResult<Py<PyAny>> {
+    let py = slf.py();
+    let builtins = py.import("builtins")?;
+    let defaults = params_api::fit_defaults(slf)?;
+    let label_col = slf.call_method0("getLabelCol")?;
+    let features_col = slf.call_method0("getFeaturesCol")?;
+    // `numClasses = int(dataset.agg({labelCol: "max"}).head()["max(" + labelCol + ")"]) + 1`, of
+    // the max of the label column as it is (of a string column, its greatest string) and of
+    // Python's `int`, which raises its errors of a null, a NaN, an infinity or a string that is no
+    // integer.
+    let measures = PyDict::new(py);
+    measures.set_item(&label_col, "max")?;
+    let head = dataset
+        .call_method1("agg", (measures,))?
+        .call_method0("head")?;
+    let key = pyo3::types::PyString::new(py, "max(")
+        .add(&label_col)?
+        .add(")")?;
+    let num_classes = builtins
+        .getattr("int")?
+        .call1((head.get_item(key)?,))?
+        .add(1)?;
+    // The weight column of a classifier that is a `HasWeightCol`; PySpark warns of the others, by
+    // the classifier's `str` (its uid), as `"...{}...".format(classifier)`.
+    let mut weight = None;
+    let weight_param = slf.getattr("weightCol")?;
+    if slf
+        .call_method1("isDefined", (weight_param,))?
+        .is_truthy()?
+        && slf.call_method0("getWeightCol")?.is_truthy()?
+    {
+        let has_weight = py
+            .import("pyspark.ml.param.shared")?
+            .getattr("HasWeightCol")?;
+        if classifier.is_instance(&has_weight)? {
+            weight = Some(slf.call_method0("getWeightCol")?);
+        } else {
+            let text = format!(
+                "weightCol is ignored, as it is not supported by {} now.",
+                classifier.str()?
+            );
+            // PySpark's UserWarning, attributed as PySpark's is: to the line of its
+            // `warnings.warn` in `OneVsRest._fit` and to `pyspark.ml.classification` (see
+            // `_native_classes._warn_as`).
+            let pysparks = py
+                .import("pyspark.ml.classification")?
+                .getattr("_one_vs_rest_fit")?;
+            py.import("pyspark.ml._native_classes")?.call_method1(
+                "_warn_as",
+                (
+                    pysparks,
+                    text,
+                    py.get_type::<pyo3::exceptions::PyUserWarning>(),
+                ),
+            )?;
+        }
+    }
+    // `multiclassLabeled = dataset.select(labelCol, featuresCol[, weightCol])`.
+    let mut columns = vec![label_col, features_col];
+    columns.extend(weight.clone());
+    let multiclass = dataset.call_method1("select", PyTuple::new(py, columns)?)?;
+    // `handlePersistence = dataset.storageLevel == StorageLevel(False, False, False, False)`.
+    let storage_level = py.import("pyspark.storagelevel")?.getattr("StorageLevel")?;
+    let not_persisted = dataset
+        .getattr("storageLevel")?
+        .eq(storage_level.call1((false, false, false, false))?)?;
+    // `with _cache_spark_dataset(multiclassLabeled, storageLevel=StorageLevel.MEMORY_AND_DISK,
+    // enable=handlePersistence) as multiclassLabeled:`, PySpark's own, which persists it, or saves
+    // it under `SPARKML_TEMP_DFS_PATH` and reads it back, and releases it after the fits.
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("storageLevel", storage_level.getattr("MEMORY_AND_DISK")?)?;
+    kwargs.set_item("enable", not_persisted)?;
+    let cache = py
+        .import("pyspark.ml.util")?
+        .getattr("_cache_spark_dataset")?
+        .call((multiclass,), Some(&kwargs))?;
+    let cached = cache.call_method0("__enter__")?;
+    let fitted = (|| {
+        // The list of the tasks of the classes, `[trainSingleClass] * numClasses`, which has at
+        // most an index-sized number of items; this client takes at most `i32::MAX` classes,
+        // beyond which PySpark's list runs out of memory.
+        if num_classes.gt(i64::MAX)? {
+            return Err(pyo3::exceptions::PyOverflowError::new_err(
+                "cannot fit 'int' into an index-sized integer",
+            ));
+        }
+        if num_classes.gt(i32::MAX)? {
+            return Err(pyo3::exceptions::PyMemoryError::new_err(()));
+        }
+        // `ThreadPool(processes=min(self.getParallelism(), numClasses))`, of Python's `min` (of
+        // an int of any size, and the TypeError of a None), which needs one process at least.
+        let threads = builtins
+            .getattr("min")?
+            .call1((slf.call_method0("getParallelism")?, &num_classes))?;
+        if threads.lt(1)? {
+            return Err(PyValueError::new_err(
+                "Number of processes must be at least 1",
+            ));
+        }
+        let threads: usize = threads.extract()?;
+        let num_classes: usize = num_classes.extract()?;
+        // The classifier's params are serialized by its fits, which run in that pool.
+        let mut core = slf.try_borrow()?.inner.clone();
+        // The reduction reads these columns on the client, including Python defaults.
+        // Keep the fitted stage's explicit parameters separate from the per-class fit options.
+        let model_params = core.params().clone().clear_param("parallelism");
+        for (name, value) in &defaults {
+            if matches!(*name, "labelCol" | "featuresCol" | "predictionCol")
+                && core.params().get_param(name).is_none()
+            {
+                let params = std::mem::take(core.params_mut());
+                *core.params_mut() = object::put_model_param(
+                    py,
+                    params,
+                    name,
+                    convert(name, Kind::Str, value.bind(py))?,
+                )?;
+            }
+        }
+        core = core.set_classifier(native_classifier(classifier, true)?);
+        core.ensure_operator();
+        let training = crate::dataframe::Frame::of(cached.cast::<PyDataFrame>()?)?
+            .dataframe
+            .clone();
+        let weight = weight.map(|name| name.extract::<String>()).transpose()?;
+        let session = training.spark_session();
+        // Of the plan of the training dataset, of which the fits of the classes are built.
+        let (mut model, datasets) =
+            crate::interrupt::interruptible_of_values(py, &session, training.held_parts(), || {
+                core.fit_classes(&training, num_classes, threads, weight.as_deref())
+                    .map_err(Box::new)
+            })?;
+        // The typed models of the classes, of their binary training sets, which the fits of
+        // PySpark's classifier make in the pool, before the cache is released.
+        *model.params_mut() = model_params;
+        let fit = OneVsRestFit {
+            train: training,
+            datasets,
+        };
+        PyOneVsRestModel::fitted(py, Box::new(model), fit, classifier.clone().unbind())
+    })();
+    let mut fitted = tuning_api::exit_context(&cache, fitted)?;
+    // The model has the defaults of the estimator, as `_copyValues` gives it.
+    if !slf.call_method1("isSet", ("classifier",))?.is_truthy()? {
+        params_api::ParamsHolder::unset(&mut fitted, "classifier")?;
+    }
+    params_api::copy_defaults(py, defaults, &mut fitted)?;
+    Ok(object::new_py(py, fitted)?.into_any())
+}
+
+/// Set the param `name` of a OneVsRest of the converter kind `kind`, and return `slf`, as `_set`.
+fn set_ovr<'py>(
+    slf: Bound<'py, PyOneVsRest>,
+    name: &'static str,
+    kind: Kind,
+    value: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, PyOneVsRest>> {
+    let py = slf.py();
+    // Converted before the borrow: the conversion runs Python code.
+    let converted = convert(name, kind, value)?;
+    params_api::ParamsHolder::put(&mut *slf.try_borrow_mut()?, py, name, converted)?;
+    Ok(slf)
+}
+
+/// Set the params of a constructor (`__init__`) or `setParams` of a OneVsRest, as PySpark's
+/// `@keyword_only` binds them to `_set`.
+fn set_ovr_params(
+    target: &mut PyOneVsRest,
+    py: Python<'_>,
+    method: &str,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<()> {
+    for (name, kind, value) in
+        bind_params(method, "OneVsRest", &[], ONE_VS_REST_PARAMS, args, kwargs)?
+    {
+        let converted = convert(name, kind, &value)?;
+        params_api::ParamsHolder::put(target, py, name, converted)?;
+    }
+    Ok(())
+}
+
+impl params_api::NativeInstance for PyOneVsRest {
+    /// As PySpark's `copy`, which copies the classifier too (`self.getClassifier().copy(extra)`).
+    fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
+        let raw = self
+            .raw
+            .iter()
+            .map(|(name, value)| {
+                let value = if *name == "classifier" {
+                    value.bind(py).call_method0("copy")?.unbind()
+                } else {
+                    value.clone_ref(py)
+                };
+                Ok((*name, value))
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        object::new_py(
+            py,
+            Self {
+                inner: self.inner.clone(),
+                raw,
+                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                set_order: self.set_order.clone(),
+                gc_ready: crate::gc::GcReady::new(),
+            },
+        )
+    }
+
+    fn uid(&self) -> String {
+        Estimator::operator(&self.inner).uid.clone()
+    }
+
+    fn set_uid(&mut self, uid: &str) {
+        Estimator::operator_mut(&mut self.inner).uid = uid.to_string();
+    }
+}
+
+/// The native classifier of a `classifier` keyword of a constructor or `setParams`, which PySpark
+/// takes as any object: checked here, as `setClassifier` checks it.
+fn check_classifier_kwarg(kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<()> {
+    if let Some(classifier) = kwargs.and_then(|kw| kw.get_item("classifier").ok().flatten()) {
+        if !classifier.is_none() {
+            native_classifier(&classifier, false)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether `value` is of exactly one of the native classification estimators that
+/// [`native_classifier`] takes: of its public class (or of the native class itself), and not of a
+/// Python subclass of it, whose `fit` and `_fit` PySpark's `OneVsRest._fit` runs for each class.
+fn is_native_classifier(value: &Bound<'_, PyAny>) -> PyResult<bool> {
+    fn exactly<T: pyo3::PyTypeInfo>(value: &Bound<'_, PyAny>) -> bool {
+        let py = value.py();
+        let class = value.get_type();
+        class.is(T::type_object(py))
+            || object::public_class::<T>(py).is_some_and(|public| class.is(&public))
+    }
+    let builtin = exactly::<PyLogisticRegression>(value)
+        || exactly::<PyLinearSVC>(value)
+        || exactly::<PyDecisionTreeClassifier>(value)
+        || exactly::<PyRandomForestClassifier>(value)
+        || exactly::<PyGBTClassifier>(value)
+        || exactly::<PyNaiveBayes>(value)
+        || exactly::<PyFMClassifier>(value)
+        || exactly::<PyMultilayerPerceptronClassifier>(value);
+    if !builtin {
+        return Ok(false);
+    }
+    // A fit hook can also be installed on an individual Python estimator.
+    let Some(attributes) = value.getattr_opt("__dict__")? else {
+        return Ok(true);
+    };
+    Ok(!attributes.contains("fit")? && !attributes.contains("_fit")?)
+}
+
+// Snapshot at fit time, retaining PySpark's reference semantics for a classifier
+// mutated after it was assigned to OneVsRest.
+fn native_classifier(value: &Bound<'_, PyAny>, validate_params: bool) -> PyResult<Classifier> {
+    if let Ok(value) = value.cast::<PyLogisticRegression>() {
+        return Ok(if validate_params {
+            snapshot(value)?
+        } else {
+            value.try_borrow()?.inner().clone()
+        }
+        .into());
+    }
+    if let Ok(value) = value.cast::<PyLinearSVC>() {
+        return Ok(if validate_params {
+            snapshot(value)?
+        } else {
+            value.try_borrow()?.inner().clone()
+        }
+        .into());
+    }
+    if let Ok(value) = value.cast::<PyDecisionTreeClassifier>() {
+        return Ok(if validate_params {
+            snapshot(value)?
+        } else {
+            value.try_borrow()?.inner().clone()
+        }
+        .into());
+    }
+    if let Ok(value) = value.cast::<PyRandomForestClassifier>() {
+        return Ok(if validate_params {
+            snapshot(value)?
+        } else {
+            value.try_borrow()?.inner().clone()
+        }
+        .into());
+    }
+    if let Ok(value) = value.cast::<PyGBTClassifier>() {
+        return Ok(if validate_params {
+            snapshot(value)?
+        } else {
+            value.try_borrow()?.inner().clone()
+        }
+        .into());
+    }
+    if let Ok(value) = value.cast::<PyNaiveBayes>() {
+        return Ok(if validate_params {
+            snapshot(value)?
+        } else {
+            value.try_borrow()?.inner().clone()
+        }
+        .into());
+    }
+    if let Ok(value) = value.cast::<PyFMClassifier>() {
+        return Ok(if validate_params {
+            snapshot(value)?
+        } else {
+            value.try_borrow()?.inner().clone()
+        }
+        .into());
+    }
+    if let Ok(value) = value.cast::<PyMultilayerPerceptronClassifier>() {
+        return Ok(if validate_params {
+            snapshot(value)?
+        } else {
+            value.try_borrow()?.inner().clone()
+        }
+        .into());
+    }
+    Err(PyTypeError::new_err("classifier must be a native classification estimator from pyspark.ml.connect.classification"))
+}
 
 /// The fit of a OneVsRest, of what its model's submodels are made of: the dataset of the fit's
 /// columns, and the binary training set of each class (of its binary label, PySpark's
 /// `mc2b$<class>`), which the classifier of the class was fitted on, of which the class's model's
 /// training summary is.
-pub(crate) struct OneVsRestFit {
-    pub(crate) train: DataFrame,
-    pub(crate) datasets: Vec<DataFrame>,
+struct OneVsRestFit {
+    train: DataFrame,
+    datasets: Vec<DataFrame>,
 }
 
 /// OneVsRestModel: the models of the classes of a fit, with the classifier and the other params
@@ -48,7 +699,7 @@ pub struct PyOneVsRestModel {
 impl PyOneVsRestModel {
     /// The model of a fit of `model`, the core's composite of the classes, with the classifier
     /// `classifier`. As PySpark's model, it has a uid of its own.
-    pub(crate) fn fitted(
+    fn fitted(
         py: Python<'_>,
         model: Box<dyn Model>,
         fit: OneVsRestFit,
@@ -535,7 +1186,8 @@ native_pymethods! {
 }
 
 /// Register the typed classes of the family.
-pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+pub(super) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    object::register_class::<PyOneVsRest>(m)?;
     crate::ml::object::register_class::<PyOneVsRestModel>(m)?;
     Ok(())
 }
@@ -655,7 +1307,7 @@ fn save_metadata_at(
 
 /// Save the OneVsRest `instance` to `path`, as `OneVsRestWriter.saveImpl`: its metadata, and its
 /// classifier at `classifier`.
-pub(crate) fn save_one_vs_rest(
+fn save_one_vs_rest(
     instance: &Bound<'_, PyAny>,
     spark: &Bound<'_, PyAny>,
     session: &SparkSession,
@@ -665,10 +1317,8 @@ pub(crate) fn save_one_vs_rest(
     validate_one_vs_rest(instance, false)?;
     let (param_map, default_map) = param_maps(instance)?;
     let uid: String = instance.getattr("uid")?.extract()?;
-    let class = crate::ml::pipeline_api::metadata_class::<crate::ml::PyOneVsRest>(
-        instance,
-        ONE_VS_REST_CLASS,
-    )?;
+    let class =
+        crate::ml::pipeline_api::metadata_class::<PyOneVsRest>(instance, ONE_VS_REST_CLASS)?;
     save_metadata_at(
         instance.py(),
         session,
@@ -736,7 +1386,7 @@ fn set_metadata_params(target: &Bound<'_, PyAny>, metadata: &Bound<'_, PyAny>) -
 }
 
 /// Load the OneVsRest at `path`, as `OneVsRestReader.load`: its classifier, its uid and params.
-pub(crate) fn load_one_vs_rest(
+fn load_one_vs_rest(
     py: Python<'_>,
     spark: &Bound<'_, PyAny>,
     session: &SparkSession,
