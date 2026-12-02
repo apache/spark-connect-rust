@@ -306,7 +306,7 @@ def _check_loads(saved, path, meta_module, meta_name, members, df):
         assert predictions(loaded, df) == predictions(saved, df)
 
 
-def test_the_pipelines_fit_save_and_load_native_classifiers_both_ways(binary, scratch):
+def test_standard_pipeline_fits_saves_and_loads_native_classifiers(binary, scratch):
     def stages():
         return [
             cls(CLASSIFICATION, "DecisionTreeClassifier")(
@@ -321,26 +321,21 @@ def test_the_pipelines_fit_save_and_load_native_classifiers_both_ways(binary, sc
 
     names = ["DecisionTreeClassifier", "LogisticRegression"]
     specs = [(CLASSIFICATION, ESTIMATORS[name][0]) for name in names]
-    members = (lambda m: m.stages, specs)
-    # PySpark's Pipeline and this client's.
-    for meta in (pyspark_class("pipeline", "Pipeline"), cls("pipeline", "Pipeline")):
-        model = meta(stages=stages()).fit(binary)
-        for stage, (module, name) in zip(model.stages, specs):
-            check(stage, module, name)
-        path = f"{scratch}/{meta.__module__}"
-        model.write().overwrite().save(path)
-        _check_loads(model, path, "pipeline", "PipelineModel", members, binary)
+    pipeline = pyspark_class("pipeline", "Pipeline")(stages=stages())
+    model = pipeline.fit(binary)
+    for stage, (module, name) in zip(model.stages, specs):
+        check(stage, module, name)
+    path = f"{scratch}/pipeline"
+    model.write().overwrite().save(path)
+    loaded = pyspark_class("pipeline", "PipelineModel").load(path)
+    assert loaded.uid == model.uid and uids(loaded.stages) == uids(model.stages)
+    assert [type(stage) for stage in loaded.stages] == [cls(*spec) for spec in specs]
+    assert predictions(loaded, binary) == predictions(model, binary)
 
-        estimator = meta(stages=stages())
-        estimator.write().overwrite().save(path + "-estimator")
-        by_pyspark = pyspark_class("pipeline", "Pipeline").load(path + "-estimator")
-        stage_types = [type(s) for s in by_pyspark.getStages()]
-        assert stage_types == [pyspark_class(CLASSIFICATION, name) for name in names]
-        by_ours = cls("pipeline", "Pipeline").load(path + "-estimator")
-        for stage, name in zip(by_ours.getStages(), names):
-            check(stage, CLASSIFICATION, name)
-        for loaded in (by_pyspark, by_ours):
-            assert uids(loaded.getStages()) == uids(estimator.getStages())
+    pipeline.write().overwrite().save(path + "-estimator")
+    estimator = pyspark_class("pipeline", "Pipeline").load(path + "-estimator")
+    assert [type(stage) for stage in estimator.getStages()] == [cls(CLASSIFICATION, n) for n in names]
+    assert uids(estimator.getStages()) == uids(pipeline.getStages())
 
 
 def test_the_one_vs_rests_fit_save_and_load_native_classifiers_both_ways(multiclass, scratch):

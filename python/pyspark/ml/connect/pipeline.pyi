@@ -18,34 +18,10 @@
 # pyspark.ml.pipeline of Apache Spark v4.3.0:
 # do not edit. Type checkers read this stub instead of the module of the drop-in.
 
-import pyspark.ml.pipeline as _pysparks
-from pyspark.ml.pipeline import PipelineReader as PipelineReader
-from pyspark.ml.pipeline import PipelineWriter as PipelineWriter
+from pyspark.ml.pipeline import Pipeline as Pipeline
+from pyspark.ml.pipeline import PipelineModel as PipelineModel
 from pyspark.ml.pipeline import PipelineModelReader as PipelineModelReader
 from pyspark.ml.pipeline import PipelineModelWriter as PipelineModelWriter
+from pyspark.ml.pipeline import PipelineReader as PipelineReader
 from pyspark.ml.pipeline import PipelineSharedReadWrite as PipelineSharedReadWrite
-
-class Pipeline(_pysparks.Pipeline):
-    """A simple pipeline, which acts as an estimator. A Pipeline consists
-    of a sequence of stages, each of which is either an
-    :py:class:`Estimator` or a :py:class:`Transformer`. When
-    :py:meth:`Pipeline.fit` is called, the stages are executed in
-    order. If a stage is an :py:class:`Estimator`, its
-    :py:meth:`Estimator.fit` method will be called on the input
-    dataset to fit a model. Then the model, which is a transformer,
-    will be used to transform the dataset as the input to the next
-    stage. If a stage is a :py:class:`Transformer`, its
-    :py:meth:`Transformer.transform` method will be called to produce
-    the dataset for the next stage. The fitted model from a
-    :py:class:`Pipeline` is a :py:class:`PipelineModel`, which
-    consists of fitted models and transformers, corresponding to the
-    pipeline stages. If stages is an empty list, the pipeline acts as an
-    identity transformer.
-
-    .. versionadded:: 1.3.0
-    """
-class PipelineModel(_pysparks.PipelineModel):
-    """Represents a compiled pipeline with transformers and fitted models.
-
-    .. versionadded:: 1.3.0
-    """
+from pyspark.ml.pipeline import PipelineWriter as PipelineWriter

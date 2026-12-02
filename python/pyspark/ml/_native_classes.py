@@ -212,9 +212,9 @@ def _materialize(obj):
 
 
 # The native getters of the objects that a model holds of its own (of no param), whose native
-# objects its native members read: a PipelineModel's stages, an OneVsRestModel's models, and a
+# objects its native members read: an OneVsRestModel's models and a
 # validator model's best model and sub-models.
-_HELD = ("stages", "models", "bestModel", "subModels")
+_HELD = ("models", "bestModel", "subModels")
 
 
 def _sync(obj, synced=None):
@@ -232,6 +232,8 @@ def _sync(obj, synced=None):
     set_values = {param.name: value for param, value in obj._paramMap.items()}
     defaults = {param.name: value for param, value in obj._defaultParamMap.items()}
     held = []
+    if isinstance(obj, _native.PipelineModel) and "stages" in vars(obj):
+        held.append(vars(obj)["stages"])
     for name in _HELD:
         getter = inspect.getattr_static(type(obj), name, None)
         if type(getter).__name__ == "getset_descriptor":
@@ -685,6 +687,18 @@ def _constructors(native, official, holder):
     )
     qualname = inner.__qualname__
     checker = _function(inner, "__init__", qualname, "pass", {})
+    if native is _native.PipelineModel:
+        # The upstream constructor owns the ordinary, writable stages attribute. A pickle
+        # allocates an empty instance and restores that attribute through __setstate__.
+        def __new__(cls, *args, **kwargs):
+            return native.__new__(cls)
+
+        __init__ = _function(
+            init, "__init__", qualname, "__init(self, stages)\n_sync(self)",
+            {"__init": init, "_sync": _sync},
+        )
+        return __new__, __init__
+
     if keyword:
         # PySpark's own `__init__`: its `Params.__init__` makes the param maps and the Params of
         # the object, `Identifiable.__init__` its uid (of the class's name), its `_setDefault` the
@@ -713,13 +727,12 @@ def _constructors(native, official, holder):
             checker(None, *args, **kwargs)
 
     else:
-        # The native constructor takes the objects of the arguments (a PipelineModel's `stages`, a
-        # OneVsRestModel's `models`, a validator model's `bestModel`), which PySpark's `__init__`
-        # sets as attributes of the instance that are the native class's own; the `__init__` makes
+        # The native constructor takes the held objects (an OneVsRestModel's `models`, a validator
+        # model's `bestModel`) that PySpark's `__init__` sets as attributes. The initializer makes
         # the param maps and the uid of the object (of PySpark's `Params.__init__`). Of a subclass
         # of an `__init__` of its own, whose `__new__` made the native object of none, the
-        # `__init__` that it calls (`super().__init__(stages)`) is PySpark's, which sets them of
-        # the native class's setters (`self.stages = stages`).
+        # `__init__` that it calls (`super().__init__(models)`) is PySpark's, which sets them through
+        # the native class's setters.
         parameters = list(signature.parameters.values())
         cell = {}
         __init__ = _function(
@@ -784,13 +797,9 @@ def _forwarded(parameters):
 
 
 def _composite_init(init, official, obj, *args, **kwargs):
-    """The `__init__` `init` of the public class of a composite (a PipelineModel, an
-    OneVsRestModel, a validator's model) of `obj`: of an object of a class of that `__init__`, whose
-    `__new__` made the native object of the arguments, its param maps and its uid
-    (`_materialize`); of a subclass of an `__init__` of its own, whose `__new__` made the native
-    object of none (as `object.__new__` leaves the arguments to the `__init__`), PySpark's
-    `__init__` `official`, which sets the objects of the arguments (`self.stages = stages`, of the
-    native class's setters), the param maps and the uid."""
+    """Initialize a composite whose native constructor owns the held objects, such as a
+    OneVsRestModel's models. A subclass with its own initializer can supply those objects
+    when it calls super().__init__. In that case PySpark's constructor sets the native fields."""
     if type(obj).__init__ is init:
         _materialize(obj)
     else:
@@ -922,7 +931,7 @@ def _params_api(native, official, namespace):
         kind = type(inspect.getattr_static(native, name)).__name__
         if kind == "getset_descriptor" and isinstance(member, property):
             # A property, as PySpark's (its `params` walk reads none), of PySpark's docstring; a
-            # getter of PySpark's instance attribute (a PipelineModel's `stages`) or cached member
+            # getter of PySpark's instance attribute (an OneVsRestModel's `models`) or cached member
             # (`trees`) stays the native one, which the walk reads, as PySpark's reads them.
             namespace[name] = _synced_property(_NativeMember(native, name), member)
         elif kind == "method_descriptor":

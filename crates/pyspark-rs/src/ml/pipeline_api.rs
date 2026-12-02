@@ -228,36 +228,23 @@ native_pymethods! {
     }
 }
 
-/// PySpark's `PipelineModel`: its `stages` (an attribute of the instance, as PySpark's
-/// constructor sets it), of the transformers and the models of a fit, and its uid. It has no
-/// params.
+/// PySpark stores `stages` in the instance dictionary. The stage loop reads that attribute
+/// so reassignment, deletion, and Python subclass overrides take effect.
 #[pyclass(
     subclass,
+    dict,
     name = "PipelineModel",
     module = "pyspark.ml.connect.pipeline"
 )]
 pub struct PyPipelineModel {
     uid: String,
-    #[pyo3(get, set)]
-    stages: Py<PyAny>,
-    /// Whether the value is written, which `__traverse__` checks first (see `crate::gc::GcReady`).
-    gc_ready: crate::gc::GcReady,
 }
 
 impl PyPipelineModel {
-    /// The model of the stages `stages`, of a new uid, as `PipelineModel(stages)`.
-    fn of_stages(py: Python<'_>, stages: Py<PyAny>) -> PyResult<Self> {
-        Self::of_class(py, "PipelineModel", stages)
-    }
-
-    /// The model of [`PyPipelineModel::of_stages`], of a uid of the class `class`, as
-    /// `Identifiable._randomUID` names the uid of the class of the object (a Python subclass's).
-    fn of_class(py: Python<'_>, class: &str, stages: Py<PyAny>) -> PyResult<Self> {
-        Ok(Self {
-            uid: params_api::random_uid(py, class)?,
-            stages,
-            gc_ready: crate::gc::GcReady::new(),
-        })
+    fn of_stages<'py>(stages: &Bound<'py, PyAny>) -> PyResult<Bound<'py, Self>> {
+        let py = stages.py();
+        let class = object::public_class::<Self>(py).unwrap_or_else(|| py.get_type::<Self>());
+        Ok(class.call1((stages,))?.cast_into::<Self>()?)
     }
 }
 
@@ -274,17 +261,11 @@ impl params_api::ParamsHolder for PyPipelineModel {
 }
 
 impl params_api::NativeInstance for PyPipelineModel {
-    fn state_attributes(&self) -> &'static [&'static str] {
-        &["stages"]
-    }
-
     fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
-        crate::ml::object::new_py(
+        object::new_py(
             py,
             Self {
                 uid: self.uid.clone(),
-                stages: self.stages.clone_ref(py),
-                gc_ready: crate::gc::GcReady::new(),
             },
         )
     }
@@ -303,33 +284,26 @@ native_pymethods! {
     persistence: python;
     params: [];
 
-    /// A model of `stages`, as `PipelineModel(stages)`, of a uid of the class of the object, as
-    /// `Identifiable._randomUID` names it (`MyPipelineModel_...` of a Python subclass); of none,
-    /// of None, as `copyreg.__newobj__` makes PySpark's object of no `__init__`, whose state gives
-    /// its stages (see `params_api::set_state`).
     #[new]
     #[classmethod]
     #[pyo3(signature = (stages=None))]
-    fn new(cls: &Bound<'_, pyo3::types::PyType>, stages: Option<Py<PyAny>>) -> PyResult<Self> {
+    fn new<'py>(
+        cls: &Bound<'py, pyo3::types::PyType>,
+        stages: Option<Py<PyAny>>,
+    ) -> PyResult<Py<Self>> {
         let py = cls.py();
-        Self::of_class(py, &cls.name()?.to_string(), stages.unwrap_or_else(|| py.None()))
-    }
-
-    /// Visit the stages, of Python's garbage collector, as PySpark's model holds them as its
-    /// attribute.
-    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
-        if !self.gc_ready.get() {
-            return Ok(());
+        let uid = params_api::random_uid(py, &cls.name()?.to_string())?;
+        let model = crate::reduce::new_of_class(cls, Self { uid })?;
+        // The public Python constructor assigns stages after Params initialization. Leave the
+        // dictionary empty on its __new__ path, including when unpickling a model.
+        let python_init = match object::public_class::<Self>(py) {
+            Some(public) => cls.is_subclass(&public)?,
+            None => false,
+        };
+        if !python_init {
+            model.setattr("stages", stages)?;
         }
-        visit.call(&self.stages)
-    }
-
-    /// Break a reference cycle that the garbage collector found unreachable: the model drops its
-    /// stages, for None.
-    fn __clear__(&mut self) {
-        if self.gc_ready.get() {
-            self.stages = Python::attach(|py| py.None());
-        }
+        Ok(model.unbind())
     }
 
     /// The transform of `dataset` by each stage in order, as `Transformer.transform` (a param map
@@ -345,7 +319,7 @@ native_pymethods! {
             return copy.call_method1("transform", (dataset,));
         }
         check_params(params)?;
-        let stages = slf.try_borrow()?.stages.clone_ref(slf.py()).into_bound(slf.py());
+        let stages = slf.getattr("stages")?;
         let mut dataset = dataset.clone();
         for stage in stages.try_iter()? {
             dataset = stage?.call_method1("transform", (&dataset,))?;
@@ -359,9 +333,8 @@ native_pymethods! {
     fn copy(slf: &Bound<'_, Self>, extra: Option<&Bound<'_, PyAny>>) -> PyResult<Py<Self>> {
         let py = slf.py();
         let extra = extra_or_empty(py, extra);
-        let stages = slf.try_borrow()?.stages.clone_ref(py).into_bound(py);
-        let stages = copied_stages(&stages, &extra)?;
-        crate::ml::object::new_py(py, Self::of_stages(py, stages.into_any().unbind())?)
+        let stages = copied_stages(&slf.getattr("stages")?, &extra)?;
+        Ok(Self::of_stages(stages.as_any())?.unbind())
     }
 
     /// The writer of the model, as `PipelineModel.write` over Spark Connect (`RemoteMLWriter`,
@@ -463,8 +436,9 @@ fn pipeline_fit(slf: &Bound<'_, PyPipeline>, dataset: &Bound<'_, PyAny>) -> PyRe
             _ => transformers.append(stage)?,
         }
     }
-    let model = PyPipelineModel::of_stages(py, transformers.into_any().unbind())?;
-    Ok(crate::ml::object::new_py(py, model)?.into_any())
+    Ok(PyPipelineModel::of_stages(transformers.as_any())?
+        .into_any()
+        .unbind())
 }
 
 /// Save the pipeline `instance`, as `PipelineWriter.saveImpl`: of its stages.
@@ -623,12 +597,9 @@ fn load_pipeline_model(
     path: &str,
 ) -> PyResult<Py<PyAny>> {
     let (uid, stages) = load_with_stages(py, spark, session, path)?;
-    let model = PyPipelineModel {
-        uid,
-        stages: stages.into_any().unbind(),
-        gc_ready: crate::gc::GcReady::new(),
-    };
-    Ok(crate::ml::object::new_py(py, model)?.into_any())
+    let model = PyPipelineModel::of_stages(stages.as_any())?;
+    params_api::assign_uid(&model, &uid)?;
+    Ok(model.into_any().unbind())
 }
 
 /// The uid and the stages of the object saved at `path`, as `DefaultParamsReader.loadMetadata`
