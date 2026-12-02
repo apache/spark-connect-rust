@@ -141,7 +141,7 @@ macro_rules! feature_transformer {
     };
 }
 
-// The feature area's rows use the shared `ml_params!` macro of `ml.rs`.
+// The feature area's rows use the shared `ml_params!` macro.
 macro_rules! feature_params {
     ($($t:tt)*) => {
         ml_params! { $($t)* }

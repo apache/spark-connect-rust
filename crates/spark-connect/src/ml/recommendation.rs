@@ -130,7 +130,7 @@ impl ALSModel {
     ) -> spark_connect_core::error::Result<DataFrame> {
         let mut args = Vec::new();
         if let Some(df) = subset {
-            if df.session.session_id() != self.cached.0.session.session_id() {
+            if df.session.session_id() != self.cached.session().session_id() {
                 return Err(spark_connect_core::error::SparkError::value_msg(
                     "A fitted ML model must recommend data from its fitting session",
                 ));

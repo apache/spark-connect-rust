@@ -77,7 +77,7 @@ impl FPGrowthModel {
             rel_type: Some(proto::relation::RelType::MlRelation(Box::new(
                 proto::MlRelation {
                     ml_type: Some(proto::ml_relation::MlType::Fetch(proto::Fetch {
-                        obj_ref: Some(self.cached.0.model_ref.clone()),
+                        obj_ref: Some(self.cached.object_ref()),
                         methods: vec![proto::fetch::Method {
                             method: method.into(),
                             args: Vec::new(),
@@ -89,7 +89,7 @@ impl FPGrowthModel {
             ..Default::default()
         };
         DataFrame::from_relation(
-            self.cached.0.session.clone(),
+            self.cached.session().clone(),
             relation,
             Some(self.cached.0.clone()),
         )
