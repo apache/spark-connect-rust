@@ -5347,6 +5347,11 @@ hash vectors, and persist estimators and models. Their fitted models build
 `approxNearestNeighbors` and `approxSimilarityJoin` queries through Rust, using
 Euclidean distance for random projection and Jaccard distance for MinHash.
 
+Standard `TargetEncoder`, `VectorIndexer`, and `FeatureHasher` delegate their
+Spark Connect operations to Rust. A fitted `VectorIndexerModel` exposes the
+learned category indices through `categoryMaps`. A fitted `TargetEncoderModel`
+can apply different smoothing values when transforming a dataset.
+
 | Area | Stages |
 | --- | --- |
 | Text and categorical features | CountVectorizer, HashingTF, IDF, Word2Vec, Tokenizer, RegexTokenizer, NGram, StopWordsRemover, StringIndexer, IndexToString, OneHotEncoder, TargetEncoder, FeatureHasher |

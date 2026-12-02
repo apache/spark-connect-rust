@@ -2513,3 +2513,81 @@ def test_standard_lsh_hashes_neighbor_queries_and_persistence(
     pairs = joined.select("datasetA.id", "datasetB.qid", "distance").orderBy("id").collect()
     assert [(r.id, r.qid) for r in pairs] == [(0, 17), (1, 17), (2, 17)]
     assert [r.distance for r in pairs] == pytest.approx(distances)
+
+
+def test_standard_target_encoder_smoothing_and_unseen_categories(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import TargetEncoder, TargetEncoderModel
+
+    training = session.createDataFrame([
+        (0, 5, 0.0), (0, 6, 0.0), (1, 5, 1.0), (2, 6, 1.0),
+    ], ["category", "other", "label"])
+    encoder = TargetEncoder(inputCols=["category", "other"], outputCols=["a", "b"], handleInvalid="keep")
+    path = str(tmp_path / "estimator")
+    encoder.save(path)
+    restored = TargetEncoder.load(path)
+    assert type(restored) is TargetEncoder and restored.uid == encoder.uid
+    model = restored.fit(training, {restored.smoothing: 2.0})
+    assert type(model) is TargetEncoderModel and model.uid == encoder.uid
+    assert model.getSmoothing() == 2.0 and restored.getSmoothing() == 0.0
+
+    path = str(tmp_path / "model")
+    model.save(path)
+    loaded = TargetEncoderModel.load(path)
+    assert type(loaded) is TargetEncoderModel and loaded.uid == model.uid
+    inputs = session.createDataFrame([(0, 0, 5), (1, 1, 6), (2, 9, 8), (3, None, 6)], ["id", "category", "other"])
+    smoothed = loaded.transform(inputs)
+    encoded = loaded.transform(smoothed, {loaded.smoothing: 0.0, loaded.outputCols: ["rawA", "rawB"]})
+    rows = encoded.orderBy("id").collect()
+    assert [r.a for r in rows] == pytest.approx([0.25, 2 / 3, 0.5, 0.5])
+    assert [r.rawA for r in rows] == [0.0, 1.0, 0.5, 0.5]
+    assert all(r.b == r.rawB == 0.5 for r in rows)
+    assert loaded.getSmoothing() == 2.0 and loaded.getOutputCols() == ["a", "b"]
+
+
+def test_standard_vector_indexer_learned_maps_and_unseen_values(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import VectorIndexer, VectorIndexerModel
+    from pyspark.ml.linalg import SparseVector
+
+    train = session.createDataFrame([
+        (Vectors.dense([-1, 0]),), (Vectors.sparse(2, {}),), (Vectors.dense([0, 2]),), (Vectors.sparse(2, {1: 3}),),
+    ], ["v"])
+    estimator = VectorIndexer(inputCol="v", outputCol="indexed", handleInvalid="keep")
+    model = estimator.fit(train, {estimator.maxCategories: 2})
+    assert type(model) is VectorIndexerModel and model.uid == estimator.uid
+    assert estimator.getMaxCategories() == 20 and model.getMaxCategories() == 2
+    path = str(tmp_path / "indexer")
+    model.save(path)
+    restored = VectorIndexerModel.load(path)
+    assert type(restored) is VectorIndexerModel and restored.uid == model.uid
+    assert restored.numFeatures == 2 and restored.categoryMaps == {0: {0.0: 0, -1.0: 1}}
+    inputs = session.createDataFrame([
+        (0, Vectors.dense([-1, 0])), (1, Vectors.sparse(2, {0: 7, 1: 4})),
+    ], ["id", "v"])
+    result = restored.transform(inputs, {restored.outputCol: "picked"})
+    assert restored.getOutputCol() == "indexed"
+    first, unseen = result.orderBy("id").collect()
+    assert list(first.picked) == [1, 0]
+    assert isinstance(unseen.picked, SparseVector) and list(unseen.picked) == [2, 4]
+
+
+def test_standard_feature_hasher_collisions_and_nulls(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import FeatureHasher
+    from pyspark.ml.linalg import SparseVector
+
+    frame = session.createDataFrame([
+        (0, 2.0, 5, True, "foo"), (1, None, 5, False, None), (2, None, None, None, None),
+    ], "id int, value double, category int, flag boolean, word string")
+    # One bucket makes every active feature collide, so its value is their sum.
+    hasher = FeatureHasher(inputCols=["value", "category", "flag", "word"], outputCol="hashed",
+                           categoricalCols=["category"], numFeatures=1)
+    path = str(tmp_path / "hasher")
+    hasher.save(path)
+    restored = FeatureHasher.load(path)
+    assert type(restored) is FeatureHasher and restored.uid == hasher.uid
+    hashed = restored.transform(frame)
+    result = restored.transform(hashed, {restored.categoricalCols: ["word"], restored.outputCol: "numeric"})
+    rows = result.orderBy("id").collect()
+    assert all(isinstance(r.hashed, SparseVector) and r.hashed.size == 1 for r in rows)
+    assert [r.hashed[0] for r in rows] == [5, 2, 0]
+    assert [r.numeric[0] for r in rows] == [9, 6, 0]
+    assert len(rows[2].hashed.indices) == 0 and restored.getCategoricalCols() == ["category"]

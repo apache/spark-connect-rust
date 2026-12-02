@@ -430,15 +430,15 @@ def user_mypy(tmp_path_factory):
         "Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjectionLSHModel",
         "Bucketizer", "ChiSqSelector", "ChiSqSelectorModel",
         "CountVectorizer", "CountVectorizerModel", "DCT",
-        "ElementwiseProduct", "HashingTF", "IDF", "IDFModel", "IndexToString", "Interaction",
+        "ElementwiseProduct", "FeatureHasher", "HashingTF", "IDF", "IDFModel", "IndexToString", "Interaction",
         "MaxAbsScaler", "MaxAbsScalerModel", "MinHashLSH", "MinHashLSHModel",
         "MinMaxScaler", "MinMaxScalerModel",
         "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PolynomialExpansion",
         "QuantileDiscretizer", "RegexTokenizer", "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
-        "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
+        "StopWordsRemover", "StringIndexer", "StringIndexerModel", "TargetEncoder", "TargetEncoderModel", "Tokenizer",
         "UnivariateFeatureSelector", "UnivariateFeatureSelectorModel",
         "VarianceThresholdSelector", "VarianceThresholdSelectorModel",
-        "VectorAssembler", "VectorSizeHint", "VectorSlicer",
+        "VectorAssembler", "VectorIndexer", "VectorIndexerModel", "VectorSizeHint", "VectorSlicer",
     ):
         ml_aliases += [
             f"def to_native_{name}(value: feature.{name}) -> native_feature.{name}:",

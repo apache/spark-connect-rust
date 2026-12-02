@@ -102,6 +102,7 @@ from pyspark.ml.feature import CountVectorizer as CountVectorizer
 from pyspark.ml.feature import CountVectorizerModel as CountVectorizerModel
 from pyspark.ml.feature import DCT as DCT
 from pyspark.ml.feature import ElementwiseProduct as ElementwiseProduct
+from pyspark.ml.feature import FeatureHasher as FeatureHasher
 from pyspark.ml.feature import HashingTF as HashingTF
 from pyspark.ml.feature import IDF as IDF
 from pyspark.ml.feature import IDFModel as IDFModel
@@ -127,70 +128,18 @@ from pyspark.ml.feature import StandardScalerModel as StandardScalerModel
 from pyspark.ml.feature import StopWordsRemover as StopWordsRemover
 from pyspark.ml.feature import StringIndexer as StringIndexer
 from pyspark.ml.feature import StringIndexerModel as StringIndexerModel
+from pyspark.ml.feature import TargetEncoder as TargetEncoder
+from pyspark.ml.feature import TargetEncoderModel as TargetEncoderModel
 from pyspark.ml.feature import Tokenizer as Tokenizer
 from pyspark.ml.feature import UnivariateFeatureSelector as UnivariateFeatureSelector
 from pyspark.ml.feature import UnivariateFeatureSelectorModel as UnivariateFeatureSelectorModel
 from pyspark.ml.feature import VarianceThresholdSelector as VarianceThresholdSelector
 from pyspark.ml.feature import VarianceThresholdSelectorModel as VarianceThresholdSelectorModel
 from pyspark.ml.feature import VectorAssembler as VectorAssembler
+from pyspark.ml.feature import VectorIndexer as VectorIndexer
+from pyspark.ml.feature import VectorIndexerModel as VectorIndexerModel
 from pyspark.ml.feature import VectorSizeHint as VectorSizeHint
 from pyspark.ml.feature import VectorSlicer as VectorSlicer
-class FeatureHasher(_pysparks.FeatureHasher):
-    """Feature hashing projects a set of categorical or numerical features into a feature vector of
-    specified dimension (typically substantially smaller than that of the original feature
-    space). This is done using the hashing trick (https://en.wikipedia.org/wiki/Feature_hashing)
-    to map features to indices in the feature vector.
-
-    The FeatureHasher transformer operates on multiple columns. Each column may contain either
-    numeric or categorical features. Behavior and handling of column data types is as follows:
-
-    * Numeric columns:
-        For numeric features, the hash value of the column name is used to map the
-        feature value to its index in the feature vector. By default, numeric features
-        are not treated as categorical (even when they are integers). To treat them
-        as categorical, specify the relevant columns in `categoricalCols`.
-
-    * String columns:
-        For categorical features, the hash value of the string "column_name=value"
-        is used to map to the vector index, with an indicator value of `1.0`.
-        Thus, categorical features are "one-hot" encoded
-        (similarly to using :py:class:`OneHotEncoder` with `dropLast=false`).
-
-    * Boolean columns:
-        Boolean values are treated in the same way as string columns. That is,
-        boolean features are represented as "column_name=true" or "column_name=false",
-        with an indicator value of `1.0`.
-
-    Null (missing) values are ignored (implicitly zero in the resulting feature vector).
-
-    Since a simple modulo is used to transform the hash function to a vector index,
-    it is advisable to use a power of two as the `numFeatures` parameter;
-    otherwise the features will not be mapped evenly to the vector indices.
-
-    .. versionadded:: 2.3.0
-
-    Examples
-    --------
-    >>> data = [(2.0, True, "1", "foo"), (3.0, False, "2", "bar")]
-    >>> cols = ["real", "bool", "stringNum", "string"]
-    >>> df = spark.createDataFrame(data, cols)
-    >>> hasher = FeatureHasher()
-    >>> hasher.setInputCols(cols)
-    FeatureHasher...
-    >>> hasher.setOutputCol("features")
-    FeatureHasher...
-    >>> hasher.transform(df).head().features
-    SparseVector(262144, {174475: 2.0, 247670: 1.0, 257907: 1.0, 262126: 1.0})
-    >>> hasher.setCategoricalCols(["real"]).transform(df).head().features
-    SparseVector(262144, {171257: 1.0, 247670: 1.0, 257907: 1.0, 262126: 1.0})
-    >>> hasherPath = temp_path + "/hasher"
-    >>> hasher.save(hasherPath)
-    >>> loadedHasher = FeatureHasher.load(hasherPath)
-    >>> loadedHasher.getNumFeatures() == hasher.getNumFeatures()
-    True
-    >>> loadedHasher.transform(df).head().features == hasher.transform(df).head().features
-    True
-    """
 class Imputer(_pysparks.Imputer):
     """Imputation estimator for completing missing values, using the mean, median or mode
     of the columns in which the missing values are located. The input columns should be of
@@ -451,133 +400,6 @@ class SQLTransformer(_pysparks.SQLTransformer):
     True
     >>> loadedSqlTrans.transform(df).take(1) == sqlTrans.transform(df).take(1)
     True
-    """
-class TargetEncoder(_pysparks.TargetEncoder):
-    """Target Encoding maps a column of categorical indices into a numerical feature derived
-    from the target.
-
-    When :py:attr:`handleInvalid` is configured to 'keep', previously unseen values of
-    a feature are mapped to the dataset overall statistics.
-
-    When :py:attr:'targetType' is configured to 'binary', categories are encoded as the
-    conditional probability of the target given that category (bin counting).
-    When :py:attr:'targetType' is configured to 'continuous', categories are encoded as
-    the average of the target given that category (mean encoding)
-
-    Parameter :py:attr:'smoothing' controls how in-category stats and overall stats are
-    weighted to build the encodings
-
-    @note When encoding multi-column by using `inputCols` and `outputCols` params,
-    input/output cols come in pairs, specified by the order in the arrays, and each pair
-    is treated independently.
-
-    .. versionadded:: 4.0.0
-    """
-class TargetEncoderModel(_pysparks.TargetEncoderModel):
-    """Model fitted by :py:class:`TargetEncoder`.
-
-    .. versionadded:: 4.0.0
-    """
-class VectorIndexer(_pysparks.VectorIndexer):
-    """Class for indexing categorical feature columns in a dataset of `Vector`.
-
-    This has 2 usage modes:
-      - Automatically identify categorical features (default behavior)
-         - This helps process a dataset of unknown vectors into a dataset with some continuous
-           features and some categorical features. The choice between continuous and categorical
-           is based upon a maxCategories parameter.
-         - Set maxCategories to the maximum number of categorical any categorical feature should
-           have.
-         - E.g.: Feature 0 has unique values {-1.0, 0.0}, and feature 1 values {1.0, 3.0, 5.0}.
-           If maxCategories = 2, then feature 0 will be declared categorical and use indices {0, 1},
-           and feature 1 will be declared continuous.
-      - Index all features, if all features are categorical
-         - If maxCategories is set to be very large, then this will build an index of unique
-           values for all features.
-         - Warning: This can cause problems if features are continuous since this will collect ALL
-           unique values to the driver.
-         - E.g.: Feature 0 has unique values {-1.0, 0.0}, and feature 1 values {1.0, 3.0, 5.0}.
-           If maxCategories >= 3, then both features will be declared categorical.
-
-     This returns a model which can transform categorical features to use 0-based indices.
-
-    Index stability:
-      - This is not guaranteed to choose the same category index across multiple runs.
-      - If a categorical feature includes value 0, then this is guaranteed to map value 0 to
-        index 0. This maintains vector sparsity.
-      - More stability may be added in the future.
-
-    TODO: Future extensions: The following functionality is planned for the future:
-      - Preserve metadata in transform; if a feature's metadata is already present,
-        do not recompute.
-      - Specify certain features to not index, either via a parameter or via existing metadata.
-      - Add warning if a categorical feature has only 1 category.
-
-    .. versionadded:: 1.4.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> df = spark.createDataFrame([(Vectors.dense([-1.0, 0.0]),),
-    ...     (Vectors.dense([0.0, 1.0]),), (Vectors.dense([0.0, 2.0]),)], ["a"])
-    >>> indexer = VectorIndexer(maxCategories=2, inputCol="a")
-    >>> indexer.setOutputCol("indexed")
-    VectorIndexer...
-    >>> model = indexer.fit(df)
-    >>> indexer.getHandleInvalid()
-    'error'
-    >>> model.setOutputCol("output")
-    VectorIndexerModel...
-    >>> model.transform(df).head().output
-    DenseVector([1.0, 0.0])
-    >>> model.numFeatures
-    2
-    >>> model.categoryMaps
-    {0: {0.0: 0, -1.0: 1}}
-    >>> indexer.setParams(outputCol="test").fit(df).transform(df).collect()[1].test
-    DenseVector([0.0, 1.0])
-    >>> params = {indexer.maxCategories: 3, indexer.outputCol: "vector"}
-    >>> model2 = indexer.fit(df, params)
-    >>> model2.transform(df).head().vector
-    DenseVector([1.0, 0.0])
-    >>> vectorIndexerPath = temp_path + "/vector-indexer"
-    >>> indexer.save(vectorIndexerPath)
-    >>> loadedIndexer = VectorIndexer.load(vectorIndexerPath)
-    >>> loadedIndexer.getMaxCategories() == indexer.getMaxCategories()
-    True
-    >>> modelPath = temp_path + "/vector-indexer-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = VectorIndexerModel.load(modelPath)
-    >>> loadedModel.numFeatures == model.numFeatures
-    True
-    >>> loadedModel.categoryMaps == model.categoryMaps
-    True
-    >>> loadedModel.transform(df).take(1) == model.transform(df).take(1)
-    True
-    >>> dfWithInvalid = spark.createDataFrame([(Vectors.dense([3.0, 1.0]),)], ["a"])
-    >>> indexer.getHandleInvalid()
-    'error'
-    >>> model3 = indexer.setHandleInvalid("skip").fit(df)
-    >>> model3.transform(dfWithInvalid).count()
-    0
-    >>> model4 = indexer.setParams(handleInvalid="keep", outputCol="indexed").fit(df)
-    >>> model4.transform(dfWithInvalid).head().indexed
-    DenseVector([2.0, 1.0])
-    """
-class VectorIndexerModel(_pysparks.VectorIndexerModel):
-    """Model fitted by :py:class:`VectorIndexer`.
-
-    Transform categorical features to use 0-based indices instead of their original values.
-      - Categorical features are mapped to indices.
-      - Continuous features (columns) are left unchanged.
-
-    This also appends metadata to the output column, marking features as Numeric (continuous),
-    Nominal (categorical), or Binary (either continuous or categorical).
-    Non-ML metadata is not carried over from the input to the output column.
-
-    This maintains vector sparsity.
-
-    .. versionadded:: 1.4.0
     """
 class Word2Vec(_pysparks.Word2Vec):
     """Word2Vec trains a model of `Map(String, Vector)`, i.e. transforms a word into a code for further
