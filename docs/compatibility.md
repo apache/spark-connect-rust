@@ -5321,6 +5321,10 @@ create models with a supplied label order. The fitted models expose `labels`,
 `labelsArray`, and `categorySizes` through Rust. Category metadata survives
 transformation and persistence, so `IndexToString` can recover the original labels.
 
+Standard `RFormula` uses Rust to fit, transform, and persist formula stages.
+The fitted `RFormulaModel` uses the factor levels learned during fitting and
+retrieves its resolved formula from Spark when printed.
+
 Standard `MaxAbsScaler`, `MinMaxScaler`, `RobustScaler`, and `StandardScaler` use
 Rust for fitting, transforming, and persistence. Their fitted models fetch the
 learned vectors through Rust, including the original minima and maxima, median and

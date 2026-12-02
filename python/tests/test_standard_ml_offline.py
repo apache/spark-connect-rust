@@ -1107,7 +1107,8 @@ for name in ("Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjecti
              "MaxAbsScaler", "MaxAbsScalerModel", "MinHashLSH", "MinHashLSHModel",
              "MinMaxScaler", "MinMaxScalerModel",
              "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PCA", "PCAModel", "PolynomialExpansion",
-             "QuantileDiscretizer", "RegexTokenizer", "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
+             "QuantileDiscretizer", "RegexTokenizer", "RFormula", "RFormulaModel",
+             "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
              "StopWordsRemover", "StringIndexer", "StringIndexerModel", "TargetEncoder", "TargetEncoderModel", "Tokenizer",
              "UnivariateFeatureSelector", "UnivariateFeatureSelectorModel",
              "VarianceThresholdSelector", "VarianceThresholdSelectorModel",
@@ -1137,6 +1138,7 @@ for name in ("Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjecti
     ("IDF", "minDocFreq", 1, 2),
     ("Imputer", "strategy", "mean", "median"),
     ("PCA", "k", 1, 2),
+    ("RFormula", "formula", "y ~ x", "y ~ x:z - 1"),
     ("IndexToString", "labels", ["first"], ["second", "third"]),
     ("MaxAbsScaler", "inputCol", "features", "other"),
     ("MinMaxScaler", "min", -1.0, -2.0),
@@ -1170,6 +1172,17 @@ def test_standard_feature_eager_params_and_copy(name, param, first, second):
         assert obj.getOrDefault(param) == first
         _assert_native_params_match(obj)
     assert stage.getOrDefault(param) == second
+
+
+def test_standard_rformula_model_parameter_copy():
+    from pyspark.ml.feature import RFormulaModel
+
+    model = RFormulaModel()
+    model.set(model.labelCol, "response")
+    copied = model.copy({model.labelCol: "target"})
+    assert model.getLabelCol() == "response" and copied.getLabelCol() == "target"
+    for item in (model, copied, pickle.loads(pickle.dumps(copied))):
+        _assert_native_params_match(item)
 
 
 def test_standard_elementwise_product_eager_vector_parameter():
