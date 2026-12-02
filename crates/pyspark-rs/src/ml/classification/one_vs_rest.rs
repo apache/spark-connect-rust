@@ -11,7 +11,9 @@ use super::tree::{
 };
 use super::*;
 use crate::errors::ResultExt;
-use crate::ml::pipeline_api::{load_metadata_dict, load_params_instance, metadata_str, writable};
+use crate::ml::persistence::{
+    load_metadata_dict, load_params_instance, metadata_class, metadata_str, writable,
+};
 use spark_connect::ml::{
     join_path, save_metadata, Metadata, OneVsRestModel as CoreOneVsRestModel, SubModel,
 };
@@ -283,7 +285,7 @@ native_pymethods! {
         let classifier =
             params_api::ParamsHolder::set_value(&*slf.try_borrow()?, py, "classifier")?;
         if let Some(classifier) = classifier.filter(|c| !c.bind(py).is_none()) {
-            let extra = pipeline_api::extra_or_empty(py, extra);
+            let extra = params_api::extra_or_empty(py, extra);
             let copy = classifier.bind(py).call_method1("copy", (extra,))?;
             params_api::ParamsHolder::put(
                 &mut *that.try_borrow_mut()?,
@@ -1117,7 +1119,7 @@ native_pymethods! {
         extra: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, Self>> {
         let py = slf.py();
-        let extra = crate::ml::pipeline_api::extra_or_empty(py, extra);
+        let extra = params_api::extra_or_empty(py, extra);
         let that = params_api::copy(slf, Some(&extra))?;
         let models = PyList::empty(py);
         for model in submodels(slf)?.bind(py).try_iter()? {
@@ -1317,8 +1319,7 @@ fn save_one_vs_rest(
     validate_one_vs_rest(instance, false)?;
     let (param_map, default_map) = param_maps(instance)?;
     let uid: String = instance.getattr("uid")?.extract()?;
-    let class =
-        crate::ml::pipeline_api::metadata_class::<PyOneVsRest>(instance, ONE_VS_REST_CLASS)?;
+    let class = metadata_class::<PyOneVsRest>(instance, ONE_VS_REST_CLASS)?;
     save_metadata_at(
         instance.py(),
         session,
@@ -1349,10 +1350,7 @@ fn save_one_vs_rest_model(
     let (param_map, default_map) = param_maps(instance)?;
     let uid: String = instance.getattr("uid")?.extract()?;
     let models = instance.getattr("models")?;
-    let class = crate::ml::pipeline_api::metadata_class::<PyOneVsRestModel>(
-        instance,
-        ONE_VS_REST_MODEL_CLASS,
-    )?;
+    let class = metadata_class::<PyOneVsRestModel>(instance, ONE_VS_REST_MODEL_CLASS)?;
     save_metadata_at(
         instance.py(),
         session,

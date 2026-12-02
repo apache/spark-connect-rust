@@ -26,7 +26,8 @@ pub(crate) mod object;
 pub(crate) mod params_api;
 
 // The typed models and summaries of each family, in the files of the areas that complete them.
-pub(crate) mod pipeline_api;
+mod persistence;
+pub(crate) mod pipeline;
 pub(crate) mod tuning_api;
 
 pub use evaluation::{

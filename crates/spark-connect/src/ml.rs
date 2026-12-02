@@ -129,6 +129,8 @@ mod tuning;
 pub use tuning::*;
 mod meta;
 pub use meta::*;
+mod pipeline;
+pub use pipeline::*;
 mod validators;
 pub use validators::*;
 mod param_specs;
@@ -1964,30 +1966,6 @@ mod tests {
     }
 
     #[test]
-    fn test_pipeline_creation() {
-        let assembler = VectorAssembler::new();
-        let svc = LinearSVC::new();
-        let pipeline = Pipeline::new().set_stages(vec![
-            PipelineStage::transformer(assembler.clone()),
-            PipelineStage::estimator(svc.clone()),
-        ]);
-        assert_eq!(pipeline.stages().len(), 2);
-        assert_eq!(pipeline.stages()[0].uid(), assembler.operator().uid);
-        assert!(!pipeline.stages()[0].is_estimator());
-        assert_eq!(pipeline.stages()[1].uid(), svc.operator().uid);
-        assert!(pipeline.stages()[1].is_estimator());
-        assert!(pipeline.uid().starts_with("Pipeline_"));
-    }
-
-    #[test]
-    fn test_pipeline_operator_name() {
-        let pipeline = Pipeline::new();
-        let op = pipeline.operator();
-        assert_eq!(op.name, "org.apache.spark.ml.Pipeline");
-        assert_eq!(op.op_type, OperatorType::Estimator);
-    }
-
-    #[test]
     fn test_all_estimator_types() {
         let estimators: Vec<(&str, Box<dyn Estimator>)> = vec![
             ("StringIndexer", Box::new(StringIndexer::new())),
@@ -2169,28 +2147,6 @@ mod tests {
                 .contains("Number of processes must be at least 1"),
             "{error}"
         );
-    }
-
-    #[test]
-    fn pipelines_of_no_estimator_fit_without_a_request() {
-        // As `Pipeline._fit`: the stages after the last estimator (of none, all of them) are
-        // kept as they are, in a model of a new uid that transforms by each in order.
-        let s = offline_session();
-        let df = s.range(3).unwrap();
-        let mut empty = Pipeline::new();
-        let mut model = empty.fit(&df).unwrap();
-        assert!(model.operator().uid.starts_with("PipelineModel_"));
-        assert_ne!(model.operator().uid, empty.uid());
-        assert_eq!(
-            format!("{:?}", model.transform(&df).unwrap().plan()),
-            format!("{:?}", df.plan())
-        );
-        let assembler = VectorAssembler::new().set_input_cols(vec!["id"]);
-        let mut only_transformers =
-            Pipeline::new().set_stages(vec![PipelineStage::transformer(assembler.clone())]);
-        let model = only_transformers.fit_pipeline(&df).unwrap();
-        assert_eq!(model.stages().len(), 1);
-        assert_eq!(model.stages()[0].uid(), assembler.operator().uid);
     }
 
     #[test]
