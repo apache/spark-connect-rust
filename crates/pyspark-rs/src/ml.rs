@@ -35,7 +35,6 @@ pub use evaluation::{
 };
 
 pub(crate) mod feature;
-pub(crate) mod feature_api;
 
 use crate::dataframe::PyDataFrame;
 use crate::errors::ResultExt;
