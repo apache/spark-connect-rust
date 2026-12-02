@@ -345,7 +345,7 @@ fn _pyspark(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     ml::object::register_class::<ml::PyRegressionEvaluator>(m)?;
     ml::object::register_class::<ml::PyBinaryClassificationEvaluator>(m)?;
     ml::pipeline::register(m)?;
-    ml::tuning_api::register(m)?;
+    ml::tuning::register(m)?;
     ml::object::register_class::<ml::PyMulticlassClassificationEvaluator>(m)?;
     ml::object::register_class::<ml::PyClusteringEvaluator>(m)?;
     ml::object::register_class::<ml::PyMultilabelClassificationEvaluator>(m)?;

@@ -477,7 +477,7 @@ fn fit_one_vs_rest(
         };
         PyOneVsRestModel::fitted(py, Box::new(model), fit, classifier.clone().unbind())
     })();
-    let mut fitted = tuning_api::exit_context(&cache, fitted)?;
+    let mut fitted = tuning::exit_context(&cache, fitted)?;
     // The model has the defaults of the estimator, as `_copyValues` gives it.
     if !slf.call_method1("isSet", ("classifier",))?.is_truthy()? {
         params_api::ParamsHolder::unset(&mut fitted, "classifier")?;

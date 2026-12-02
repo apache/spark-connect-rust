@@ -131,8 +131,6 @@ mod meta;
 pub use meta::*;
 mod pipeline;
 pub use pipeline::*;
-mod validators;
-pub use validators::*;
 mod param_specs;
 mod stage_kinds;
 
@@ -2115,37 +2113,6 @@ mod tests {
         assert_eq!(
             MulticlassClassificationEvaluator::default().metric_name(),
             "f1"
-        );
-    }
-
-    #[test]
-    fn cross_validator_creation_getters_and_fit_errors() {
-        let cv = CrossValidator::new()
-            .set_num_folds(5)
-            .set_parallelism(2)
-            .set_seed(42);
-        assert_eq!((cv.num_folds(), cv.parallelism(), cv.seed()), (5, 2, 42));
-        assert_eq!(cv.operator().op_type, OperatorType::Estimator);
-        assert_eq!(
-            cv.operator().name,
-            "org.apache.spark.ml.tuning.CrossValidator"
-        );
-        assert_eq!(CrossValidator::default().num_folds(), 3);
-        // A fit of no estimator, or of no param maps (PySpark's pool of no thread), raises before
-        // any request, and returns no model.
-        let s = offline_session();
-        let df = s.range(3).unwrap();
-        let error = CrossValidator::new().fit(&df).expect_err("no estimator");
-        assert!(error.to_string().contains("no estimator"), "{error}");
-        let mut cv = CrossValidator::new()
-            .set_estimator(LinearSVC::new())
-            .set_evaluator(BinaryClassificationEvaluator::new());
-        let error = cv.fit(&df).expect_err("no param maps");
-        assert!(
-            error
-                .to_string()
-                .contains("Number of processes must be at least 1"),
-            "{error}"
         );
     }
 
