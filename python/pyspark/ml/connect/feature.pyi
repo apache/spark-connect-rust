@@ -125,6 +125,8 @@ from pyspark.ml.feature import PCAModel as PCAModel
 from pyspark.ml.feature import PolynomialExpansion as PolynomialExpansion
 from pyspark.ml.feature import QuantileDiscretizer as QuantileDiscretizer
 from pyspark.ml.feature import RegexTokenizer as RegexTokenizer
+from pyspark.ml.feature import RFormula as RFormula
+from pyspark.ml.feature import RFormulaModel as RFormulaModel
 from pyspark.ml.feature import RobustScaler as RobustScaler
 from pyspark.ml.feature import RobustScalerModel as RobustScalerModel
 from pyspark.ml.feature import StandardScaler as StandardScaler
@@ -144,83 +146,6 @@ from pyspark.ml.feature import VectorIndexer as VectorIndexer
 from pyspark.ml.feature import VectorIndexerModel as VectorIndexerModel
 from pyspark.ml.feature import VectorSizeHint as VectorSizeHint
 from pyspark.ml.feature import VectorSlicer as VectorSlicer
-class RFormula(_pysparks.RFormula):
-    """Implements the transforms required for fitting a dataset against an
-    R model formula. Currently we support a limited subset of the R
-    operators, including '~', '.', ':', '+', '-', '*', and '^'.
-
-    .. versionadded:: 1.5.0
-
-    Notes
-    -----
-    Also see the `R formula docs
-    <http://stat.ethz.ch/R-manual/R-patched/library/stats/html/formula.html>`_.
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame([
-    ...     (1.0, 1.0, "a"),
-    ...     (0.0, 2.0, "b"),
-    ...     (0.0, 0.0, "a")
-    ... ], ["y", "x", "s"])
-    >>> rf = RFormula(formula="y ~ x + s")
-    >>> model = rf.fit(df)
-    >>> model.getLabelCol()
-    'label'
-    >>> model.transform(df).show()
-    +---+---+---+---------+-----+
-    |  y|  x|  s| features|label|
-    +---+---+---+---------+-----+
-    |1.0|1.0|  a|[1.0,1.0]|  1.0|
-    |0.0|2.0|  b|[2.0,0.0]|  0.0|
-    |0.0|0.0|  a|[0.0,1.0]|  0.0|
-    +---+---+---+---------+-----+
-    ...
-    >>> rf.fit(df, {rf.formula: "y ~ . - s"}).transform(df).show()
-    +---+---+---+--------+-----+
-    |  y|  x|  s|features|label|
-    +---+---+---+--------+-----+
-    |1.0|1.0|  a|   [1.0]|  1.0|
-    |0.0|2.0|  b|   [2.0]|  0.0|
-    |0.0|0.0|  a|   [0.0]|  0.0|
-    +---+---+---+--------+-----+
-    ...
-    >>> rFormulaPath = temp_path + "/rFormula"
-    >>> rf.save(rFormulaPath)
-    >>> loadedRF = RFormula.load(rFormulaPath)
-    >>> loadedRF.getFormula() == rf.getFormula()
-    True
-    >>> loadedRF.getFeaturesCol() == rf.getFeaturesCol()
-    True
-    >>> loadedRF.getLabelCol() == rf.getLabelCol()
-    True
-    >>> loadedRF.getHandleInvalid() == rf.getHandleInvalid()
-    True
-    >>> str(loadedRF)
-    'RFormula(y ~ x + s) (uid=...)'
-    >>> modelPath = temp_path + "/rFormulaModel"
-    >>> model.save(modelPath)
-    >>> loadedModel = RFormulaModel.load(modelPath)
-    >>> loadedModel.uid == model.uid
-    True
-    >>> loadedModel.transform(df).show()
-    +---+---+---+---------+-----+
-    |  y|  x|  s| features|label|
-    +---+---+---+---------+-----+
-    |1.0|1.0|  a|[1.0,1.0]|  1.0|
-    |0.0|2.0|  b|[2.0,0.0]|  0.0|
-    |0.0|0.0|  a|[0.0,1.0]|  0.0|
-    +---+---+---+---------+-----+
-    ...
-    >>> str(loadedModel)
-    'RFormulaModel(ResolvedRFormula(label=y, terms=[x,s], hasIntercept=true)) (uid=...)'
-    """
-class RFormulaModel(_pysparks.RFormulaModel):
-    """Model fitted by :py:class:`RFormula`. Fitting is required to determine the
-    factor levels of formula terms.
-
-    .. versionadded:: 1.5.0
-    """
 class SQLTransformer(_pysparks.SQLTransformer):
     """Implements the transforms which are defined by SQL statement.
     Currently we only support SQL syntax like `SELECT ... FROM __THIS__`

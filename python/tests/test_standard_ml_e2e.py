@@ -2593,6 +2593,43 @@ def test_standard_feature_hasher_collisions_and_nulls(session, tmp_path, native_
     assert len(rows[2].hashed.indices) == 0 and restored.getCategoricalCols() == ["category"]
 
 
+def test_standard_rformula_fit_and_transform(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import RFormula, RFormulaModel
+
+    training = session.createDataFrame([
+        (9.0, 2.0, 3.0, "b"), (9.0, 1.0, 5.0, "a"), (4.0, 3.0, 4.0, "a"),
+    ], ["y", "x", "z", "cat"])
+    formula = "y ~ x + cat + x:z - 1"
+    stage = RFormula(formula=formula, featuresCol="encoded", labelCol="target",
+                     handleInvalid="skip", stringIndexerOrderType="alphabetAsc")
+    path = str(tmp_path / "estimator")
+    stage.save(path)
+    loaded = RFormula.load(path)
+    assert type(loaded) is RFormula and loaded.uid == stage.uid
+    assert str(loaded) == f"RFormula({formula}) (uid={stage.uid})"
+    model = loaded.fit(training, {loaded.forceIndexLabel: True})
+    assert type(model) is RFormulaModel and model.uid == stage.uid
+    assert model.getForceIndexLabel() and not loaded.getForceIndexLabel()
+
+    path = str(tmp_path / "model")
+    model.save(path)
+    restored = RFormulaModel.load(path)
+    assert type(restored) is RFormulaModel and restored.uid == model.uid
+    assert restored.getFormula() == formula
+    resolved = "ResolvedRFormula(label=y, terms=[x,cat,{x,z}], hasIntercept=false)"
+    assert str(restored) == f"RFormulaModel({resolved}) (uid={model.uid})"
+    inputs = session.createDataFrame([
+        (0, 4.0, 2.0, 5.0, "a"), (1, 9.0, 3.0, 4.0, "b"), (2, 9.0, 1.0, 1.0, "unseen"),
+    ], ["id", "y", "x", "z", "cat"])
+    result = restored.transform(inputs)
+    rows = result.orderBy("id").collect()
+    assert [(r.id, r.target, list(r.encoded)) for r in rows] == [
+        (0, 1.0, [2, 1, 0, 10]), (1, 0.0, [3, 0, 1, 12]),
+    ]
+    attrs = result.schema["encoded"].metadata["ml_attr"]["attrs"]
+    assert [a["name"] for a in attrs["binary"]] == ["cat_a", "cat_b"]
+
+
 def test_standard_imputer_surrogates_and_missing_values(session, tmp_path, native_operations_only):
     from pyspark.ml.feature import Imputer, ImputerModel
 
