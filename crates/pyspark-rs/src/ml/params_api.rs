@@ -9,6 +9,7 @@
 //! `scripts/capture_ml_api_golden.py`). The values of the set params are the ones that the native
 //! class holds, which its setters convert as PySpark's `_set` does.
 
+use super::clustering::PyPowerIterationClustering;
 use super::*;
 use pyo3::types::PyString;
 use pyo3::PyTypeInfo;

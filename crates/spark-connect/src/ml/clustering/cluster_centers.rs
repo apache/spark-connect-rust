@@ -1,54 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The typed accessors, summaries and persistence of the clustering models, over the server-side
-//! objects of [`super::object`].
-//!
-//! Each estimator fits its typed model (`KMeans::fit` a [`KMeansModel`]), whose members are
-//! fetches of its server-side object, as PySpark's `_call_java` of each member, and whose
-//! summaries implement [`ClusteringSummary`]. Each family has its own file.
+//! Decode the cluster center matrix returned by both k-means models.
 
-use crate::ml::object::MlValue;
-use crate::ml::regression::{as_i64, unexpected};
-use crate::ml::{MlMatrix, MlVector};
-use crate::row::Value;
+use crate::ml::MlMatrix;
 use spark_connect_core::error::{Result, SparkError};
-
-mod bisecting_kmeans;
-mod gaussian_mixture;
-mod kmeans;
-mod lda;
-pub use lda::*;
-mod power_iteration;
-mod summary;
-pub use summary::*;
-
-/// A boolean value of `method`.
-fn as_bool(method: &str, value: MlValue) -> Result<bool> {
-    value
-        .as_bool()
-        .ok_or_else(|| unexpected(method, "a boolean", &value))
-}
-
-/// An array of longs of `method`, as PySpark reads a list of ints.
-fn as_i64s(method: &str, value: MlValue) -> Result<Vec<i64>> {
-    match value {
-        MlValue::Array(items) => items.into_iter().map(|item| as_i64(method, item)).collect(),
-        other => Err(unexpected(method, "an array of longs", &other)),
-    }
-}
-
-/// An array of strings of `method`, as PySpark reads a list of strings.
-fn as_strings(method: &str, value: MlValue) -> Result<Vec<String>> {
-    match value {
-        MlValue::Array(items) => items
-            .into_iter()
-            .map(|item| match item {
-                MlValue::String(s) => Ok(s),
-                other => Err(unexpected(method, "an array of strings", &other)),
-            })
-            .collect(),
-        other => Err(unexpected(method, "an array of strings", &other)),
-    }
-}
 
 /// The rows of `matrix`, as PySpark's `Matrix.toArray` lays out its values: a dense matrix of its
 /// values by column (by row of a transposed one), and a sparse matrix of its compressed columns
@@ -57,7 +11,7 @@ fn as_strings(method: &str, value: MlValue) -> Result<Vec<String>> {
 /// A matrix that the server sends malformed, with negative dimensions, a number of values that
 /// does not fit its shape, column pointers that are not a monotone range of its values, or row
 /// indices out of range, is a ValueError, as PySpark's `DenseMatrix` and `SparseMatrix` require.
-pub(crate) fn matrix_rows(matrix: &MlMatrix) -> Result<Vec<Vec<f64>>> {
+pub(super) fn matrix_rows(matrix: &MlMatrix) -> Result<Vec<Vec<f64>>> {
     match matrix {
         MlMatrix::Dense {
             num_rows,
@@ -159,91 +113,6 @@ fn malformed(matrix: &MlMatrix, problem: &str) -> SparkError {
     SparkError::value_msg(format!(
         "malformed matrix of {num_rows} rows and {num_cols} columns: {problem}"
     ))
-}
-
-fn doubles_of(value: &Value) -> Option<Vec<f64>> {
-    match value {
-        Value::List(items) => items
-            .iter()
-            .map(|item| match item {
-                Value::Double(v) => Some(*v),
-                _ => None,
-            })
-            .collect(),
-        _ => None,
-    }
-}
-
-fn ints_of(value: &Value) -> Option<Vec<i32>> {
-    match value {
-        Value::List(items) => items
-            .iter()
-            .map(|item| match item {
-                Value::Integer(v) => Some(*v),
-                _ => None,
-            })
-            .collect(),
-        _ => None,
-    }
-}
-
-fn int_of(value: &Value) -> Option<i32> {
-    match value {
-        Value::Integer(v) => Some(*v),
-        _ => None,
-    }
-}
-
-/// The vector of a collected value of a `VectorUDT` column: the struct of its type (0 sparse,
-/// 1 dense), its size and its indices (of a sparse vector), and its values.
-pub(crate) fn vector_of_value(value: &Value) -> Option<MlVector> {
-    let Value::Struct(fields) = value else {
-        return None;
-    };
-    let fields = fields.values();
-    match fields.first()? {
-        Value::Byte(1) => Some(MlVector::Dense(doubles_of(fields.get(3)?)?)),
-        Value::Byte(0) => Some(MlVector::Sparse {
-            size: int_of(fields.get(1)?)?,
-            indices: ints_of(fields.get(2)?)?,
-            values: doubles_of(fields.get(3)?)?,
-        }),
-        _ => None,
-    }
-}
-
-/// The matrix of a collected value of a `MatrixUDT` column: the struct of its type (0 sparse,
-/// 1 dense), its shape, its column pointers and row indices (of a sparse matrix), its values and
-/// whether it is transposed.
-pub(crate) fn matrix_of_value(value: &Value) -> Option<MlMatrix> {
-    let Value::Struct(fields) = value else {
-        return None;
-    };
-    let fields = fields.values();
-    let num_rows = int_of(fields.get(1)?)?;
-    let num_cols = int_of(fields.get(2)?)?;
-    let values = doubles_of(fields.get(5)?)?;
-    let is_transposed = match fields.get(6)? {
-        Value::Bool(v) => *v,
-        _ => return None,
-    };
-    match fields.first()? {
-        Value::Byte(1) => Some(MlMatrix::Dense {
-            num_rows,
-            num_cols,
-            values,
-            is_transposed,
-        }),
-        Value::Byte(0) => Some(MlMatrix::Sparse {
-            num_rows,
-            num_cols,
-            col_ptrs: ints_of(fields.get(3)?)?,
-            row_indices: ints_of(fields.get(4)?)?,
-            values,
-            is_transposed,
-        }),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

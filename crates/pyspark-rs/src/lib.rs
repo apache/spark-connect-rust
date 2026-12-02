@@ -335,17 +335,12 @@ fn _pyspark(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ml::object::new_remote_ml_reader, m)?)?;
     ml::object::register_class::<ml::params_api::PyFitMultipleIterator>(m)?;
     ml::classification::register(m)?;
-    ml::clustering_api::register(m)?;
+    ml::clustering::register(m)?;
     ml::regression::register(m)?;
     ml::feature::register(m)?;
     ml::stat::register(m)?;
     ml::fpm::register(m)?;
 
-    ml::object::register_class::<ml::PyLDA>(m)?;
-    ml::object::register_class::<ml::PyPowerIterationClustering>(m)?;
-    ml::object::register_class::<ml::PyKMeans>(m)?;
-    ml::object::register_class::<ml::PyGaussianMixture>(m)?;
-    ml::object::register_class::<ml::PyBisectingKMeans>(m)?;
     ml::recommendation::register(m)?;
     ml::object::register_class::<ml::PyRegressionEvaluator>(m)?;
     ml::object::register_class::<ml::PyBinaryClassificationEvaluator>(m)?;
