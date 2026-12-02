@@ -1169,10 +1169,8 @@ fn gbt_trees(py: Python<'_>, target: spark_connect::ml::MlTarget) -> PyResult<Py
     let trees = objects
         .into_iter()
         .map(|object| {
-            crate::ml::regression_api::PyDecisionTreeRegressionModel::of_constructor(py, |_| {
-                Ok(object)
-            })
-            .map(Bound::unbind)
+            crate::ml::regression::PyDecisionTreeRegressionModel::of_constructor(py, |_| Ok(object))
+                .map(Bound::unbind)
         })
         .collect::<PyResult<Vec<_>>>()?;
     Ok(PyList::new(py, trees)?.into_any().unbind())

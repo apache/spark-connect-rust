@@ -336,19 +336,11 @@ fn _pyspark(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     ml::object::register_class::<ml::params_api::PyFitMultipleIterator>(m)?;
     ml::classification::register(m)?;
     ml::clustering_api::register(m)?;
-    ml::regression_api::register(m)?;
+    ml::regression::register(m)?;
     ml::feature::register(m)?;
     ml::stat::register(m)?;
     ml::fpm::register(m)?;
 
-    ml::object::register_class::<ml::PyLinearRegression>(m)?;
-    ml::object::register_class::<ml::PyAFTSurvivalRegression>(m)?;
-    ml::object::register_class::<ml::PyIsotonicRegression>(m)?;
-    ml::object::register_class::<ml::PyFMRegressor>(m)?;
-    ml::object::register_class::<ml::PyGeneralizedLinearRegression>(m)?;
-    ml::object::register_class::<ml::PyGBTRegressor>(m)?;
-    ml::object::register_class::<ml::PyDecisionTreeRegressor>(m)?;
-    ml::object::register_class::<ml::PyRandomForestRegressor>(m)?;
     ml::object::register_class::<ml::PyLDA>(m)?;
     ml::object::register_class::<ml::PyPowerIterationClustering>(m)?;
     ml::object::register_class::<ml::PyKMeans>(m)?;

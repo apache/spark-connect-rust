@@ -5,7 +5,7 @@
 use super::{matrix_of_value, vector_of_value, GaussianMixtureSummary};
 use crate::dataframe::DataFrame;
 use crate::ml::object::{attribute_relation, summary_transform, FetchArg, MlValue};
-use crate::ml::regression_api::{summary_or_error, training_summary};
+use crate::ml::regression::{summary_or_error, training_summary};
 use crate::ml::tree_api::{as_f64s, as_i32, as_vector, fetch_value};
 use crate::ml::{
     fit_via_command, read_model, read_operator, Estimator, GaussianMixture, GaussianMixtureModel,
