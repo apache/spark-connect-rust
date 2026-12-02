@@ -18,66 +18,18 @@
 # pyspark.ml.tuning of Apache Spark v4.3.0:
 # do not edit. Type checkers read this stub instead of the module of the drop-in.
 
-import pyspark.ml.tuning as _pysparks
 from pyspark.ml.tuning import CrossValidator as CrossValidator
 from pyspark.ml.tuning import CrossValidatorModel as CrossValidatorModel
 from pyspark.ml.tuning import ParamGridBuilder as ParamGridBuilder
-from pyspark.ml.tuning import CrossValidatorReader as CrossValidatorReader
-from pyspark.ml.tuning import CrossValidatorWriter as CrossValidatorWriter
+from pyspark.ml.tuning import TrainValidationSplit as TrainValidationSplit
+from pyspark.ml.tuning import TrainValidationSplitModel as TrainValidationSplitModel
 from pyspark.ml.tuning import CrossValidatorModelReader as CrossValidatorModelReader
 from pyspark.ml.tuning import CrossValidatorModelWriter as CrossValidatorModelWriter
-from pyspark.ml.tuning import TrainValidationSplitReader as TrainValidationSplitReader
-from pyspark.ml.tuning import TrainValidationSplitWriter as TrainValidationSplitWriter
+from pyspark.ml.tuning import CrossValidatorReader as CrossValidatorReader
+from pyspark.ml.tuning import CrossValidatorWriter as CrossValidatorWriter
 from pyspark.ml.tuning import TrainValidationSplitModelReader as TrainValidationSplitModelReader
 from pyspark.ml.tuning import TrainValidationSplitModelWriter as TrainValidationSplitModelWriter
+from pyspark.ml.tuning import TrainValidationSplitReader as TrainValidationSplitReader
+from pyspark.ml.tuning import TrainValidationSplitWriter as TrainValidationSplitWriter
 
 __all__ = ['ParamGridBuilder', 'CrossValidator', 'CrossValidatorModel', 'TrainValidationSplit', 'TrainValidationSplitModel']
-
-class TrainValidationSplit(_pysparks.TrainValidationSplit):
-    """Validation for hyper-parameter tuning. Randomly splits the input dataset into train and
-    validation sets, and uses evaluation metric on the validation set to select the best model.
-    Similar to :class:`CrossValidator`, but only splits the set once.
-
-    .. versionadded:: 2.0.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.classification import LogisticRegression
-    >>> from pyspark.ml.evaluation import BinaryClassificationEvaluator
-    >>> from pyspark.ml.linalg import Vectors
-    >>> from pyspark.ml.tuning import TrainValidationSplit, ParamGridBuilder
-    >>> from pyspark.ml.tuning import TrainValidationSplitModel
-    >>> import tempfile
-    >>> dataset = spark.createDataFrame(
-    ...     [(Vectors.dense([0.0]), 0.0),
-    ...      (Vectors.dense([0.4]), 1.0),
-    ...      (Vectors.dense([0.5]), 0.0),
-    ...      (Vectors.dense([0.6]), 1.0),
-    ...      (Vectors.dense([1.0]), 1.0)] * 10,
-    ...     ["features", "label"]).repartition(1)
-    >>> lr = LogisticRegression()
-    >>> grid = ParamGridBuilder().addGrid(lr.maxIter, [0, 1]).build()
-    >>> evaluator = BinaryClassificationEvaluator()
-    >>> tvs = TrainValidationSplit(estimator=lr, estimatorParamMaps=grid, evaluator=evaluator,
-    ...     parallelism=1, seed=42)
-    >>> tvsModel = tvs.fit(dataset)
-    >>> tvsModel.getTrainRatio()
-    0.75
-    >>> tvsModel.validationMetrics
-    [0.5, ...
-    >>> path = tempfile.mkdtemp()
-    >>> model_path = path + "/model"
-    >>> tvsModel.write().save(model_path)
-    >>> tvsModelRead = TrainValidationSplitModel.read().load(model_path)
-    >>> tvsModelRead.validationMetrics
-    [0.5, ...
-    >>> evaluator.evaluate(tvsModel.transform(dataset))
-    0.833...
-    >>> evaluator.evaluate(tvsModelRead.transform(dataset))
-    0.833...
-    """
-class TrainValidationSplitModel(_pysparks.TrainValidationSplitModel):
-    """Model from train validation split.
-
-    .. versionadded:: 2.0.0
-    """

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Standard tuning APIs, with cross-validation delegated to Rust."""
+"""Standard tuning APIs, with both validators delegated to Rust."""
 
 from typing import TYPE_CHECKING
 
@@ -46,7 +46,9 @@ def _load_tuning():
     module = sys.modules[__name__]
     source = Path(__file__).with_name("_upstream") / "tuning.py"
     SourceFileLoader(__name__, str(source)).exec_module(module)
-    names = ("CrossValidator", "CrossValidatorModel")
+    names = (
+        "CrossValidator", "CrossValidatorModel", "TrainValidationSplit", "TrainValidationSplitModel",
+    )
     native = {name: getattr(_pyspark, name) for name in names}
     publish(native, module, public_module=__name__, eager_params=names)
     vars(module).update(native)

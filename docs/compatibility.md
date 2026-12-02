@@ -2103,18 +2103,15 @@ use `PipelineStage::model` for a fitted model so that saving the stage writes it
 
 ## Native validators
 
-Standard `pyspark.ml.tuning.CrossValidator` and `CrossValidatorModel` use the native bindings
-for fitting, transforming, saving, and loading. The standard and compatibility import paths
-expose the same classes. The default `_kFold` uses the Rust core to split a Spark DataFrame.
-Subclasses can override it to supply their own training and validation folds.
-
-`TrainValidationSplit` uses Python orchestration under the standard import and native orchestration
-under the compatibility import. Both validators accept parameter maps built by PySpark's
-`ParamGridBuilder`.
+Standard `pyspark.ml.tuning.CrossValidator` and `TrainValidationSplit` use the native
+bindings for fitting, transforming with the selected model, saving, and loading. The
+compatibility import paths expose the same classes. Both validators accept parameter maps
+from PySpark's `ParamGridBuilder`. The default `CrossValidator._kFold` uses the Rust core to
+split a Spark DataFrame. Subclasses can override it to supply their own folds.
 
 - **Estimators and evaluators:** any estimator and evaluator, of the native classes, of
   `pyspark.ml`, or of the user's. A Pipeline is an estimator too.
-- **Fit:** `fit` is the `_fit` of PySpark's class, on the client:
+- **Fit:** The native client orchestrates fitting and evaluation.
   - The splits are those of PySpark's: of `CrossValidator`, `numFolds` folds of a column
     `<uid>_rand` of `rand(seed)`, or the folds of the numbers of `foldCol`; of
     `TrainValidationSplit`, the rows of `rand(seed)` below `trainRatio` train. A fold number out
@@ -2129,11 +2126,11 @@ under the compatibility import. Both validators accept parameter maps built by P
     best of them by `isLargerBetter`.
   - The best param map is fitted on the whole dataset, in a model of a new uid that gets the
     params of the validator, as `_copyValues` gives them.
-- **Models.** A `CrossValidatorModel` stores `bestModel`, `avgMetrics`, `stdMetrics`, and
-  `subModels` as Python instance attributes. Transform reads the current `bestModel`.
-  A native `TrainValidationSplitModel` exposes assignable properties for its best model,
-  validation metrics, and submodels. Copying either model copies its best model and submodels
-  and requires that submodels were collected.
+- **Models.** Both models store `bestModel` and `subModels` as ordinary Python instance
+  attributes. `CrossValidatorModel` also stores `avgMetrics` and `stdMetrics`, and
+  `TrainValidationSplitModel` stores `validationMetrics` in parameter-map order. Transform
+  reads the current `bestModel`. Copying either model requires collected submodels and copies
+  the best model and each submodel.
 - **Copy:** `CrossValidator.copy` and `TrainValidationSplit.copy` keep the uid and copy the
   estimator and the evaluator with the extra params. The param maps stay the same.
 - **Persistence:** of PySpark's Python format (`_ValidatorSharedReadWrite`):

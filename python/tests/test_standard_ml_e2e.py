@@ -288,6 +288,71 @@ def test_standard_cross_validator_folds_metrics_and_submodels(
     assert {"fit", "_kFold", "transform"} <= set(events)
 
 
+def test_standard_train_validation_split_selection_and_refit(
+    session, tmp_path, native_operations_only,
+):
+    from pyspark import _pyspark
+    from pyspark.ml._native_classes import _NativeMember
+    from pyspark.ml.evaluation import RegressionEvaluator
+    from pyspark.ml.tuning import ParamGridBuilder, TrainValidationSplit, TrainValidationSplitModel
+    from pyspark.sql import functions as F
+
+    calls = []
+    call = _NativeMember.__call__
+
+    def record(member, *args, **kwargs):
+        if member.native in (_pyspark.TrainValidationSplit, _pyspark.TrainValidationSplitModel):
+            calls.append(member.name)
+        return call(member, *args, **kwargs)
+
+    native_operations_only.setattr(_NativeMember, "__call__", record)
+
+    class RecordingSplit(TrainValidationSplit):
+        def _copyValues(self, to, extra=None):
+            to.copied_from = self.uid
+            return super()._copyValues(to, extra)
+
+    frame = session.createDataFrame(
+        [(Vectors.dense([float(i)]), 3.0 * i + (i % 5)) for i in range(30)],
+        ["features", "label"],
+    ).coalesce(1)
+    lr = LinearRegression()
+    grid = ParamGridBuilder().addGrid(lr.regParam, [10.0, 0.0]).build()
+    evaluator = RegressionEvaluator(metricName="rmse")
+    validator = RecordingSplit(
+        estimator=lr, estimatorParamMaps=grid, evaluator=evaluator, seed=17,
+        trainRatio=0.65, collectSubModels=True, parallelism=2,
+    )
+    model = validator.fit(frame)
+    assert type(model) is TrainValidationSplitModel and model.copied_from == validator.uid
+    assert model.getEstimator() is lr and model.getEstimatorParamMaps() == grid
+    split = frame.withColumn("draw", F.rand(17))
+    validation = split.filter(split.draw >= 0.65)
+    assert [m.getRegParam() for m in model.subModels] == [10.0, 0.0]
+    assert model.validationMetrics == pytest.approx([
+        evaluator.evaluate(m.transform(validation)) for m in model.subModels
+    ])
+    assert model.validationMetrics[1] < model.validationMetrics[0]
+    assert model.bestModel.getRegParam() == 0.0
+    assert model.bestModel.intercept == pytest.approx(lr.fit(frame, grid[1]).intercept)
+    assert model.bestModel.intercept != pytest.approx(model.subModels[1].intercept)
+
+    predictions = model.transform(frame).select("prediction").collect()
+    for persist in (True, False):
+        path = str(tmp_path / str(persist))
+        model.write().option("persistSubModels", str(persist).lower()).save(path)
+        loaded = TrainValidationSplitModel.load(path)
+        assert type(loaded) is TrainValidationSplitModel and loaded.uid == model.uid
+        assert loaded.validationMetrics == model.validationMetrics
+        assert loaded.getEstimatorParamMaps() == grid
+        if persist:
+            assert [m.uid for m in loaded.subModels] == [m.uid for m in model.subModels]
+        else:
+            assert loaded.subModels is None
+        assert loaded.transform(frame).select("prediction").collect() == predictions
+    assert {"fit", "transform"} <= set(calls)
+
+
 def test_standard_pipeline_and_tuning_use_native_estimator(session, tmp_path, estimator_cls):
     from pyspark import _pyspark
     from pyspark.ml import Pipeline, PipelineModel
