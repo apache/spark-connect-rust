@@ -1,17 +1,193 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The linear regression model and its summaries, as PySpark's `LinearRegressionModel`,
-//! `LinearRegressionSummary` and `LinearRegressionTrainingSummary`.
+//! Linear regression estimator, fitted model and summaries.
 
 use super::{as_i64, evaluated_summary, summary_or_error, training_summary};
 use crate::dataframe::DataFrame;
 use crate::ml::object::{attribute_relation, fetch, FetchArg, MlTarget};
 use crate::ml::tree_api::{as_f64, as_f64s, as_string, as_vector, fetch_value};
 use crate::ml::{
-    fit_via_command, read_model, read_operator, Estimator, LinearRegression, LinearRegressionModel,
-    MlSummary, MlVector, Model, OperatorType, PredictionModel, TrainingSummary,
+    fit_via_command, read_model, read_operator, CachedModel, Estimator, MlOperator, MlRef,
+    MlSummary, MlVector, Model, OperatorType, Params, PredictionModel, TrainingSummary,
+    Transformer,
 };
 use crate::session::SparkSession;
 use spark_connect_core::error::Result;
+use spark_connect_proto as proto;
+
+/// Linear regression using Spark's JVM implementation and ML vector features.
+///
+/// Supports squared-error and Huber loss. Unset parameters use Spark's defaults.
+#[derive(Debug, Clone)]
+pub struct LinearRegression {
+    operator: MlOperator,
+    params: Params,
+}
+
+impl LinearRegression {
+    pub fn new() -> Self {
+        Self {
+            operator: MlOperator::new(
+                "org.apache.spark.ml.regression.LinearRegression",
+                OperatorType::Estimator,
+            ),
+            params: Params::new(),
+        }
+    }
+
+    fn model_from_info(
+        &self,
+        info: proto::ml_command_result::MlOperatorInfo,
+        session: &SparkSession,
+    ) -> spark_connect_core::error::Result<LinearRegressionModel> {
+        let cached = CachedModel::from_info(&info, session, "LinearRegression")?;
+        Ok(LinearRegressionModel {
+            operator: MlOperator::with_uid(
+                "org.apache.spark.ml.regression.LinearRegressionModel",
+                info.uid.as_deref().unwrap_or(&self.operator.uid),
+                OperatorType::Model,
+            ),
+            params: self.params.clone(),
+            cached,
+            training_summary: None,
+        })
+    }
+}
+
+ml_params! {
+    LinearRegression {
+        set_aggregation_depth(value: i32) => "aggregationDepth", set_param_int32;
+        aggregation_depth -> i32 = |this| this.params.int_or("aggregationDepth", 2);
+        set_elastic_net_param(value: f64) => "elasticNetParam", set_param_double;
+        elastic_net_param -> f64 = |this| this.params.double_or("elasticNetParam", 0.0);
+        set_epsilon(value: f64) => "epsilon", set_param_double;
+        epsilon -> f64 = |this| this.params.double_or("epsilon", 1.35);
+        set_features_col(value: &str) => "featuresCol", set_param_string;
+        features_col -> &str = |this| this.params.string_or("featuresCol", "features");
+        set_fit_intercept(value: bool) => "fitIntercept", set_param_bool;
+        fit_intercept -> bool = |this| this.params.bool_or("fitIntercept", true);
+        set_label_col(value: &str) => "labelCol", set_param_string;
+        label_col -> &str = |this| this.params.string_or("labelCol", "label");
+        set_loss(value: &str) => "loss", set_param_string;
+        loss -> &str = |this| this.params.string_or("loss", "squaredError");
+        set_max_block_size_in_mb(value: f64) => "maxBlockSizeInMB", set_param_double;
+        max_block_size_in_mb -> f64 = |this| this.params.double_or("maxBlockSizeInMB", 0.0);
+        set_max_iter(value: i32) => "maxIter", set_param_int32;
+        max_iter -> i32 = |this| this.params.int_or("maxIter", 100);
+        set_prediction_col(value: &str) => "predictionCol", set_param_string;
+        prediction_col -> &str = |this| this.params.string_or("predictionCol", "prediction");
+        set_reg_param(value: f64) => "regParam", set_param_double;
+        reg_param -> f64 = |this| this.params.double_or("regParam", 0.0);
+        set_solver(value: &str) => "solver", set_param_string;
+        solver -> &str = |this| this.params.string_or("solver", "auto");
+        set_standardization(value: bool) => "standardization", set_param_bool;
+        standardization -> bool = |this| this.params.bool_or("standardization", true);
+        set_tol(value: f64) => "tol", set_param_double;
+        tol -> f64 = |this| this.params.double_or("tol", 1e-06);
+        set_weight_col(value: &str) => "weightCol", set_param_string;
+        weight_col -> Option<&str> = |this| this.params.string_opt("weightCol");
+    }
+}
+
+impl Default for LinearRegression {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Estimator for LinearRegression {
+    fn operator(&self) -> &MlOperator {
+        &self.operator
+    }
+    fn operator_mut(&mut self) -> &mut MlOperator {
+        &mut self.operator
+    }
+    fn params(&self) -> &Params {
+        &self.params
+    }
+    fn params_mut(&mut self) -> &mut Params {
+        &mut self.params
+    }
+
+    fn fit_impl(&mut self, df: &DataFrame) -> spark_connect_core::error::Result<Box<dyn Model>> {
+        Ok(Box::new(LinearRegression::fit(self, df)?))
+    }
+}
+
+/// A linear regression model fitted by Spark Connect.
+///
+/// Obtain it through [`Estimator::fit`]. The model, its clones and transformed
+/// DataFrames retain the server-cached object until the last owner is dropped.
+#[derive(Debug, Clone)]
+pub struct LinearRegressionModel {
+    operator: MlOperator,
+    params: Params,
+    cached: CachedModel,
+    /// The summary of the model of its training dataset, of a model that this client fitted.
+    training_summary: Option<MlTarget>,
+}
+
+ml_params! {
+    LinearRegressionModel {
+        aggregation_depth -> i32 = |this| this.params.int_or("aggregationDepth", 2) =>
+            "aggregationDepth";
+        elastic_net_param -> f64 = |this| this.params.double_or("elasticNetParam", 0.0) =>
+            "elasticNetParam";
+        epsilon -> f64 = |this| this.params.double_or("epsilon", 1.35) => "epsilon";
+        set_features_col(value: &str) => "featuresCol", set_param_string;
+        features_col -> &str = |this| this.params.string_or("featuresCol", "features");
+        fit_intercept -> bool = |this| this.params.bool_or("fitIntercept", true) => "fitIntercept";
+        label_col -> &str = |this| this.params.string_or("labelCol", "label") => "labelCol";
+        loss -> &str = |this| this.params.string_or("loss", "squaredError") => "loss";
+        max_block_size_in_mb -> f64 = |this| this.params.double_or("maxBlockSizeInMB", 0.0) =>
+            "maxBlockSizeInMB";
+        max_iter -> i32 = |this| this.params.int_or("maxIter", 100) => "maxIter";
+        set_prediction_col(value: &str) => "predictionCol", set_param_string;
+        prediction_col -> &str = |this| this.params.string_or("predictionCol", "prediction");
+        reg_param -> f64 = |this| this.params.double_or("regParam", 0.0) => "regParam";
+        solver -> &str = |this| this.params.string_or("solver", "auto") => "solver";
+        standardization -> bool = |this| this.params.bool_or("standardization", true) =>
+            "standardization";
+        tol -> f64 = |this| this.params.double_or("tol", 1e-06) => "tol";
+        weight_col -> Option<&str> = |this| this.params.string_opt("weightCol") => "weightCol";
+    }
+}
+
+impl Transformer for LinearRegressionModel {
+    fn operator(&self) -> &MlOperator {
+        &self.operator
+    }
+    fn operator_mut(&mut self) -> &mut MlOperator {
+        &mut self.operator
+    }
+    fn params(&self) -> &Params {
+        &self.params
+    }
+    fn params_mut(&mut self) -> &mut Params {
+        &mut self.params
+    }
+
+    fn build_ml_relation(
+        &self,
+        input: &DataFrame,
+    ) -> spark_connect_core::error::Result<proto::MlRelation> {
+        self.cached.build_ml_relation(input, &self.params)
+    }
+
+    fn transform_impl(&mut self, df: &DataFrame) -> spark_connect_core::error::Result<DataFrame> {
+        self.cached.transform(df, &self.params)
+    }
+}
+
+impl Model for LinearRegressionModel {
+    fn ml_ref(&self) -> Option<&MlRef> {
+        Some(&self.cached)
+    }
+
+    fn clone_box(&self) -> Box<dyn Model> {
+        Box::new(self.clone())
+    }
+    training_summary_parts!(training_summary);
+}
 
 const LINEAR_REGRESSION: &str = "org.apache.spark.ml.regression.LinearRegression";
 const LINEAR_REGRESSION_MODEL: &str = "org.apache.spark.ml.regression.LinearRegressionModel";
@@ -243,3 +419,90 @@ impl MlSummary for LinearRegressionTrainingSummary {
 impl LinearRegressionSummaryApi for LinearRegressionTrainingSummary {}
 
 impl TrainingSummary for LinearRegressionTrainingSummary {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ml::tests::offline_session;
+
+    impl LinearRegressionModel {
+        pub(in crate::ml) fn with_test_summary(train: &DataFrame) -> Self {
+            let cached = MlRef::from_id(&train.session, "regression");
+            Self {
+                operator: MlOperator::new(LINEAR_REGRESSION_MODEL, OperatorType::Model),
+                params: Params::new(),
+                training_summary: Some(training_summary(&cached, train)),
+                cached,
+            }
+        }
+    }
+
+    #[test]
+    fn linear_regression_model_validates_the_reference_and_retains_its_metadata() {
+        let session = offline_session();
+        let estimator = LinearRegression::default().set_prediction_col("pred");
+        assert_eq!(
+            estimator.operator().name,
+            "org.apache.spark.ml.regression.LinearRegression"
+        );
+        for kind in [
+            None,
+            Some(proto::ml_command_result::ml_operator_info::Type::Name(
+                "model".into(),
+            )),
+            Some(proto::ml_command_result::ml_operator_info::Type::ObjRef(
+                proto::ObjectRef::default(),
+            )),
+        ] {
+            assert!(estimator
+                .model_from_info(
+                    proto::ml_command_result::MlOperatorInfo {
+                        r#type: kind,
+                        ..Default::default()
+                    },
+                    &session
+                )
+                .is_err());
+        }
+        let mut model = estimator
+            .model_from_info(
+                proto::ml_command_result::MlOperatorInfo {
+                    r#type: Some(proto::ml_command_result::ml_operator_info::Type::ObjRef(
+                        proto::ObjectRef {
+                            id: "trained-model".into(),
+                        },
+                    )),
+                    uid: Some("returned-uid".into()),
+                    ..Default::default()
+                },
+                &session,
+            )
+            .unwrap();
+        assert_eq!(model.operator().uid, "returned-uid");
+        assert_eq!(
+            model.operator().name,
+            "org.apache.spark.ml.regression.LinearRegressionModel"
+        );
+        assert_eq!(model.operator().op_type, OperatorType::Model);
+        let df = session.range(2).unwrap();
+        let proto::ml_relation::MlType::Transform(t) =
+            model.build_ml_relation(&df).unwrap().ml_type.unwrap()
+        else {
+            panic!("transform")
+        };
+        assert_eq!(
+            t.operator,
+            Some(proto::ml_relation::transform::Operator::ObjRef(
+                proto::ObjectRef {
+                    id: "trained-model".into()
+                }
+            ))
+        );
+        assert_eq!(*t.input.unwrap(), df.relation().unwrap());
+        assert!(t.params.unwrap().params.contains_key("predictionCol"));
+        assert!(model
+            .transform(&session.new_session().range(2).unwrap())
+            .is_err());
+        assert!(model.clone_box().transform(&df).is_ok());
+    }
+}

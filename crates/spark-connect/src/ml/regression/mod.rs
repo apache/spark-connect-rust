@@ -1,23 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The typed accessors, summaries and persistence of the regression models, over the server-side
-//! objects of [`super::object`].
-//!
-//! Each estimator fits its typed model (`LinearRegression::fit` a [`LinearRegressionModel`]), whose
-//! members are fetches of its server-side object, as PySpark's `_call_java` of each member. Each
-//! family has its own file of its model's members, its summary types and its persistence.
+//! Regression estimators, fitted models and summaries.
 
 use crate::ml::object::{MlTarget, MlValue};
 use crate::ml::MlMatrix;
 use spark_connect_core::error::{Result, SparkError};
 
 mod aft;
+pub use aft::*;
 mod fm;
+pub use fm::*;
 mod generalized_linear;
 pub use generalized_linear::*;
 mod isotonic;
+pub use isotonic::*;
 mod linear;
 pub use linear::*;
 mod tree;
+pub use tree::*;
 
 // The targets of the training summary of a fit and of the summary of an `evaluate`, which keeps
 // its model alive (see `crate::ml::object`).
