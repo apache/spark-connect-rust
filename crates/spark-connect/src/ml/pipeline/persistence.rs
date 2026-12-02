@@ -2,11 +2,14 @@
 //! Save and load pipeline metadata and the stages stored under it.
 use super::*;
 use crate::ml::meta::{
-    load_python_metadata, metadata_item, metadata_str, python_class_of, CROSS_VALIDATOR_CLASS,
-    CROSS_VALIDATOR_MODEL_CLASS, ONE_VS_REST_CLASS, ONE_VS_REST_MODEL_CLASS,
-    QUANTILE_DISCRETIZER_CLASS, TRAIN_VALIDATION_SPLIT_CLASS, TRAIN_VALIDATION_SPLIT_MODEL_CLASS,
+    load_python_metadata, metadata_item, metadata_str, python_class_of, ONE_VS_REST_CLASS,
+    ONE_VS_REST_MODEL_CLASS, QUANTILE_DISCRETIZER_CLASS,
 };
 use crate::ml::stage_kinds::STAGE_KINDS;
+use crate::ml::tuning::{
+    CROSS_VALIDATOR_CLASS, CROSS_VALIDATOR_MODEL_CLASS, TRAIN_VALIDATION_SPLIT_CLASS,
+    TRAIN_VALIDATION_SPLIT_MODEL_CLASS,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
