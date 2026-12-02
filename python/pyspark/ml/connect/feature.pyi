@@ -106,6 +106,8 @@ from pyspark.ml.feature import FeatureHasher as FeatureHasher
 from pyspark.ml.feature import HashingTF as HashingTF
 from pyspark.ml.feature import IDF as IDF
 from pyspark.ml.feature import IDFModel as IDFModel
+from pyspark.ml.feature import Imputer as Imputer
+from pyspark.ml.feature import ImputerModel as ImputerModel
 from pyspark.ml.feature import IndexToString as IndexToString
 from pyspark.ml.feature import Interaction as Interaction
 from pyspark.ml.feature import MaxAbsScaler as MaxAbsScaler
@@ -118,6 +120,8 @@ from pyspark.ml.feature import NGram as NGram
 from pyspark.ml.feature import Normalizer as Normalizer
 from pyspark.ml.feature import OneHotEncoder as OneHotEncoder
 from pyspark.ml.feature import OneHotEncoderModel as OneHotEncoderModel
+from pyspark.ml.feature import PCA as PCA
+from pyspark.ml.feature import PCAModel as PCAModel
 from pyspark.ml.feature import PolynomialExpansion as PolynomialExpansion
 from pyspark.ml.feature import QuantileDiscretizer as QuantileDiscretizer
 from pyspark.ml.feature import RegexTokenizer as RegexTokenizer
@@ -140,168 +144,6 @@ from pyspark.ml.feature import VectorIndexer as VectorIndexer
 from pyspark.ml.feature import VectorIndexerModel as VectorIndexerModel
 from pyspark.ml.feature import VectorSizeHint as VectorSizeHint
 from pyspark.ml.feature import VectorSlicer as VectorSlicer
-class Imputer(_pysparks.Imputer):
-    """Imputation estimator for completing missing values, using the mean, median or mode
-    of the columns in which the missing values are located. The input columns should be of
-    numeric type. Currently Imputer does not support categorical features and
-    possibly creates incorrect values for a categorical feature.
-
-    Note that the mean/median/mode value is computed after filtering out missing values.
-    All Null values in the input columns are treated as missing, and so are also imputed. For
-    computing median, :py:meth:`pyspark.sql.DataFrame.approxQuantile` is used with a
-    relative error of `0.001`.
-
-    .. versionadded:: 2.2.0
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame([(1.0, float("nan")), (2.0, float("nan")), (float("nan"), 3.0),
-    ...                             (4.0, 4.0), (5.0, 5.0)], ["a", "b"])
-    >>> imputer = Imputer()
-    >>> imputer.setInputCols(["a", "b"])
-    Imputer...
-    >>> imputer.setOutputCols(["out_a", "out_b"])
-    Imputer...
-    >>> imputer.getRelativeError()
-    0.001
-    >>> model = imputer.fit(df)
-    >>> model.setInputCols(["a", "b"])
-    ImputerModel...
-    >>> model.getStrategy()
-    'mean'
-    >>> model.surrogateDF.show()
-    +---+---+
-    |  a|  b|
-    +---+---+
-    |3.0|4.0|
-    +---+---+
-    ...
-    >>> model.transform(df).show()
-    +---+---+-----+-----+
-    |  a|  b|out_a|out_b|
-    +---+---+-----+-----+
-    |1.0|NaN|  1.0|  4.0|
-    |2.0|NaN|  2.0|  4.0|
-    |NaN|3.0|  3.0|  3.0|
-    ...
-    >>> imputer.setStrategy("median").setMissingValue(1.0).fit(df).transform(df).show()
-    +---+---+-----+-----+
-    |  a|  b|out_a|out_b|
-    +---+---+-----+-----+
-    |1.0|NaN|  4.0|  NaN|
-    ...
-    >>> df1 = spark.createDataFrame([(1.0,), (2.0,), (float("nan"),), (4.0,), (5.0,)], ["a"])
-    >>> imputer1 = Imputer(inputCol="a", outputCol="out_a")
-    >>> model1 = imputer1.fit(df1)
-    >>> model1.surrogateDF.show()
-    +---+
-    |  a|
-    +---+
-    |3.0|
-    +---+
-    ...
-    >>> model1.transform(df1).show()
-    +---+-----+
-    |  a|out_a|
-    +---+-----+
-    |1.0|  1.0|
-    |2.0|  2.0|
-    |NaN|  3.0|
-    ...
-    >>> imputer1.setStrategy("median").setMissingValue(1.0).fit(df1).transform(df1).show()
-    +---+-----+
-    |  a|out_a|
-    +---+-----+
-    |1.0|  4.0|
-    ...
-    >>> df2 = spark.createDataFrame([(float("nan"),), (float("nan"),), (3.0,), (4.0,), (5.0,)],
-    ...                             ["b"])
-    >>> imputer2 = Imputer(inputCol="b", outputCol="out_b")
-    >>> model2 = imputer2.fit(df2)
-    >>> model2.surrogateDF.show()
-    +---+
-    |  b|
-    +---+
-    |4.0|
-    +---+
-    ...
-    >>> model2.transform(df2).show()
-    +---+-----+
-    |  b|out_b|
-    +---+-----+
-    |NaN|  4.0|
-    |NaN|  4.0|
-    |3.0|  3.0|
-    ...
-    >>> imputer2.setStrategy("median").setMissingValue(1.0).fit(df2).transform(df2).show()
-    +---+-----+
-    |  b|out_b|
-    +---+-----+
-    |NaN|  NaN|
-    ...
-    >>> imputerPath = temp_path + "/imputer"
-    >>> imputer.save(imputerPath)
-    >>> loadedImputer = Imputer.load(imputerPath)
-    >>> loadedImputer.getStrategy() == imputer.getStrategy()
-    True
-    >>> loadedImputer.getMissingValue()
-    1.0
-    >>> modelPath = temp_path + "/imputer-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = ImputerModel.load(modelPath)
-    >>> loadedModel.transform(df).head().out_a == model.transform(df).head().out_a
-    True
-    """
-class ImputerModel(_pysparks.ImputerModel):
-    """Model fitted by :py:class:`Imputer`.
-
-    .. versionadded:: 2.2.0
-    """
-class PCA(_pysparks.PCA):
-    """PCA trains a model to project vectors to a lower dimensional space of the
-    top :py:attr:`k` principal components.
-
-    .. versionadded:: 1.5.0
-
-    Examples
-    --------
-    >>> from pyspark.ml.linalg import Vectors
-    >>> data = [(Vectors.sparse(5, [(1, 1.0), (3, 7.0)]),),
-    ...     (Vectors.dense([2.0, 0.0, 3.0, 4.0, 5.0]),),
-    ...     (Vectors.dense([4.0, 0.0, 0.0, 6.0, 7.0]),)]
-    >>> df = spark.createDataFrame(data,["features"])
-    >>> pca = PCA(k=2, inputCol="features")
-    >>> pca.setOutputCol("pca_features")
-    PCA...
-    >>> model = pca.fit(df)
-    >>> model.getK()
-    2
-    >>> model.setOutputCol("output")
-    PCAModel...
-    >>> model.transform(df).collect()[0].output
-    DenseVector([1.648..., -4.013...])
-    >>> model.explainedVariance
-    DenseVector([0.794..., 0.205...])
-    >>> pcaPath = temp_path + "/pca"
-    >>> pca.save(pcaPath)
-    >>> loadedPca = PCA.load(pcaPath)
-    >>> loadedPca.getK() == pca.getK()
-    True
-    >>> modelPath = temp_path + "/pca-model"
-    >>> model.save(modelPath)
-    >>> loadedModel = PCAModel.load(modelPath)
-    >>> loadedModel.pc == model.pc
-    True
-    >>> loadedModel.explainedVariance == model.explainedVariance
-    True
-    >>> loadedModel.transform(df).take(1) == model.transform(df).take(1)
-    True
-    """
-class PCAModel(_pysparks.PCAModel):
-    """Model fitted by :py:class:`PCA`. Transforms vectors to a lower dimensional space.
-
-    .. versionadded:: 1.5.0
-    """
 class RFormula(_pysparks.RFormula):
     """Implements the transforms required for fitting a dataset against an
     R model formula. Currently we support a limited subset of the R

@@ -5352,6 +5352,11 @@ Spark Connect operations to Rust. A fitted `VectorIndexerModel` exposes the
 learned category indices through `categoryMaps`. A fitted `TargetEncoderModel`
 can apply different smoothing values when transforming a dataset.
 
+Standard `Imputer` and `PCA` use Rust for fitting, transformation, and persistence.
+`ImputerModel.surrogateDF` returns the replacement value for each input column.
+`PCAModel.pc` and `PCAModel.explainedVariance` return the principal components
+and the fraction of variance explained by each component.
+
 | Area | Stages |
 | --- | --- |
 | Text and categorical features | CountVectorizer, HashingTF, IDF, Word2Vec, Tokenizer, RegexTokenizer, NGram, StopWordsRemover, StringIndexer, IndexToString, OneHotEncoder, TargetEncoder, FeatureHasher |
