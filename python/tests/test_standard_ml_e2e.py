@@ -223,6 +223,71 @@ def test_standard_pipeline_persists_nested_native_and_python_stages(session, tmp
     assert [row.flag for row in restored.transform(frame).select("flag").collect()] == [1.0, 1.0]
 
 
+def test_standard_cross_validator_folds_metrics_and_submodels(
+    session, tmp_path, native_operations_only,
+):
+    from pyspark import _pyspark
+    from pyspark.ml._native_classes import _NativeMember
+    from pyspark.ml.evaluation import RegressionEvaluator
+    from pyspark.ml.tuning import CrossValidator, CrossValidatorModel, ParamGridBuilder
+
+    events = []
+    call = _NativeMember.__call__
+
+    def record(member, *args, **kwargs):
+        if member.native in (_pyspark.CrossValidator, _pyspark.CrossValidatorModel):
+            events.append(member.name)
+        return call(member, *args, **kwargs)
+
+    native_operations_only.setattr(_NativeMember, "__call__", record)
+
+    class ReverseFolds(CrossValidator):
+        def _kFold(self, dataset):
+            return super()._kFold(dataset)[::-1]
+
+        def _copyValues(self, to, extra=None):
+            to.copied_from = self.uid
+            return super()._copyValues(to, extra)
+
+    frame = session.createDataFrame(
+        [(i % 2, Vectors.dense([float(i)]), 3.0 * i + (i % 2)) for i in range(12)],
+        ["fold", "features", "label"],
+    )
+    lr = LinearRegression()
+    grid = ParamGridBuilder().addGrid(lr.regParam, [10.0, 0.0]).build()
+    evaluator = RegressionEvaluator(metricName="rmse")
+    cv = ReverseFolds(
+        estimator=lr, estimatorParamMaps=grid, evaluator=evaluator,
+        numFolds=2, foldCol="fold", collectSubModels=True, parallelism=2,
+    )
+    model = cv.fit(frame)
+    assert type(model) is CrossValidatorModel and model.copied_from == cv.uid
+    assert model.getEstimator() is lr and model.getEstimatorParamMaps() == grid
+    assert model.bestModel.getRegParam() == 0.0
+    assert [len(fold) for fold in model.subModels] == [2, 2]
+    for j, reg in enumerate([10.0, 0.0]):
+        metrics = []
+        for i, validation_fold in enumerate([1, 0]):
+            stage = model.subModels[i][j]
+            assert stage.getRegParam() == reg
+            validation = frame.filter(frame.fold == validation_fold)
+            metrics.append(evaluator.evaluate(stage.transform(validation)))
+        assert model.avgMetrics[j] == pytest.approx(sum(metrics) / 2)
+        assert model.stdMetrics[j] == pytest.approx(abs(metrics[0] - metrics[1]) / 2)
+
+    path = str(tmp_path / "cv")
+    model.write().option("persistSubModels", "true").save(path)
+    loaded = CrossValidatorModel.load(path)
+    assert type(loaded) is CrossValidatorModel and loaded.uid == model.uid
+    assert loaded.avgMetrics == model.avgMetrics and loaded.stdMetrics == model.stdMetrics
+    assert [len(fold) for fold in loaded.subModels] == [2, 2]
+    def predictions(fitted):
+        return fitted.transform(frame).orderBy("label").select("prediction").collect()
+
+    assert predictions(loaded) == predictions(model)
+    assert {"fit", "_kFold", "transform"} <= set(events)
+
+
 def test_standard_pipeline_and_tuning_use_native_estimator(session, tmp_path, estimator_cls):
     from pyspark import _pyspark
     from pyspark.ml import Pipeline, PipelineModel

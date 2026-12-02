@@ -317,28 +317,20 @@ validator!(
 /// fold and param map, as PySpark's attributes of the instance.
 #[pyclass(
     subclass,
+    dict,
     name = "CrossValidatorModel",
     module = "pyspark.ml.connect.tuning"
 )]
 pub struct PyCrossValidatorModel {
     uid: String,
     values: ParamValues,
-    #[pyo3(get, set, name = "bestModel")]
-    best_model: Py<PyAny>,
-    #[pyo3(get, set, name = "avgMetrics")]
-    avg_metrics: Py<PyAny>,
-    #[pyo3(get, set, name = "subModels")]
-    sub_models: Py<PyAny>,
-    #[pyo3(get, set, name = "stdMetrics")]
-    std_metrics: Py<PyAny>,
 }
 
 validator!(
     PyCrossValidatorModel,
     CROSS_VALIDATOR_MODEL_CLASS,
     ["seed", "numFolds", "foldCol"],
-    [best_model, avg_metrics, sub_models, std_metrics],
-    ["bestModel", "avgMetrics", "subModels", "stdMetrics"]
+    []
 );
 
 /// PySpark's `TrainValidationSplit`: the validation of an estimator over its param maps on one
@@ -396,42 +388,38 @@ fn or_empty_list(py: Python<'_>, value: Option<&Bound<'_, PyAny>>) -> PyResult<P
 }
 
 impl PyCrossValidatorModel {
-    /// `CrossValidatorModel(bestModel, avgMetrics, subModels, stdMetrics)`: of a new uid.
-    fn of(
-        py: Python<'_>,
+    /// Populate the same instance attributes as the Python constructor, including for a
+    /// model created by native fit or load without running Python's __init__.
+    fn set_results(
+        model: &Bound<'_, Self>,
         best_model: Py<PyAny>,
         avg_metrics: Option<&Bound<'_, PyAny>>,
         sub_models: Py<PyAny>,
         std_metrics: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Self> {
-        Self::of_class(
-            py,
-            "CrossValidatorModel",
-            best_model,
-            avg_metrics,
-            sub_models,
-            std_metrics,
-        )
+    ) -> PyResult<()> {
+        let py = model.py();
+        model.setattr("bestModel", best_model)?;
+        model.setattr("avgMetrics", or_empty_list(py, avg_metrics)?)?;
+        model.setattr("subModels", sub_models)?;
+        model.setattr("stdMetrics", or_empty_list(py, std_metrics)?)
     }
 
-    /// The model of [`PyCrossValidatorModel::of`], of a uid of the class `class`, as
-    /// `Identifiable._randomUID` names the uid of the class of the object (a Python subclass's).
-    fn of_class(
-        py: Python<'_>,
-        class: &str,
+    fn of<'py>(
+        py: Python<'py>,
         best_model: Py<PyAny>,
-        avg_metrics: Option<&Bound<'_, PyAny>>,
+        avg_metrics: Option<&Bound<'py, PyAny>>,
         sub_models: Py<PyAny>,
-        std_metrics: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Self> {
-        Ok(Self {
-            uid: params_api::random_uid(py, class)?,
-            values: ParamValues::new(),
-            best_model,
-            avg_metrics: or_empty_list(py, avg_metrics)?,
-            sub_models,
-            std_metrics: or_empty_list(py, std_metrics)?,
-        })
+        std_metrics: Option<&Bound<'py, PyAny>>,
+    ) -> PyResult<Bound<'py, Self>> {
+        let model = object::new_object(
+            py,
+            Self {
+                uid: params_api::random_uid(py, "CrossValidatorModel")?,
+                values: ParamValues::new(),
+            },
+        )?;
+        Self::set_results(&model, best_model, avg_metrics, sub_models, std_metrics)?;
+        Ok(model)
     }
 }
 
@@ -590,7 +578,8 @@ fn split_dataframe(dataset: &Bound<'_, PyAny>) -> PyResult<DataFrame> {
 /// `F.rand` sends the seed as a literal, so an int beyond a long (which the param takes) raises the
 /// `VALUE_NOT_BETWEEN` of its literal at the fit, before any request.
 fn split_seed<T: Validator>(slf: &Bound<'_, T>) -> PyResult<Option<i64>> {
-    let seed = slf.as_any().call_method1("getOrDefault", ("seed",))?;
+    let obj = slf.as_any();
+    let seed = obj.call_method1("getOrDefault", (obj.getattr("seed")?,))?;
     if seed.is_none() {
         return Ok(None);
     }
@@ -627,8 +616,8 @@ fn cross_validator_folds<'py>(
     dataset: &Bound<'py, PyAny>,
 ) -> PyResult<Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>)>> {
     let py = slf.py();
-    let n_folds = slf.call_method1("getOrDefault", ("numFolds",))?;
-    let fold_col = slf.call_method1("getOrDefault", ("foldCol",))?;
+    let n_folds = slf.call_method1("getOrDefault", (slf.getattr("numFolds")?,))?;
+    let fold_col = slf.call_method1("getOrDefault", (slf.getattr("foldCol")?,))?;
     let random = !fold_col.is_truthy()?;
     let seed = if random { split_seed(slf)? } else { None };
     let n_folds: i64 = n_folds.extract()?;
@@ -790,11 +779,11 @@ fn cross_validator_fit(
     dataset: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
     let py = slf.py();
-    let est = slf.call_method0("getEstimator")?;
-    let epm = slf.call_method0("getEstimatorParamMaps")?;
+    let est = slf.call_method1("getOrDefault", (slf.getattr("estimator")?,))?;
+    let epm = slf.call_method1("getOrDefault", (slf.getattr("estimatorParamMaps")?,))?;
     let num_models = epm.len()?;
-    let eva = slf.call_method0("getEvaluator")?;
-    let n_folds = range_len(&slf.call_method1("getOrDefault", ("numFolds",))?)?;
+    let eva = slf.call_method1("getOrDefault", (slf.getattr("evaluator")?,))?;
+    let n_folds = range_len(&slf.call_method1("getOrDefault", (slf.getattr("numFolds")?,))?)?;
     let metrics_all = PyList::empty(py);
     for _ in 0..n_folds {
         metrics_all.append(PyList::new(py, vec![0.0f64; num_models])?)?;
@@ -811,12 +800,12 @@ fn cross_validator_fit(
         } else {
             None
         };
-        let datasets = cross_validator_folds(slf, dataset)?;
+        let datasets = slf.call_method1("_kFold", (dataset,))?;
         for i in 0..n_folds {
-            let (train, validation) = datasets.get(i).ok_or_else(|| {
-                pyo3::exceptions::PyIndexError::new_err("list index out of range")
-            })?;
-            with_cached(train, validation, |train, validation| {
+            let fold = datasets.get_item(i)?;
+            let validation = fold.get_item(1)?;
+            let train = fold.get_item(0)?;
+            with_cached(&train, &validation, |train, validation| {
                 parallel_fits(
                     &pool,
                     dataset,
@@ -858,7 +847,9 @@ fn cross_validator_fit(
         sub_models,
         Some(&std_metrics),
     )?;
-    let model = crate::ml::object::new_object(py, model)?;
+    if slf.hasattr("_copyValues")? {
+        return Ok(slf.call_method1("_copyValues", (model,))?.unbind());
+    }
     copy_values(slf, &model, None)?;
     Ok(model.into_any().unbind())
 }
@@ -1068,6 +1059,14 @@ native_pymethods! {
         set_one(slf, "collectSubModels", value)
     }
 
+    #[pyo3(name = "_kFold")]
+    fn k_fold<'py>(
+        slf: &Bound<'py, Self>,
+        dataset: &Bound<'py, PyAny>,
+    ) -> PyResult<Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>)>> {
+        cross_validator_folds(slf, dataset)
+    }
+
     /// The cross validation of `dataset`, as `Estimator.fit` (a param map fits a copy, a list or
     /// tuple of them fits once each) and `CrossValidator._fit`.
     #[pyo3(signature = (dataset, params=None))]
@@ -1164,18 +1163,26 @@ native_pymethods! {
         avgMetrics: Option<&Bound<'_, PyAny>>,
         subModels: Option<Py<PyAny>>,
         stdMetrics: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Self> {
+    ) -> PyResult<Py<Self>> {
         let py = cls.py();
-        // Of no `bestModel`, of None, as `copyreg.__newobj__` makes PySpark's object of no
-        // `__init__`, whose state gives its attributes (see `params_api::set_state`).
-        Self::of_class(
-            py,
-            &cls.name()?.to_string(),
-            bestModel.unwrap_or_else(|| py.None()),
-            avgMetrics,
-            subModels.unwrap_or_else(|| py.None()),
-            stdMetrics,
-        )
+        let uid = params_api::random_uid(py, &cls.name()?.to_string())?;
+        let model = crate::reduce::new_of_class(cls, Self { uid, values: ParamValues::new() })?;
+        // The published class initializes its attributes in Python. Its __new__ must also
+        // allocate an empty dictionary when pickle restores a model with deleted attributes.
+        let python_init = match object::public_class::<Self>(py) {
+            Some(public) => cls.is_subclass(&public)?,
+            None => false,
+        };
+        if !python_init {
+            Self::set_results(
+                &model,
+                bestModel.unwrap_or_else(|| py.None()),
+                avgMetrics,
+                subModels.unwrap_or_else(|| py.None()),
+                stdMetrics,
+            )?;
+        }
+        Ok(model.unbind())
     }
 
     /// The transform of `dataset` by the best model, as `CrossValidatorModel._transform`.
@@ -1185,7 +1192,7 @@ native_pymethods! {
         dataset: &Bound<'py, PyAny>,
         params: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let best_model = slf.try_borrow()?.best_model.clone_ref(slf.py());
+        let best_model = slf.getattr("bestModel")?.unbind();
         transform_best(slf.as_any(), best_model, dataset, params)
     }
 
@@ -1196,25 +1203,17 @@ native_pymethods! {
     fn copy(slf: &Bound<'_, Self>, extra: Option<&Bound<'_, PyAny>>) -> PyResult<Py<Self>> {
         let py = slf.py();
         let extra = extra_or_empty(py, extra);
-        let (best_model, avg_metrics, sub_models, std_metrics) = {
-            let this = slf.try_borrow()?;
-            (
-                this.best_model.clone_ref(py),
-                this.avg_metrics.clone_ref(py),
-                this.sub_models.clone_ref(py),
-                this.std_metrics.clone_ref(py),
-            )
-        };
-        let best_model = best_model.bind(py).call_method1("copy", (&extra,))?;
-        let avg_metrics = list_of(avg_metrics.bind(py))?;
-        if sub_models.is_none(py) {
+        let best_model = slf.getattr("bestModel")?.call_method1("copy", (&extra,))?;
+        let avg_metrics = list_of(&slf.getattr("avgMetrics")?)?;
+        let sub_models = slf.getattr("subModels")?;
+        if sub_models.is_none() {
             return Err(pyo3::exceptions::PyAssertionError::new_err(()));
         }
         let folds = PyList::empty(py);
-        for fold in sub_models.bind(py).try_iter()? {
+        for fold in sub_models.try_iter()? {
             folds.append(copied_models(&fold?)?)?;
         }
-        let std_metrics = list_of(std_metrics.bind(py))?;
+        let std_metrics = list_of(&slf.getattr("stdMetrics")?)?;
         let model = Self::of(
             py,
             best_model.unbind(),
@@ -1222,7 +1221,6 @@ native_pymethods! {
             folds.into_any().unbind(),
             Some(&std_metrics),
         )?;
-        let model = crate::ml::object::new_object(py, model)?;
         copy_values(slf, &model, Some(&extra))?;
         Ok(model.unbind())
     }
@@ -2161,7 +2159,6 @@ fn load_cross_validator_model(
         sub_models,
         std_metrics.as_ref(),
     )?;
-    let model = crate::ml::object::new_object(py, model)?;
     reset_uid(&model, &metadata.get_item("uid")?)?;
     set_shared(&model, &estimator, &param_maps, &evaluator)?;
     get_and_set_params(&model, &metadata, &["estimatorParamMaps"])?;

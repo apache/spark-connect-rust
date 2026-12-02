@@ -234,6 +234,8 @@ def _sync(obj, synced=None):
     held = []
     if isinstance(obj, _native.PipelineModel) and "stages" in vars(obj):
         held.append(vars(obj)["stages"])
+    if isinstance(obj, _native.CrossValidatorModel):
+        held.extend(vars(obj)[name] for name in ("bestModel", "subModels") if name in vars(obj))
     for name in _HELD:
         getter = inspect.getattr_static(type(obj), name, None)
         if type(getter).__name__ == "getset_descriptor":
@@ -687,14 +689,15 @@ def _constructors(native, official, holder):
     )
     qualname = inner.__qualname__
     checker = _function(inner, "__init__", qualname, "pass", {})
-    if native is _native.PipelineModel:
-        # The upstream constructor owns the ordinary, writable stages attribute. A pickle
+    if native in (_native.PipelineModel, _native.CrossValidatorModel):
+        # The upstream constructor owns the ordinary, writable model attributes. A pickle
         # allocates an empty instance and restores that attribute through __setstate__.
         def __new__(cls, *args, **kwargs):
             return native.__new__(cls)
 
         __init__ = _function(
-            init, "__init__", qualname, "__init(self, stages)\n_sync(self)",
+            init, "__init__", qualname,
+            f"__init({_forwarded(signature.parameters.values())})\n_sync(self)",
             {"__init": init, "_sync": _sync},
         )
         return __new__, __init__
@@ -923,7 +926,8 @@ def _params_api(native, official, namespace):
         # `copy` is PySpark's (`Params.copy`, `JavaParams.copy`) of `copy.copy`, which reads
         # `_java_obj` of a server-side object that a native object does not have (it is None).
         pysparks = name == "copy" or (owner, name) in dispatchers
-        if member is not None and (pysparks or _pysparks_own(member)):
+        # CrossValidator.fit dispatches to self._kFold so subclasses can override the native split.
+        if member is not None and (pysparks or (name != "_kFold" and _pysparks_own(member))):
             # PySpark's own code over the object's other members (the Params API, the getters
             # and setters, `fit`, `copy`, `save`, `load`), of its param maps.
             namespace[name] = member

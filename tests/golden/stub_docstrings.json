@@ -10,7 +10,7 @@
   "pyspark.ml.connect.pipeline": "1b43ae0add8c16d2004e07d03694073763066eff719091b9982ce6f839789c9a",
   "pyspark.ml.connect.recommendation": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "pyspark.ml.connect.regression": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-  "pyspark.ml.connect.tuning": "f58b0ec154f78b2e0f30cc5ff90ae44ca2bd4caa63de786a872161b66f8bec35",
+  "pyspark.ml.connect.tuning": "8eb4f2f2bcee4c02ac446486229b76c90dba37ea98793388ff686e142cdf0cda",
   "pyspark.ml.stat": "a0a855bb79190896cb4de3bae95fd1a59d11756e3618b3a81184a4f60fd9cbe9",
   "pyspark.sql.avro.functions": "ca637d002e041b77e0ad17b70f0aa1b1ba605843d3d0da0000bc174a5e4b64b0",
   "pyspark.sql.connect.avro.functions": "ca637d002e041b77e0ad17b70f0aa1b1ba605843d3d0da0000bc174a5e4b64b0",
@@ -68,6 +68,6 @@
   "pyspark.sql.connect.tvf:TableValuedFunction": "Interface for invoking table-valued functions in Spark SQL.",
   "pyspark.sql.connect.session:SparkSession.getActiveSession": null,
   "pyspark.sql.connect.dataframe:DataFrame.isEmpty": null,
-  "pyspark.ml.connect.tuning:CrossValidatorModel": "CrossValidatorModel contains the model with the highest average cross-validation\nmetric across folds and uses this model to transform input data. CrossValidatorModel\nalso tracks the metrics for each param map evaluated.\n\n.. versionadded:: 1.4.0\n\nNotes\n-----\nSince version 3.3.0, CrossValidatorModel contains a new attribute \"stdMetrics\",\nwhich represent standard deviation of metrics for each paramMap in\nCrossValidator.estimatorParamMaps."
+  "pyspark.ml.connect.tuning:TrainValidationSplitModel": "Model from train validation split.\n\n.. versionadded:: 2.0.0"
  }
 }

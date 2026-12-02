@@ -368,8 +368,8 @@ def test_the_validators_fit_save_and_load_a_native_classifier_both_ways(
     from pyspark.ml.tuning import ParamGridBuilder
 
     members = (lambda m: [m.bestModel], [(CLASSIFICATION, "LogisticRegressionModel")])
-    # PySpark's validator and this client's.
-    for meta in (pyspark_class("tuning", validator), cls("tuning", validator)):
+    # Migrated validators have a single implementation across the two import paths.
+    for meta in dict.fromkeys((pyspark_class("tuning", validator), cls("tuning", validator))):
         lr = cls(CLASSIFICATION, "LogisticRegression")(maxIter=5)
         grid = ParamGridBuilder().addGrid(lr.regParam, [0.01, 0.5]).build()
         evaluator = cls("evaluation", "BinaryClassificationEvaluator")()
