@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native bindings for standard pyspark.ml.feature stages.
+mod models;
 use super::*;
 use spark_connect::ml as core;
 
@@ -164,7 +165,7 @@ macro_rules! feature_transformer {
 /// [`native_pymethods!`], its constructor, `setParams`, its setters `$setters`, and `fitMultiple`.
 /// Its own defaults (`OwnDefaults`) are what a load keeps of the uid it was made of.
 ///
-/// The first arm fits the typed model `feature_api::$model`, with the defaults of the estimator
+/// The first arm fits the typed model `models::$model`, with the defaults of the estimator
 /// copied to it, or calls the Python subclass's model factory and parameter-copy hooks. The second takes the `fit` of its own, in `{ $($fit)* }`, for
 /// a class whose fit gives another type (QuantileDiscretizer's `Bucketizer`).
 macro_rules! feature_estimator {
@@ -181,7 +182,7 @@ macro_rules! feature_estimator {
                 params: Option<&Bound<'_, PyAny>>,
             ) -> PyResult<Fitted<Py<PyAny>>> {
                 fit_with_model_factory(slf, dataset, params, |py, model, df| {
-                    feature_api::$model::fitted(py, model, df, object::SummaryDataset::None)
+                    models::$model::fitted(py, model, df, object::SummaryDataset::None)
                 })
             }
         });
@@ -1182,7 +1183,7 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     super::object::register_class::<PyVectorSizeHint>(m)?;
     super::object::register_class::<PyVectorSlicer>(m)?;
     super::object::register_class::<PyWord2Vec>(m)?;
-    feature_api::register(m)?;
+    models::register(m)?;
     m.add(
         "_ml_feature_names",
         vec![
