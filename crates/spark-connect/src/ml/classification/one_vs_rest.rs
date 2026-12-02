@@ -10,7 +10,7 @@ use crate::ml::meta::{
     ONE_VS_REST_CLASS, ONE_VS_REST_MODEL_CLASS,
 };
 use crate::ml::{
-    join_path, json_object, load_stage, meta, save_metadata, validators,
+    join_path, json_object, load_stage, meta, save_metadata, tuning,
     DecisionTreeClassificationModel, DecisionTreeClassifier, Estimator, FMClassificationModel,
     FMClassifier, GBTClassificationModel, GBTClassifier, LinearSVC, LinearSVCModel,
     LogisticRegression, LogisticRegressionModel, MetaSave, Metadata, MlOperator, MlValue, MlWriter,
@@ -403,7 +403,7 @@ impl OneVsRest {
         }
         let training = df.select(columns);
         let enable = is_storage_level_none(&df.storage_level()?);
-        validators::with_cached_at(&training, memory_and_disk(), enable, |cached| {
+        tuning::with_cached_at(&training, memory_and_disk(), enable, |cached| {
             let threads = class_threads(num_classes, self.parallelism_i64())?;
             let (model, _) = self.fit_classes(cached, num_classes as usize, threads, weight)?;
             Ok(model)
@@ -458,7 +458,7 @@ impl OneVsRestModel {
         // PySpark persists the dataset when its input is not persisted, at MEMORY_AND_DISK.
         let enable = is_storage_level_none(&df.storage_level()?);
         let aggregated =
-            validators::with_cached_at(&new_dataset, memory_and_disk(), enable, |cached| {
+            tuning::with_cached_at(&new_dataset, memory_and_disk(), enable, |cached| {
                 let mut aggregated = cached.clone();
                 for base in &self.models {
                     let tmp = format!("mbc$tmp{}", Uuid::new_v4());

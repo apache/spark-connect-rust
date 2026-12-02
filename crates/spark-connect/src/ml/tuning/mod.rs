@@ -14,6 +14,9 @@ use spark_connect_core::error::Result;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
+mod split;
+pub use split::{k_fold, train_validation_split};
+
 impl Clone for Box<dyn EstimatorStage> {
     fn clone(&self) -> Self {
         self.clone_stage()
