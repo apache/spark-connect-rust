@@ -221,8 +221,6 @@ def _register_native_classes() -> None:
     from pyspark.ml import tuning as _tuning
 
     for native, vendored in [
-        (_native.CrossValidator, _tuning.CrossValidator),
-        (_native.CrossValidatorModel, _tuning.CrossValidatorModel),
         (_native.TrainValidationSplit, _tuning.TrainValidationSplit),
         (_native.TrainValidationSplitModel, _tuning.TrainValidationSplitModel),
     ]:

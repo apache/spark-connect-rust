@@ -409,13 +409,13 @@ def test_standard_evaluator_subclass_dispatches_on_the_parameter_copy():
     assert result == ("r2", "input") and evaluator.getMetricName() == "mae"
 
 
-def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.tuning import CrossValidator
+def test_unmigrated_train_validation_split_syncs_before_native_operations():
+    from pyspark.ml.connect.tuning import TrainValidationSplit
 
-    stage = CrossValidator()
+    stage = TrainValidationSplit()
     previous = _pyspark._ml_params(stage)
-    stage.setNumFolds(4)
-    assert stage.getNumFolds() == 4
+    stage.setTrainRatio(0.65)
+    assert stage.getTrainRatio() == 0.65
     assert _pyspark._ml_params(stage) == previous
     stage.write()
     _assert_native_params_match(stage)
@@ -1227,3 +1227,33 @@ def test_feature_model_parameters_sync_without_fitting(name):
     assert copied.getOutputCol() == "alternate" and model.getOutputCol() == "result"
     for stage in (model, copied, pickle.loads(pickle.dumps(copied))):
         _assert_native_params_match(stage)
+
+
+def test_standard_cross_validator_params_and_model_state():
+    from pyspark.ml import tuning
+    from pyspark.ml.connect import tuning as compat
+    from pyspark.ml.feature import Binarizer
+
+    assert tuning.CrossValidator is compat.CrossValidator
+    assert tuning.CrossValidatorModel is compat.CrossValidatorModel
+    cv = tuning.CrossValidator(numFolds=2)
+    assert cv.setFoldCol("fold").setParallelism(2) is cv
+    assert _pyspark._ml_params(cv)[0] == {"numFolds": 2, "foldCol": "fold", "parallelism": 2}
+    cv.clear(cv.foldCol)
+    assert "foldCol" not in _pyspark._ml_params(cv)[0]
+
+    stage = Binarizer(inputCol="score", outputCol="bucket")
+    model = tuning.CrossValidatorModel(stage, [0.25], [[stage]], [0.1])
+    assert vars(model)["bestModel"] is stage
+    copied = model.copy()
+    assert copied.uid != model.uid and copied.bestModel.uid == stage.uid
+    assert copied.avgMetrics == [0.25] and copied.avgMetrics is not model.avgMetrics
+    del model.avgMetrics
+    restored = pickle.loads(pickle.dumps(model))
+    assert not hasattr(restored, "avgMetrics")
+    assert restored.bestModel.uid == stage.uid and restored.stdMetrics == [0.1]
+    del model.bestModel
+    with pytest.raises(AttributeError, match="bestModel"):
+        model.transform(None)
+    model.bestModel = stage
+    assert model.bestModel is stage

@@ -2,12 +2,10 @@
 PySpark's ParamGridBuilder, whose param maps they take."""
 
 from pyspark._pyspark import (
-    CrossValidator,
-    CrossValidatorModel,
     TrainValidationSplit,
     TrainValidationSplitModel,
 )
-from pyspark.ml.tuning import ParamGridBuilder
+from pyspark.ml.tuning import CrossValidator, CrossValidatorModel, ParamGridBuilder
 
 __all__ = [
     "ParamGridBuilder",

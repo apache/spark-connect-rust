@@ -798,8 +798,7 @@ def test_dir_of_the_objects_of_the_native_classes_is_pysparks_and_the_native_mem
     if native_module() is None:
         pytest.skip("of this client's native classes")
 
-    import pyspark.ml.tuning as tuning
-    from pyspark.ml._upstream import classification, feature, pipeline
+    from pyspark.ml._upstream import classification, feature, pipeline, tuning
 
     of_params = {"__setstate__"}
     cases = [

@@ -47,7 +47,7 @@ SAMPLES = [
     "pyspark.sql.connect.tvf:TableValuedFunction",
     "pyspark.sql.connect.session:SparkSession.getActiveSession",
     "pyspark.sql.connect.dataframe:DataFrame.isEmpty",
-    "pyspark.ml.connect.tuning:CrossValidatorModel",
+    "pyspark.ml.connect.tuning:TrainValidationSplitModel",
 ]
 
 

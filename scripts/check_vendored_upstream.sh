@@ -219,7 +219,6 @@ VENDORED_FILES=(
   "ml/model_cache.py"
   # ml/stat.py is a Rust-backed shim; it is not vendored.
   "ml/tree.py"
-  "ml/tuning.py"
   "ml/wrapper.py"
   # ML: the internals of pyspark.ml on Connect: its plans, the serialization of its params, and
   # its readers and writers.
@@ -346,6 +345,7 @@ VENDORED_MAPPED_FILES=(
   "python/pyspark/ml/_upstream/pipeline.py=python/pyspark/ml/pipeline.py"
   "python/pyspark/ml/_upstream/recommendation.py=python/pyspark/ml/recommendation.py"
   "python/pyspark/ml/_upstream/regression.py=python/pyspark/ml/regression.py"
+  "python/pyspark/ml/_upstream/tuning.py=python/pyspark/ml/tuning.py"
   # Spark's spatial reference system registry, which the Rust crate embeds (srs.rs) to map the
   # SRIDs of the spatial types to their CRS strings. Spark generates it from PROJ
   # (dev/generate_srs_registry.py) and ships the same file in sql/api and in PySpark.

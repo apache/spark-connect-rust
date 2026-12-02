@@ -239,7 +239,7 @@ extend-exclude = [
     "python/pyspark/ml/_upstream/recommendation.py",
     "python/pyspark/ml/_upstream/regression.py",
     "python/pyspark/ml/tree.py",
-    "python/pyspark/ml/tuning.py",
+    "python/pyspark/ml/_upstream/tuning.py",
     "python/pyspark/ml/wrapper.py",
     "python/pyspark/ml/connect/proto.py",
     "python/pyspark/ml/connect/serialize.py",

@@ -229,7 +229,7 @@ def test_the_standard_pipeline_fits_saves_and_loads_native_stages(session, frame
 
 
 @pytest.mark.parametrize("validator", ["CrossValidator", "TrainValidationSplit"])
-def test_the_vendored_validators_fit_save_and_load_a_native_estimator(
+def test_the_standard_validators_fit_save_and_load_a_native_estimator(
     validator, session, frames, scratch
 ):
     import pyspark.ml.tuning as tuning
@@ -254,7 +254,7 @@ def test_the_vendored_validators_fit_save_and_load_a_native_estimator(
     assert type(model.bestModel) is model_class
     model.write().overwrite().save(scratch + "/validator")
     loaded = getattr(tuning, validator + "Model").load(scratch + "/validator")
-    # Of PySpark's class of its JVM class, as the vendored loader makes it.
+    # The standard loader restores the public model class.
     assert type(loaded.bestModel) is official("pyspark.ml.regression", "LinearRegressionModel")
     assert loaded.bestModel.uid == model.bestModel.uid
     assert "prediction" in loaded.transform(frames["rows"]).columns

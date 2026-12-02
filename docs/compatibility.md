@@ -2098,16 +2098,19 @@ classes are available from `pyspark.ml.pipeline` and the compatibility import pa
   loads as the native class of `pyspark.ml.connect` of its name where one loads, else as PySpark's
   class. An overwrite deletes the path by the ML helper first, as `RemoteMLWriter` does.
 
-The standard validators in `pyspark.ml.tuning` use PySpark's Python orchestration and can
-fit and persist these pipelines. In the Rust API, use `PipelineStage::model` for a fitted
-model so that saving the stage writes its server-side model reference.
+Both standard validators in `pyspark.ml.tuning` can fit and persist these pipelines. In the Rust API,
+use `PipelineStage::model` for a fitted model so that saving the stage writes its server-side model reference.
 
 ## Native validators
 
-`pyspark.ml.connect.tuning` has PySpark's validators of `pyspark.ml.tuning`, natively and in full,
-as PySpark 4.3.0 has them over Spark Connect: `CrossValidator`, `CrossValidatorModel`,
-`TrainValidationSplit` and `TrainValidationSplitModel`. Its `ParamGridBuilder` is PySpark's own
-class.
+Standard `pyspark.ml.tuning.CrossValidator` and `CrossValidatorModel` use the native bindings
+for fitting, transforming, saving, and loading. The standard and compatibility import paths
+expose the same classes. The default `_kFold` uses the Rust core to split a Spark DataFrame.
+Subclasses can override it to supply their own training and validation folds.
+
+`TrainValidationSplit` uses Python orchestration under the standard import and native orchestration
+under the compatibility import. Both validators accept parameter maps built by PySpark's
+`ParamGridBuilder`.
 
 - **Estimators and evaluators:** any estimator and evaluator, of the native classes, of
   `pyspark.ml`, or of the user's. A Pipeline is an estimator too.
@@ -2126,12 +2129,11 @@ class.
     best of them by `isLargerBetter`.
   - The best param map is fitted on the whole dataset, in a model of a new uid that gets the
     params of the validator, as `_copyValues` gives them.
-- **Models:** `bestModel`, the metrics (`avgMetrics`, `stdMetrics`, `validationMetrics`) and
-  `subModels`, which are attributes of PySpark's instance, are native properties, assignable as
-  PySpark's attributes: `vars()` lacks them, and `del` of one raises `AttributeError: property has
-  no deleter`, where PySpark's deletes the attribute (and its next read raises the `AttributeError`
-  of a missing attribute). OneVsRestModel's `models` has the same behavior. `transform` transforms by the best model. `copy` copies the best model and
-  the sub-models, and a model of no sub-models fails as PySpark's `assert` does.
+- **Models.** A `CrossValidatorModel` stores `bestModel`, `avgMetrics`, `stdMetrics`, and
+  `subModels` as Python instance attributes. Transform reads the current `bestModel`.
+  A native `TrainValidationSplitModel` exposes assignable properties for its best model,
+  validation metrics, and submodels. Copying either model copies its best model and submodels
+  and requires that submodels were collected.
 - **Copy:** `CrossValidator.copy` and `TrainValidationSplit.copy` keep the uid and copy the
   estimator and the evaluator with the extra params. The param maps stay the same.
 - **Persistence:** of PySpark's Python format (`_ValidatorSharedReadWrite`):
