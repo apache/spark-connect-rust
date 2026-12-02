@@ -24,7 +24,7 @@ mod native;
 pub(crate) mod object;
 mod param_conversion;
 pub(crate) mod params_api;
-mod persistence;
+pub(crate) mod persistence;
 pub(crate) mod pipeline;
 pub(crate) mod recommendation;
 pub(crate) mod regression;

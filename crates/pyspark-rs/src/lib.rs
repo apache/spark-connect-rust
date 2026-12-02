@@ -329,10 +329,7 @@ fn _pyspark(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     // `ml::object::ml_watch_traverses`).
     m.add_function(wrap_pyfunction!(ml::object::ml_watch_traverses, m)?)?;
     ml::object::register_class::<ml::PyMLModel>(m)?;
-    ml::object::register_class::<ml::object::PyMLWriter>(m)?;
-    ml::object::register_class::<ml::object::PyMLReader>(m)?;
-    m.add_function(wrap_pyfunction!(ml::object::new_remote_ml_writer, m)?)?;
-    m.add_function(wrap_pyfunction!(ml::object::new_remote_ml_reader, m)?)?;
+    ml::persistence::register(m)?;
     ml::object::register_class::<ml::params_api::PyFitMultipleIterator>(m)?;
     ml::classification::register(m)?;
     ml::clustering::register(m)?;

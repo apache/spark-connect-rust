@@ -14,6 +14,7 @@ use crate::errors::ResultExt;
 use crate::ml::persistence::{
     load_metadata_dict, load_params_instance, metadata_class, metadata_str, writable,
 };
+use crate::ml::persistence::{PyMLReader, PyMLWriter, WriteTarget};
 use spark_connect::ml::{
     join_path, save_metadata, Metadata, OneVsRestModel as CoreOneVsRestModel, SubModel,
 };
@@ -299,8 +300,8 @@ native_pymethods! {
 
     /// The writer of the estimator, as `OneVsRest.write` over Spark Connect (`RemoteMLWriter`,
     /// which saves it as `OneVsRestWriter` does).
-    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<object::PyMLWriter>> {
-        object::PyMLWriter::new(object::WriteTarget::Python(save_one_vs_rest))
+    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<PyMLWriter>> {
+        PyMLWriter::new(WriteTarget::Python(save_one_vs_rest))
             .object_of(slf.as_any())
     }
 
@@ -313,8 +314,8 @@ native_pymethods! {
     /// The reader of the class, as `OneVsRest.read` over Spark Connect (`RemoteMLReader`, which
     /// loads it as `OneVsRestReader` does).
     #[classmethod]
-    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<object::PyMLReader>> {
-        let reader = object::PyMLReader::python(load_one_vs_rest);
+    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<PyMLReader>> {
+        let reader = PyMLReader::python(load_one_vs_rest);
         reader.object_of(cls.as_any())
     }
 
@@ -1131,8 +1132,8 @@ native_pymethods! {
 
     /// The writer of the model, as `OneVsRestModel.write` over Spark Connect (`RemoteMLWriter`,
     /// which saves it as `OneVsRestModelWriter` does).
-    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<object::PyMLWriter>> {
-        object::PyMLWriter::new(object::WriteTarget::Python(save_one_vs_rest_model))
+    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<PyMLWriter>> {
+        PyMLWriter::new(WriteTarget::Python(save_one_vs_rest_model))
             .object_of(slf.as_any())
     }
 
@@ -1145,8 +1146,8 @@ native_pymethods! {
     /// The reader of the class, as `OneVsRestModel.read` over Spark Connect (`RemoteMLReader`,
     /// which loads it as `OneVsRestModelReader` does).
     #[classmethod]
-    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<object::PyMLReader>> {
-        let reader = object::PyMLReader::python(load_one_vs_rest_model);
+    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<PyMLReader>> {
+        let reader = PyMLReader::python(load_one_vs_rest_model);
         reader.object_of(cls.as_any())
     }
 

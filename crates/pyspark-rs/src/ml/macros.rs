@@ -276,7 +276,7 @@ macro_rules! native_pymethods {
                 }
 
                 /// The writer of the operator, as `JavaMLWritable.write` (`RemoteMLWriter`).
-                fn write(slf: &Bound<'_, Self>) -> PyResult<Py<$crate::ml::object::PyMLWriter>> {
+                fn write(slf: &Bound<'_, Self>) -> PyResult<Py<$crate::ml::persistence::PyMLWriter>> {
                     let writer = $crate::ml::params_api::operator_writer(
                         slf,
                         $jvm,
@@ -295,8 +295,8 @@ macro_rules! native_pymethods {
                 #[classmethod]
                 fn read(
                     cls: &Bound<'_, pyo3::types::PyType>,
-                ) -> PyResult<Py<$crate::ml::object::PyMLReader>> {
-                    let reader = $crate::ml::object::PyMLReader::of_class::<$ty>(
+                ) -> PyResult<Py<$crate::ml::persistence::PyMLReader>> {
+                    let reader = $crate::ml::persistence::PyMLReader::of_class::<$ty>(
                         cls,
                         $jvm,
                         spark_connect::ml::OperatorType::$op,
@@ -479,7 +479,7 @@ macro_rules! native_model {
             @emit $ty = $name in $module, jvm: $jvm;
             pyclass: [subclass];
             persistence: {
-                fn write(slf: &Bound<'_, Self>) -> PyResult<Py<$crate::ml::object::PyMLWriter>> {
+                fn write(slf: &Bound<'_, Self>) -> PyResult<Py<$crate::ml::persistence::PyMLWriter>> {
                     let writer = slf.try_borrow()?.core.writer(slf.py())?;
                     writer.object_of(slf.as_any())
                 }
@@ -492,8 +492,8 @@ macro_rules! native_model {
                 #[classmethod]
                 fn read(
                     cls: &Bound<'_, pyo3::types::PyType>,
-                ) -> PyResult<Py<$crate::ml::object::PyMLReader>> {
-                    let reader = $crate::ml::object::PyMLReader::of_class::<$ty>(
+                ) -> PyResult<Py<$crate::ml::persistence::PyMLReader>> {
+                    let reader = $crate::ml::persistence::PyMLReader::of_class::<$ty>(
                         cls,
                         $jvm,
                         spark_connect::ml::OperatorType::Model,

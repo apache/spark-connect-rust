@@ -5,6 +5,7 @@ use super::persistence::{
     set_shared, validate_params,
 };
 use super::*;
+use crate::ml::persistence::{PyMLReader, PyMLWriter, WriteTarget};
 
 const TRAIN_VALIDATION_SPLIT_CLASS: &str = "pyspark.ml.tuning.TrainValidationSplit";
 const TRAIN_VALIDATION_SPLIT_MODEL_CLASS: &str = "pyspark.ml.tuning.TrainValidationSplitModel";
@@ -292,8 +293,8 @@ native_pymethods! {
 
     /// The writer, as `TrainValidationSplit.write` over Spark Connect (`RemoteMLWriter`, which
     /// saves as `TrainValidationSplitWriter`).
-    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<object::PyMLWriter>> {
-        object::PyMLWriter::new(object::WriteTarget::Python(save_train_validation_split))
+    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<PyMLWriter>> {
+        PyMLWriter::new(WriteTarget::Python(save_train_validation_split))
             .object_of(slf.as_any())
     }
 
@@ -303,8 +304,8 @@ native_pymethods! {
     }
 
     #[classmethod]
-    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<object::PyMLReader>> {
-        let reader = object::PyMLReader::python(load_train_validation_split);
+    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<PyMLReader>> {
+        let reader = PyMLReader::python(load_train_validation_split);
         reader.object_of(cls.as_any())
     }
 
@@ -409,8 +410,8 @@ native_pymethods! {
 
     /// The writer, as `TrainValidationSplitModel.write` over Spark Connect (`RemoteMLWriter`,
     /// which saves as `TrainValidationSplitModelWriter`, of its option `persistSubModels`).
-    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<object::PyMLWriter>> {
-        object::PyMLWriter::new(object::WriteTarget::Python(save_train_validation_split_model))
+    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<PyMLWriter>> {
+        PyMLWriter::new(WriteTarget::Python(save_train_validation_split_model))
             .object_of(slf.as_any())
     }
 
@@ -420,8 +421,8 @@ native_pymethods! {
     }
 
     #[classmethod]
-    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<object::PyMLReader>> {
-        let reader = object::PyMLReader::python(load_train_validation_split_model);
+    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<PyMLReader>> {
+        let reader = PyMLReader::python(load_train_validation_split_model);
         reader.object_of(cls.as_any())
     }
 

@@ -2,6 +2,7 @@
 //! Latent Dirichlet allocation estimator and its local and distributed models.
 use super::*;
 use crate::ml::object::ModelObject;
+use crate::ml::persistence::{PyMLReader, PyMLWriter};
 use spark_connect::ml::LDA;
 
 /// Native LDA backed by Spark Connect's JVM ML API.
@@ -424,7 +425,7 @@ macro_rules! lda_model {
                 Ok(PyClassInitializer::from(base).add_subclass(Self))
             }
 
-            fn write(slf: &Bound<'_, Self>) -> PyResult<Py<object::PyMLWriter>> {
+            fn write(slf: &Bound<'_, Self>) -> PyResult<Py<PyMLWriter>> {
                 let writer = slf.as_super().try_borrow()?.core.writer(slf.py())?;
                 writer.object_of(slf.as_any())
             }
@@ -435,8 +436,8 @@ macro_rules! lda_model {
             }
 
             #[classmethod]
-            fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<object::PyMLReader>> {
-                let reader = object::PyMLReader::of_class::<$ty>(
+            fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<PyMLReader>> {
+                let reader = PyMLReader::of_class::<$ty>(
                     cls,
                     $jvm,
                     spark_connect::ml::OperatorType::Model,
