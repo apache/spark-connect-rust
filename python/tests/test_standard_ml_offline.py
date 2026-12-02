@@ -410,12 +410,12 @@ def test_standard_evaluator_subclass_dispatches_on_the_parameter_copy():
 
 
 def test_other_native_algorithms_keep_operation_time_synchronization():
-    from pyspark.ml.connect.feature import SQLTransformer
+    from pyspark.ml.connect.tuning import CrossValidator
 
-    stage = SQLTransformer()
+    stage = CrossValidator()
     previous = _pyspark._ml_params(stage)
-    stage.setStatement("SELECT * FROM __THIS__")
-    assert stage.getStatement() == "SELECT * FROM __THIS__"
+    stage.setNumFolds(4)
+    assert stage.getNumFolds() == 4
     assert _pyspark._ml_params(stage) == previous
     stage.write()
     _assert_native_params_match(stage)
@@ -1108,7 +1108,7 @@ for name in ("Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjecti
              "MinMaxScaler", "MinMaxScalerModel",
              "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PCA", "PCAModel", "PolynomialExpansion",
              "QuantileDiscretizer", "RegexTokenizer", "RFormula", "RFormulaModel",
-             "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
+             "RobustScaler", "RobustScalerModel", "SQLTransformer", "StandardScaler", "StandardScalerModel",
              "StopWordsRemover", "StringIndexer", "StringIndexerModel", "TargetEncoder", "TargetEncoderModel", "Tokenizer",
              "UnivariateFeatureSelector", "UnivariateFeatureSelectorModel",
              "VarianceThresholdSelector", "VarianceThresholdSelectorModel",
@@ -1150,6 +1150,7 @@ for name in ("Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjecti
     ("TargetEncoder", "smoothing", 2.0, 3.5),
     ("VectorIndexer", "maxCategories", 2, 4),
     ("FeatureHasher", "categoricalCols", ["a"], ["a", "b"]),
+    ("SQLTransformer", "statement", "SELECT * FROM __THIS__", "SELECT 1 FROM __THIS__"),
     ("Tokenizer", "inputCol", "text", "other_text"),
     ("RegexTokenizer", "gaps", False, True),
     ("NGram", "n", 2, 3),

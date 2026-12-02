@@ -20,7 +20,7 @@ _NATIVE_FEATURES = (
     "MinMaxScaler", "MinMaxScalerModel",
     "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PCA", "PCAModel", "PolynomialExpansion",
     "QuantileDiscretizer", "RegexTokenizer", "RFormula", "RFormulaModel",
-    "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
+    "RobustScaler", "RobustScalerModel", "SQLTransformer", "StandardScaler", "StandardScalerModel",
     "StopWordsRemover", "StringIndexer", "StringIndexerModel", "TargetEncoder", "TargetEncoderModel", "Tokenizer",
     "UnivariateFeatureSelector", "UnivariateFeatureSelectorModel",
     "VarianceThresholdSelector", "VarianceThresholdSelectorModel",

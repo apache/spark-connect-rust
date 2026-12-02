@@ -5341,6 +5341,10 @@ use Rust for transformation and persistence. `ElementwiseProduct` accepts dense
 and sparse scaling vectors. `Interaction` uses the input column metadata to
 encode nominal features and name the output vector attributes.
 
+Standard `SQLTransformer` uses Rust for transformation and persistence.
+Its SQL statement can reference the input DataFrame as `__THIS__` and can be
+overridden for an individual transform.
+
 Standard `ChiSqSelector`, `UnivariateFeatureSelector`, and
 `VarianceThresholdSelector` use Rust for fitting and persistence. Their fitted
 models expose the learned feature indices through `selectedFeatures` and

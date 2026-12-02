@@ -5,7 +5,7 @@
   "pyspark.ml.connect.classification": "1b43ae0add8c16d2004e07d03694073763066eff719091b9982ce6f839789c9a",
   "pyspark.ml.connect.clustering": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "pyspark.ml.connect.evaluation": "1b43ae0add8c16d2004e07d03694073763066eff719091b9982ce6f839789c9a",
-  "pyspark.ml.connect.feature": "4437c8761f96536347cb595f9fb8d91e15d7baad867be7b52693db0f214050f8",
+  "pyspark.ml.connect.feature": "df0d842a1ebeeb27ff6bb22ddc108fe1e090bfb82d893825804f27e307155557",
   "pyspark.ml.connect.fpm": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "pyspark.ml.connect.pipeline": "dfa2dc36f509cadd34a5c75e42bada9cd1414b643c590d83a2a0986265c1a074",
   "pyspark.ml.connect.recommendation": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -68,6 +68,6 @@
   "pyspark.sql.connect.tvf:TableValuedFunction": "Interface for invoking table-valued functions in Spark SQL.",
   "pyspark.sql.connect.session:SparkSession.getActiveSession": null,
   "pyspark.sql.connect.dataframe:DataFrame.isEmpty": null,
-  "pyspark.ml.connect.feature:SQLTransformer": "Implements the transforms which are defined by SQL statement.\nCurrently we only support SQL syntax like `SELECT ... FROM __THIS__`\nwhere `__THIS__` represents the underlying table of the input dataset.\n\n.. versionadded:: 1.6.0\n\nExamples\n--------\n>>> df = spark.createDataFrame([(0, 1.0, 3.0), (2, 2.0, 5.0)], [\"id\", \"v1\", \"v2\"])\n>>> sqlTrans = SQLTransformer(\n...     statement=\"SELECT *, (v1 + v2) AS v3, (v1 * v2) AS v4 FROM __THIS__\")\n>>> sqlTrans.transform(df).head()\nRow(id=0, v1=1.0, v2=3.0, v3=4.0, v4=3.0)\n>>> sqlTransformerPath = temp_path + \"/sql-transformer\"\n>>> sqlTrans.save(sqlTransformerPath)\n>>> loadedSqlTrans = SQLTransformer.load(sqlTransformerPath)\n>>> loadedSqlTrans.getStatement() == sqlTrans.getStatement()\nTrue\n>>> loadedSqlTrans.transform(df).take(1) == sqlTrans.transform(df).take(1)\nTrue"
+  "pyspark.ml.connect.pipeline:PipelineModel": "Represents a compiled pipeline with transformers and fitted models.\n\n.. versionadded:: 1.3.0"
  }
 }
