@@ -1383,3 +1383,37 @@ macro_rules! native_summary {
         }
     };
 }
+
+macro_rules! native {
+    ($($wrapper:ty => $core:ty $({ defaults: $defaults:ident })?),* $(,)?) => {$(
+        impl Native for $wrapper {
+            type Core = $core;
+            fn inner(&self) -> &$core {
+                &self.inner
+            }
+            fn core_params_mut(core: &mut $core) -> &mut Params {
+                core.params_mut()
+            }
+            fn params_mut(&mut self) -> &mut Params {
+                self.inner.params_mut()
+            }
+            fn params(&self) -> &Params {
+                self.inner.params()
+            }
+            fn unsendable(&self) -> &[&'static str] {
+                &self.unsendable
+            }
+            fn unsendable_mut(&mut self) -> &mut Vec<&'static str> {
+                &mut self.unsendable
+            }
+            $(
+            fn own_defaults(&self) -> Option<&params_api::OwnDefaults> {
+                Some(&self.$defaults)
+            }
+            fn own_defaults_mut(&mut self) -> Option<&mut params_api::OwnDefaults> {
+                Some(&mut self.$defaults)
+            }
+            )?
+        }
+    )*};
+}

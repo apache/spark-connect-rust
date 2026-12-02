@@ -1,6 +1,6 @@
 //! Construct every ML estimator/evaluator, drive its fluent setters + getters, and
 //! serialize its proto. These are pure builders (no server), so this pins the setter/
-//! getter/to_proto bodies in ml.rs.
+//! getter/to_proto bodies in the ML modules.
 
 use spark_connect::ml::*;
 

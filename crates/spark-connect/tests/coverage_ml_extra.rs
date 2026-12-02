@@ -1,4 +1,4 @@
-//! Extra unit coverage for `ml.rs`.
+//! Extra unit coverage for the shared ML API.
 //!
 //! Exercises the pure-logic surface the golden tests don't reach directly:
 //! `Params`/`OperatorType`/`MlOperator` proto conversions, every ML class's
