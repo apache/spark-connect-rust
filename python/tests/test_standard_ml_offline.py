@@ -1102,15 +1102,15 @@ assert pickle.loads(pickle.dumps(feature.invoke_helper_attr)) is feature.invoke_
 for name in ("Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjectionLSHModel",
              "Bucketizer", "ChiSqSelector", "ChiSqSelectorModel",
              "CountVectorizer", "CountVectorizerModel", "DCT",
-             "ElementwiseProduct", "HashingTF", "IDF", "IDFModel", "IndexToString", "Interaction",
+             "ElementwiseProduct", "FeatureHasher", "HashingTF", "IDF", "IDFModel", "IndexToString", "Interaction",
              "MaxAbsScaler", "MaxAbsScalerModel", "MinHashLSH", "MinHashLSHModel",
              "MinMaxScaler", "MinMaxScalerModel",
              "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PolynomialExpansion",
              "QuantileDiscretizer", "RegexTokenizer", "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
-             "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
+             "StopWordsRemover", "StringIndexer", "StringIndexerModel", "TargetEncoder", "TargetEncoderModel", "Tokenizer",
              "UnivariateFeatureSelector", "UnivariateFeatureSelectorModel",
              "VarianceThresholdSelector", "VarianceThresholdSelectorModel",
-             "VectorAssembler", "VectorSizeHint", "VectorSlicer"):
+             "VectorAssembler", "VectorIndexer", "VectorIndexerModel", "VectorSizeHint", "VectorSlicer"):
     cls = getattr(feature, name)
     assert cls is getattr(connect, name) is getattr(connect.feature, name)
     assert cls.__module__ == "pyspark.ml.feature"
@@ -1142,6 +1142,9 @@ for name in ("Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjecti
     ("RobustScaler", "withCentering", True, False),
     ("StandardScaler", "withMean", True, False),
     ("StringIndexer", "stringOrderType", "alphabetAsc", "frequencyDesc"),
+    ("TargetEncoder", "smoothing", 2.0, 3.5),
+    ("VectorIndexer", "maxCategories", 2, 4),
+    ("FeatureHasher", "categoricalCols", ["a"], ["a", "b"]),
     ("Tokenizer", "inputCol", "text", "other_text"),
     ("RegexTokenizer", "gaps", False, True),
     ("NGram", "n", 2, 3),
@@ -1203,7 +1206,7 @@ def test_vector_transformer_dispatches_to_subclass_on_parameter_copy():
     "BucketedRandomProjectionLSHModel", "ChiSqSelectorModel", "CountVectorizerModel", "IDFModel",
     "MaxAbsScalerModel", "MinHashLSHModel", "MinMaxScalerModel",
     "OneHotEncoderModel", "RobustScalerModel", "StandardScalerModel", "StringIndexerModel",
-    "UnivariateFeatureSelectorModel", "VarianceThresholdSelectorModel",
+    "TargetEncoderModel", "UnivariateFeatureSelectorModel", "VarianceThresholdSelectorModel", "VectorIndexerModel",
 ])
 def test_feature_model_parameters_sync_without_fitting(name):
     from pyspark.ml import feature
