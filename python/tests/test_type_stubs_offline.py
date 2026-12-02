@@ -441,6 +441,7 @@ def user_mypy(tmp_path_factory):
         "UnivariateFeatureSelector", "UnivariateFeatureSelectorModel",
         "VarianceThresholdSelector", "VarianceThresholdSelectorModel",
         "VectorAssembler", "VectorIndexer", "VectorIndexerModel", "VectorSizeHint", "VectorSlicer",
+        "Word2Vec", "Word2VecModel",
     ):
         ml_aliases += [
             f"def to_native_{name}(value: feature.{name}) -> native_feature.{name}:",

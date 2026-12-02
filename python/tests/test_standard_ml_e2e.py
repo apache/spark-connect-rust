@@ -2112,6 +2112,51 @@ def test_term_estimator_uses_subclass_operator_and_model_factory(session, tmp_pa
     gc.collect()
 
 
+def test_standard_word2vec_vocabulary_embeddings_and_synonyms(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import Word2Vec, Word2VecModel
+    from pyspark.ml.linalg import DenseVector
+
+    training = session.createDataFrame([
+        (["red", "blue", "red"],), (["green", "red", "blue"],), (["rare", "green", "blue"],),
+    ], ["words"]).coalesce(1)
+    estimator = Word2Vec(inputCol="words", outputCol="embedding", vectorSize=3, minCount=1, seed=42)
+    path = str(tmp_path / "estimator")
+    estimator.save(path)
+    loaded = Word2Vec.load(path)
+    assert type(loaded) is Word2Vec and loaded.uid == estimator.uid
+    model = loaded.fit(training, {loaded.minCount: 2})
+    assert type(model) is Word2VecModel and model.uid == estimator.uid
+    assert loaded.getMinCount() == 1 and model.getMinCount() == 2
+
+    path = str(tmp_path / "model")
+    model.save(path)
+    restored = Word2VecModel.load(path)
+    assert type(restored) is Word2VecModel and restored.uid == model.uid
+    vocabulary = restored.getVectors()
+    assert vocabulary.columns == ["word", "vector"]
+    vectors = {r.word: r.vector for r in vocabulary.collect()}
+    assert set(vectors) == {"red", "blue", "green"}
+    assert all(isinstance(v, DenseVector) and len(v) == 3 for v in vectors.values())
+
+    inputs = session.createDataFrame([(0, ["red", "blue", "red"]), (1, ["rare"]), (2, [])], ["id", "words"])
+    rows = restored.transform(inputs, {restored.outputCol: "v"}).orderBy("id").collect()
+    red, blue = vectors["red"], vectors["blue"]
+    assert list(rows[0].v) == pytest.approx([(2 * r + b) / 3 for r, b in zip(red, blue)])
+    assert list(rows[1].v) == list(rows[2].v) == [0.0, 0.0, 0.0]
+    assert restored.getOutputCol() == "embedding"
+
+    neighbors = restored.findSynonyms("red", 2)
+    assert neighbors.columns == ["word", "similarity"]
+    results = [(r.word, r.similarity) for r in neighbors.collect()]
+    assert {word for word, _ in results} == {"green", "blue"}
+    assert restored.findSynonymsArray("red", 2) == results
+    for word, similarity in results:
+        other = vectors[word]
+        assert similarity == pytest.approx(red.dot(other) / (red.norm(2) * other.norm(2)), abs=1e-6)
+    (nearest, similarity), = restored.findSynonymsArray(word=red, num=1)
+    assert nearest == "red" and similarity == pytest.approx(1.0, abs=1e-6)
+
+
 def test_standard_categorical_stages_encode_and_decode(session, tmp_path, native_operations_only):
     from pyspark.ml.feature import (
         IndexToString,

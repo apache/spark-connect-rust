@@ -25,6 +25,7 @@ _NATIVE_FEATURES = (
     "UnivariateFeatureSelector", "UnivariateFeatureSelectorModel",
     "VarianceThresholdSelector", "VarianceThresholdSelectorModel",
     "VectorAssembler", "VectorIndexer", "VectorIndexerModel", "VectorSizeHint", "VectorSlicer",
+    "Word2Vec", "Word2VecModel",
 )
 
 

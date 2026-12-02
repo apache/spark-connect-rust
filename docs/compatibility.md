@@ -5315,6 +5315,11 @@ vocabulary, IDF vector and document counts. These five classes share the same
 eager parameter updates and compatibility aliases. As in PySpark Connect,
 `HashingTF.indexOf` requires classic PySpark.
 
+Standard `Word2Vec` uses Rust for fitting, transformation, and persistence.
+`Word2VecModel.getVectors()` returns the learned vocabulary and its embeddings.
+`findSynonyms` returns a DataFrame of words and cosine similarities, and
+`findSynonymsArray` collects the same results as a list of pairs.
+
 Standard `StringIndexer`, `OneHotEncoder`, their fitted models, and `IndexToString`
 also delegate to Rust. `StringIndexerModel.from_labels` and `from_arrays_of_labels`
 create models with a supplied label order. The fitted models expose `labels`,
