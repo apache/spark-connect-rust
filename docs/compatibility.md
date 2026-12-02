@@ -5342,6 +5342,11 @@ Standard `ChiSqSelector`, `UnivariateFeatureSelector`, and
 models expose the learned feature indices through `selectedFeatures` and
 transform vectors using those indices.
 
+Standard `BucketedRandomProjectionLSH` and `MinHashLSH` use Rust to fit,
+hash vectors, and persist estimators and models. Their fitted models build
+`approxNearestNeighbors` and `approxSimilarityJoin` queries through Rust, using
+Euclidean distance for random projection and Jaccard distance for MinHash.
+
 | Area | Stages |
 | --- | --- |
 | Text and categorical features | CountVectorizer, HashingTF, IDF, Word2Vec, Tokenizer, RegexTokenizer, NGram, StopWordsRemover, StringIndexer, IndexToString, OneHotEncoder, TargetEncoder, FeatureHasher |

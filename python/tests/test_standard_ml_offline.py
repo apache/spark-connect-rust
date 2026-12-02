@@ -1099,10 +1099,12 @@ from pyspark import _pyspark
 from pyspark.ml import feature
 from pyspark.ml import connect
 assert pickle.loads(pickle.dumps(feature.invoke_helper_attr)) is feature.invoke_helper_attr
-for name in ("Binarizer", "Bucketizer", "ChiSqSelector", "ChiSqSelectorModel",
+for name in ("Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjectionLSHModel",
+             "Bucketizer", "ChiSqSelector", "ChiSqSelectorModel",
              "CountVectorizer", "CountVectorizerModel", "DCT",
              "ElementwiseProduct", "HashingTF", "IDF", "IDFModel", "IndexToString", "Interaction",
-             "MaxAbsScaler", "MaxAbsScalerModel", "MinMaxScaler", "MinMaxScalerModel",
+             "MaxAbsScaler", "MaxAbsScalerModel", "MinHashLSH", "MinHashLSHModel",
+             "MinMaxScaler", "MinMaxScalerModel",
              "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PolynomialExpansion",
              "QuantileDiscretizer", "RegexTokenizer", "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
              "StopWordsRemover", "StringIndexer", "StringIndexerModel", "Tokenizer",
@@ -1120,6 +1122,8 @@ for name in ("Binarizer", "Bucketizer", "ChiSqSelector", "ChiSqSelectorModel",
 @pytest.mark.parametrize("name,param,first,second", [
     ("Binarizer", "thresholds", [0.5], [-1.0, 1.0]),
     ("Bucketizer", "splitsArray", [[0, 1, 2]], [[-1, 0, 1], [0, 2, 4]]),
+    ("BucketedRandomProjectionLSH", "bucketLength", 1.5, 3.0),
+    ("MinHashLSH", "seed", (1 << 40) + 1, -19),
     ("ChiSqSelector", "numTopFeatures", 2, 1),
     ("UnivariateFeatureSelector", "selectionMode", "percentile", "fpr"),
     ("VarianceThresholdSelector", "varianceThreshold", 1.0, 0.5),
@@ -1196,7 +1200,8 @@ def test_vector_transformer_dispatches_to_subclass_on_parameter_copy():
 
 
 @pytest.mark.parametrize("name", [
-    "ChiSqSelectorModel", "CountVectorizerModel", "IDFModel", "MaxAbsScalerModel", "MinMaxScalerModel",
+    "BucketedRandomProjectionLSHModel", "ChiSqSelectorModel", "CountVectorizerModel", "IDFModel",
+    "MaxAbsScalerModel", "MinHashLSHModel", "MinMaxScalerModel",
     "OneHotEncoderModel", "RobustScalerModel", "StandardScalerModel", "StringIndexerModel",
     "UnivariateFeatureSelectorModel", "VarianceThresholdSelectorModel",
 ])

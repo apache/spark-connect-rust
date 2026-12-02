@@ -48,18 +48,18 @@ def frame(session, estimator_cls):
 
 @pytest.fixture
 def native_operations_only(monkeypatch):
-    # Rust transport alone would still permit Python to build fit/fetch/read/write requests.
-    # Disable those builders and the transform relation so this test proves native ML routing.
+    # Block Python ML commands and relations so these tests exercise native request construction.
     import pyspark.ml.connect.proto as proto
     import pyspark.ml.connect.serialize as serialize
     from pyspark.sql.connect.client import SparkConnectClient
 
     def python_ml_request(*args, **kwargs):
-        pytest.fail("Standard estimator_cls used a Python ML request builder")
+        pytest.fail("Standard ML stage used a Python ML request builder")
 
     with monkeypatch.context() as guard:
         guard.setattr(serialize, "serialize_ml_params", python_ml_request)
         guard.setattr(proto.TransformerRelation, "plan", python_ml_request)
+        guard.setattr(proto.AttributeRelation, "plan", python_ml_request)
         guard.setattr(SparkConnectClient, "execute_command", python_ml_request)
         yield guard
 
@@ -2455,3 +2455,61 @@ def test_variance_selector_model_factory_with_no_selected_features(session, nati
     native_operations_only.undo()
     del model
     gc.collect()
+
+
+@pytest.mark.parametrize("name,options,threshold,distances", [
+    ("BucketedRandomProjectionLSH", {"bucketLength": 100.0}, 1.5, [0.0, 2 ** 0.5, 1.0]),
+    ("MinHashLSH", {}, 0.75, [0.0, 0.0, 0.5]),
+])
+def test_standard_lsh_hashes_neighbor_queries_and_persistence(
+    session, tmp_path, native_operations_only, name, options, threshold, distances,
+):
+    from pyspark.ml import feature
+
+    data = session.createDataFrame([
+        (0, Vectors.dense([1, 1, 0, 0])),
+        (1, Vectors.sparse(4, {0: 2, 1: 2})),
+        (2, Vectors.sparse(4, {0: 1})),
+        (3, Vectors.sparse(4, {2: 1, 3: 1})),
+    ], ["id", "features"])
+    key = Vectors.sparse(4, {0: 1, 1: 1})
+    query = session.createDataFrame([(17, key)], ["qid", "features"])
+    cls = getattr(feature, name)
+    estimator = cls(inputCol="features", outputCol="hashes", seed=(1 << 40) + 12345, **options)
+    path = str(tmp_path / "estimator")
+    estimator.save(path)
+    restored = cls.load(path)
+    assert type(restored) is cls and restored.uid == estimator.uid
+    assert restored.getSeed() == estimator.getSeed()
+    model = restored.fit(data, {restored.numHashTables: 5})
+    model_cls = getattr(feature, name + "Model")
+    assert type(model) is model_cls and model.uid == restored.uid
+    assert model.getNumHashTables() == 5 and restored.getNumHashTables() == 1
+
+    path = str(tmp_path / "model")
+    model.save(path)
+    loaded = model_cls.load(path)
+    assert type(loaded) is model_cls and loaded.uid == model.uid
+    alternate = loaded.transform(data, {loaded.outputCol: "alternate"})
+    prehashed = model.transform(data)
+    hashes = [r.alternate for r in alternate.orderBy("id").select("alternate").collect()]
+    assert hashes == [r.hashes for r in prehashed.orderBy("id").select("hashes").collect()]
+    assert all(len(row) == 5 and all(len(bucket) == 1 for bucket in row) for row in hashes)
+    assert loaded.getOutputCol() == "hashes"
+
+    neighbors = loaded.approxNearestNeighbors(prehashed, key, 3)
+    joined = loaded.approxSimilarityJoin(data, query, threshold, "distance")
+    # During interpreter shutdown the model may outlive the module that published it.
+    reference = loaded._java_obj
+    with native_operations_only.context() as guard:
+        guard.setitem(sys.modules, "pyspark.ml._native_classes", None)
+        loaded.__del__()
+    assert reference._ref_count == 0
+    del loaded
+    gc.collect()
+    rows = neighbors.orderBy("id").select("id", "distCol").collect()
+    assert [r.id for r in rows] == [0, 1, 2]
+    assert [r.distCol for r in rows] == pytest.approx(distances)
+    pairs = joined.select("datasetA.id", "datasetB.qid", "distance").orderBy("id").collect()
+    assert [(r.id, r.qid) for r in pairs] == [(0, 17), (1, 17), (2, 17)]
+    assert [r.distance for r in pairs] == pytest.approx(distances)

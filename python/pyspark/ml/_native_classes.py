@@ -660,8 +660,9 @@ def _del_of(official):
         pysparks,
         "__del__",
         pysparks.__qualname__,
-        "_finalize(self)",
-        {"_finalize": _native._ml_finalize},
+        "_finalize(self, _release)",
+        # A model can outlive this module during interpreter shutdown.
+        {"_finalize": _native._ml_finalize, "_release": _release_native_reference},
     )
 
 
