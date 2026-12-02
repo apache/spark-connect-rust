@@ -11,6 +11,7 @@
 
 use super::clustering::PyPowerIterationClustering;
 use super::*;
+use crate::ml::persistence::{PyMLWriter, WriteTarget};
 use pyo3::types::PyString;
 use pyo3::PyTypeInfo;
 use std::collections::HashMap;
@@ -1850,7 +1851,7 @@ pub(super) fn operator_writer<T: Native + PyClass<Frozen = False>>(
     slf: &Bound<'_, T>,
     jvm: &str,
     op_type: spark_connect::ml::OperatorType,
-) -> PyResult<super::object::PyMLWriter> {
+) -> PyResult<PyMLWriter> {
     let py = slf.py();
     let uid: String = slf.as_any().getattr("uid")?.extract()?;
     let (mut params, unsendable, raw) = {
@@ -1884,10 +1885,7 @@ pub(super) fn operator_writer<T: Native + PyClass<Frozen = False>>(
             }
             Err(error) => Some(error),
         };
-    Ok(
-        super::object::PyMLWriter::new(super::object::WriteTarget::Operator(operator, params))
-            .with_error(error),
-    )
+    Ok(PyMLWriter::new(WriteTarget::Operator(operator, params)).with_error(error))
 }
 
 /// The instance of `T` of what a `Read` returns, as `RemoteMLReader.loadInstance`: the default

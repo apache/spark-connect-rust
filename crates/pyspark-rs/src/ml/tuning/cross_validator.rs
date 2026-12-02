@@ -5,6 +5,7 @@ use super::persistence::{
     set_shared, validate_params,
 };
 use super::*;
+use crate::ml::persistence::{PyMLReader, PyMLWriter, WriteTarget};
 
 const CROSS_VALIDATOR_CLASS: &str = "pyspark.ml.tuning.CrossValidator";
 const CROSS_VALIDATOR_MODEL_CLASS: &str = "pyspark.ml.tuning.CrossValidatorModel";
@@ -371,8 +372,8 @@ native_pymethods! {
 
     /// The writer, as `CrossValidator.write` over Spark Connect (`RemoteMLWriter`, which saves
     /// as `CrossValidatorWriter`).
-    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<object::PyMLWriter>> {
-        object::PyMLWriter::new(object::WriteTarget::Python(save_cross_validator))
+    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<PyMLWriter>> {
+        PyMLWriter::new(WriteTarget::Python(save_cross_validator))
             .object_of(slf.as_any())
     }
 
@@ -384,8 +385,8 @@ native_pymethods! {
 
     /// The reader, as `CrossValidator.read` over Spark Connect (`CrossValidatorReader`).
     #[classmethod]
-    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<object::PyMLReader>> {
-        let reader = object::PyMLReader::python(load_cross_validator);
+    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<PyMLReader>> {
+        let reader = PyMLReader::python(load_cross_validator);
         reader.object_of(cls.as_any())
     }
 
@@ -500,8 +501,8 @@ native_pymethods! {
 
     /// The writer, as `CrossValidatorModel.write` over Spark Connect (`RemoteMLWriter`, which saves
     /// as `CrossValidatorModelWriter`, of its option `persistSubModels`).
-    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<object::PyMLWriter>> {
-        object::PyMLWriter::new(object::WriteTarget::Python(save_cross_validator_model))
+    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<PyMLWriter>> {
+        PyMLWriter::new(WriteTarget::Python(save_cross_validator_model))
             .object_of(slf.as_any())
     }
 
@@ -511,8 +512,8 @@ native_pymethods! {
     }
 
     #[classmethod]
-    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<object::PyMLReader>> {
-        let reader = object::PyMLReader::python(load_cross_validator_model);
+    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<PyMLReader>> {
+        let reader = PyMLReader::python(load_cross_validator_model);
         reader.object_of(cls.as_any())
     }
 

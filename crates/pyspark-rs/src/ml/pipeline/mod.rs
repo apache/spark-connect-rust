@@ -7,6 +7,7 @@
 //! other.
 use super::params_api::extra_or_empty;
 use super::*;
+use crate::ml::persistence::{PyMLReader, PyMLWriter, WriteTarget};
 use persistence::{load_pipeline, load_pipeline_model, save_pipeline, save_pipeline_model};
 use stage::{copied_stages, pipeline_fit};
 
@@ -174,8 +175,8 @@ native_pymethods! {
 
     /// The writer of the pipeline, as `Pipeline.write` over Spark Connect (`RemoteMLWriter`,
     /// which saves it as `PipelineWriter` does).
-    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<object::PyMLWriter>> {
-        object::PyMLWriter::new(object::WriteTarget::Python(save_pipeline))
+    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<PyMLWriter>> {
+        PyMLWriter::new(WriteTarget::Python(save_pipeline))
             .object_of(slf.as_any())
     }
 
@@ -187,8 +188,8 @@ native_pymethods! {
 
     /// The reader of the class, as `Pipeline.read` over Spark Connect (`PipelineReader`).
     #[classmethod]
-    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<object::PyMLReader>> {
-        let reader = object::PyMLReader::python(load_pipeline);
+    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<PyMLReader>> {
+        let reader = PyMLReader::python(load_pipeline);
         reader.object_of(cls.as_any())
     }
 
@@ -313,8 +314,8 @@ native_pymethods! {
 
     /// The writer of the model, as `PipelineModel.write` over Spark Connect (`RemoteMLWriter`,
     /// which saves it as `PipelineModelWriter` does).
-    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<object::PyMLWriter>> {
-        object::PyMLWriter::new(object::WriteTarget::Python(save_pipeline_model))
+    fn write(slf: &Bound<'_, Self>) -> PyResult<Py<PyMLWriter>> {
+        PyMLWriter::new(WriteTarget::Python(save_pipeline_model))
             .object_of(slf.as_any())
     }
 
@@ -324,8 +325,8 @@ native_pymethods! {
     }
 
     #[classmethod]
-    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<object::PyMLReader>> {
-        let reader = object::PyMLReader::python(load_pipeline_model);
+    fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<PyMLReader>> {
+        let reader = PyMLReader::python(load_pipeline_model);
         reader.object_of(cls.as_any())
     }
 
