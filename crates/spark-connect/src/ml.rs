@@ -140,9 +140,9 @@ mod classification;
 pub use classification::*;
 mod regression;
 pub use regression::*;
-mod clustering_api;
+mod clustering;
 #[allow(unused_imports)] // Until the area adds its first public item.
-pub use clustering_api::*;
+pub use clustering::*;
 // The members of the tree models, which the classification and regression trees share.
 mod tree_api;
 #[allow(unused_imports)] // Until the area adds its first public item.

@@ -29,7 +29,7 @@ pub(crate) mod object;
 pub(crate) mod params_api;
 
 // The typed models and summaries of each family, in the files of the areas that complete them.
-pub(crate) mod clustering_api;
+pub(crate) mod clustering;
 pub(crate) mod pipeline_api;
 pub(crate) mod tuning_api;
 
@@ -1037,10 +1037,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<clustering_api::PyKMeansModel>>> {
+    ) -> PyResult<Fitted<Py<clustering::PyKMeansModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                clustering_api::PyKMeansModel::fitted(
+                clustering::PyKMeansModel::fitted(
                     py,
                     model,
                     df,
@@ -1309,13 +1309,13 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<clustering_api::PyLDAModel>>> {
+    ) -> PyResult<Fitted<Py<clustering::PyLDAModel>>> {
         // The model of the base class, of the `make` of the subclass, of which `Fitted` makes the
         // object of the subclass.
         fit_with(slf, dataset, params, || {
             if slf.try_borrow()?.inner.optimizer() == "em" {
                 return fit_native_model(slf, dataset, |py, model, df| {
-                    clustering_api::PyDistributedLDAModel::fitted(
+                    clustering::PyDistributedLDAModel::fitted(
                         py,
                         model,
                         df,
@@ -1324,7 +1324,7 @@ native_pymethods! {
                 });
             }
             fit_native_model(slf, dataset, |py, model, df| {
-                clustering_api::PyLocalLDAModel::fitted(py, model, df, object::SummaryDataset::None)
+                clustering::PyLocalLDAModel::fitted(py, model, df, object::SummaryDataset::None)
             })
         })
     }
@@ -1731,10 +1731,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<clustering_api::PyGaussianMixtureModel>>> {
+    ) -> PyResult<Fitted<Py<clustering::PyGaussianMixtureModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                clustering_api::PyGaussianMixtureModel::fitted(
+                clustering::PyGaussianMixtureModel::fitted(
                     py,
                     model,
                     df,
@@ -1937,10 +1937,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<clustering_api::PyBisectingKMeansModel>>> {
+    ) -> PyResult<Fitted<Py<clustering::PyBisectingKMeansModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                clustering_api::PyBisectingKMeansModel::fitted(
+                clustering::PyBisectingKMeansModel::fitted(
                     py,
                     model,
                     df,
