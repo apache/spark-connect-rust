@@ -4,7 +4,7 @@
 //! of any estimator and evaluator, and their persistence of PySpark's Python format
 //! (`_ValidatorSharedReadWrite`), which PySpark loads, and which they load of PySpark.
 use super::meta::{
-    check_not_model, converted, json_to_ml_value, load_evaluator, load_python_metadata, load_stage,
+    check_not_model, converted, json_to_ml_value, load_evaluator, load_python_metadata,
     metadata_item, metadata_str, ml_value_json, param_doc, python_class_of, python_float,
     python_float_json, python_str_repr, CROSS_VALIDATOR_CLASS, CROSS_VALIDATOR_MODEL_CLASS,
     TRAIN_VALIDATION_SPLIT_CLASS, TRAIN_VALIDATION_SPLIT_MODEL_CLASS,

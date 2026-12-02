@@ -1647,6 +1647,17 @@ pub(super) fn set_state<T: ParamsHolder + NativeInstance>(
     Ok(())
 }
 
+/// `extra`, or `dict()` of None, as `copy` takes it.
+pub(super) fn extra_or_empty<'py>(
+    py: Python<'py>,
+    extra: Option<&Bound<'py, PyAny>>,
+) -> Bound<'py, PyAny> {
+    match extra.filter(|extra| !extra.is_none()) {
+        Some(extra) => extra.clone(),
+        None => PyDict::new(py).into_any(),
+    }
+}
+
 /// `copy(extra=None)`, as PySpark's `Params.copy` and `_copyValues`: a new object of the same uid,
 /// params and defaults, whose params of `extra` (a param map of `slf`) are set as `_set` sets them.
 pub(super) fn copy<'py, T: ParamsHolder + NativeInstance>(
