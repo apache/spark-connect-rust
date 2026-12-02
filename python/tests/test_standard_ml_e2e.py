@@ -2591,3 +2591,56 @@ def test_standard_feature_hasher_collisions_and_nulls(session, tmp_path, native_
     assert [r.hashed[0] for r in rows] == [5, 2, 0]
     assert [r.numeric[0] for r in rows] == [9, 6, 0]
     assert len(rows[2].hashed.indices) == 0 and restored.getCategoricalCols() == ["category"]
+
+
+def test_standard_imputer_surrogates_and_missing_values(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import Imputer, ImputerModel
+
+    frame = session.createDataFrame([
+        (0, 1.0, None), (1, 3.0, 2.0), (2, 11.0, 8.0), (3, float("nan"), 5.0),
+    ], "id int, a double, b double")
+    estimator = Imputer(inputCols=["a", "b"], outputCols=["x", "y"])
+    model = estimator.fit(frame, {estimator.strategy: "median"})
+    assert type(model) is ImputerModel and model.uid == estimator.uid
+    assert estimator.getStrategy() == "mean" and model.getStrategy() == "median"
+
+    path = str(tmp_path / "imputer")
+    model.save(path)
+    loaded = ImputerModel.load(path)
+    assert type(loaded) is ImputerModel and loaded.uid == model.uid
+    assert loaded.surrogateDF.select("a", "b").first().asDict() == {"a": 3.0, "b": 5.0}
+    rows = loaded.transform(frame, {loaded.outputCols: ["i", "j"]}).orderBy("id").select("i", "j").collect()
+    assert [(r.i, r.j) for r in rows] == [(1.0, 5.0), (3.0, 2.0), (11.0, 8.0), (3.0, 5.0)]
+    assert loaded.getOutputCols() == ["x", "y"]
+
+
+def test_standard_pca_components_and_projection(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import PCA, PCAModel
+    from pyspark.ml.linalg import DenseMatrix, DenseVector
+
+    frame = session.createDataFrame([
+        (Vectors.dense(v),) for v in [(4, 4), (-4, -4), (1, -1), (-1, 1)]
+    ], ["v"])
+    estimator = PCA(k=2, inputCol="v", outputCol="projection")
+    path = str(tmp_path / "estimator")
+    estimator.save(path)
+    restored = PCA.load(path)
+    assert type(restored) is PCA and restored.uid == estimator.uid
+    model = restored.fit(frame, {restored.k: 1})
+    assert type(model) is PCAModel and model.uid == estimator.uid
+    assert restored.getK() == 2 and model.getK() == 1
+
+    path = str(tmp_path / "model")
+    model.save(path)
+    loaded = PCAModel.load(path)
+    assert type(loaded) is PCAModel and loaded.uid == model.uid
+    pc, variance = loaded.pc, loaded.explainedVariance
+    assert isinstance(pc, DenseMatrix) and (pc.numRows, pc.numCols) == (2, 1)
+    assert isinstance(variance, DenseVector) and list(variance) == pytest.approx([16 / 17])
+    # Either orientation of the first component is valid. The projected score must use its sign.
+    assert abs(pc[0, 0]) == pytest.approx(2 ** -0.5)
+    assert pc[1, 0] == pytest.approx(pc[0, 0])
+    sparse = session.createDataFrame([(Vectors.sparse(2, {1: 3.0}),)], ["v"])
+    row = loaded.transform(sparse, {loaded.outputCol: "score"}).select("score").first()
+    assert isinstance(row.score, DenseVector) and list(row.score) == pytest.approx([3 * pc[1, 0]])
+    assert loaded.getOutputCol() == "projection"

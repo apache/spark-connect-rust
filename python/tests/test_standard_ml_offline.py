@@ -1102,10 +1102,11 @@ assert pickle.loads(pickle.dumps(feature.invoke_helper_attr)) is feature.invoke_
 for name in ("Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjectionLSHModel",
              "Bucketizer", "ChiSqSelector", "ChiSqSelectorModel",
              "CountVectorizer", "CountVectorizerModel", "DCT",
-             "ElementwiseProduct", "FeatureHasher", "HashingTF", "IDF", "IDFModel", "IndexToString", "Interaction",
+             "ElementwiseProduct", "FeatureHasher", "HashingTF", "IDF", "IDFModel",
+             "Imputer", "ImputerModel", "IndexToString", "Interaction",
              "MaxAbsScaler", "MaxAbsScalerModel", "MinHashLSH", "MinHashLSHModel",
              "MinMaxScaler", "MinMaxScalerModel",
-             "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PolynomialExpansion",
+             "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PCA", "PCAModel", "PolynomialExpansion",
              "QuantileDiscretizer", "RegexTokenizer", "RobustScaler", "RobustScalerModel", "StandardScaler", "StandardScalerModel",
              "StopWordsRemover", "StringIndexer", "StringIndexerModel", "TargetEncoder", "TargetEncoderModel", "Tokenizer",
              "UnivariateFeatureSelector", "UnivariateFeatureSelectorModel",
@@ -1134,6 +1135,8 @@ for name in ("Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjecti
     ("CountVectorizer", "vocabSize", 8, 4),
     ("HashingTF", "binary", False, True),
     ("IDF", "minDocFreq", 1, 2),
+    ("Imputer", "strategy", "mean", "median"),
+    ("PCA", "k", 1, 2),
     ("IndexToString", "labels", ["first"], ["second", "third"]),
     ("MaxAbsScaler", "inputCol", "features", "other"),
     ("MinMaxScaler", "min", -1.0, -2.0),
@@ -1203,9 +1206,9 @@ def test_vector_transformer_dispatches_to_subclass_on_parameter_copy():
 
 
 @pytest.mark.parametrize("name", [
-    "BucketedRandomProjectionLSHModel", "ChiSqSelectorModel", "CountVectorizerModel", "IDFModel",
+    "BucketedRandomProjectionLSHModel", "ChiSqSelectorModel", "CountVectorizerModel", "IDFModel", "ImputerModel",
     "MaxAbsScalerModel", "MinHashLSHModel", "MinMaxScalerModel",
-    "OneHotEncoderModel", "RobustScalerModel", "StandardScalerModel", "StringIndexerModel",
+    "OneHotEncoderModel", "PCAModel", "RobustScalerModel", "StandardScalerModel", "StringIndexerModel",
     "TargetEncoderModel", "UnivariateFeatureSelectorModel", "VarianceThresholdSelectorModel", "VectorIndexerModel",
 ])
 def test_feature_model_parameters_sync_without_fitting(name):
