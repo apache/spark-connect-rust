@@ -33,7 +33,7 @@ pub(crate) mod params_api;
 // The typed models and summaries of each family, in the files of the areas that complete them.
 pub(crate) mod clustering_api;
 pub(crate) mod pipeline_api;
-pub(crate) mod regression_api;
+pub(crate) mod regression;
 pub(crate) mod tuning_api;
 
 pub use evaluation::{
@@ -1076,10 +1076,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<regression_api::PyLinearRegressionModel>>> {
+    ) -> PyResult<Fitted<Py<regression::PyLinearRegressionModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                regression_api::PyLinearRegressionModel::fitted(
+                regression::PyLinearRegressionModel::fitted(
                     py,
                     model,
                     df,
@@ -1365,10 +1365,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<regression_api::PyGeneralizedLinearRegressionModel>>> {
+    ) -> PyResult<Fitted<Py<regression::PyGeneralizedLinearRegressionModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                regression_api::PyGeneralizedLinearRegressionModel::fitted(
+                regression::PyGeneralizedLinearRegressionModel::fitted(
                     py,
                     model,
                     df,
@@ -1609,10 +1609,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<regression_api::PyAFTSurvivalRegressionModel>>> {
+    ) -> PyResult<Fitted<Py<regression::PyAFTSurvivalRegressionModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                regression_api::PyAFTSurvivalRegressionModel::fitted(
+                regression::PyAFTSurvivalRegressionModel::fitted(
                     py,
                     model,
                     df,
@@ -1795,10 +1795,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<regression_api::PyIsotonicRegressionModel>>> {
+    ) -> PyResult<Fitted<Py<regression::PyIsotonicRegressionModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                regression_api::PyIsotonicRegressionModel::fitted(
+                regression::PyIsotonicRegressionModel::fitted(
                     py,
                     model,
                     df,
@@ -2060,10 +2060,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<regression_api::PyFMRegressionModel>>> {
+    ) -> PyResult<Fitted<Py<regression::PyFMRegressionModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                regression_api::PyFMRegressionModel::fitted(
+                regression::PyFMRegressionModel::fitted(
                     py,
                     model,
                     df,
@@ -2433,10 +2433,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<regression_api::PyGBTRegressionModel>>> {
+    ) -> PyResult<Fitted<Py<regression::PyGBTRegressionModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                regression_api::PyGBTRegressionModel::fitted(
+                regression::PyGBTRegressionModel::fitted(
                     py,
                     model,
                     df,
@@ -2738,10 +2738,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<regression_api::PyDecisionTreeRegressionModel>>> {
+    ) -> PyResult<Fitted<Py<regression::PyDecisionTreeRegressionModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                regression_api::PyDecisionTreeRegressionModel::fitted(
+                regression::PyDecisionTreeRegressionModel::fitted(
                     py,
                     model,
                     df,
@@ -3083,10 +3083,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<regression_api::PyRandomForestRegressionModel>>> {
+    ) -> PyResult<Fitted<Py<regression::PyRandomForestRegressionModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                regression_api::PyRandomForestRegressionModel::fitted(
+                regression::PyRandomForestRegressionModel::fitted(
                     py,
                     model,
                     df,

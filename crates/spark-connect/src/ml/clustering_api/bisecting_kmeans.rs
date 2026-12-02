@@ -5,7 +5,7 @@
 use super::{matrix_rows, BisectingKMeansSummary};
 use crate::dataframe::DataFrame;
 use crate::ml::object::{summary_transform, FetchArg, MlValue};
-use crate::ml::regression_api::{as_matrix, summary_or_error, training_summary};
+use crate::ml::regression::{as_matrix, summary_or_error, training_summary};
 use crate::ml::tree_api::{as_f64, as_i32, fetch_value};
 use crate::ml::{
     fit_via_command, read_model, read_operator, BisectingKMeans, BisectingKMeansModel, Estimator,

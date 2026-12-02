@@ -7,7 +7,7 @@
 //! summaries implement [`ClusteringSummary`]. Each family has its own file.
 
 use crate::ml::object::MlValue;
-use crate::ml::regression_api::{as_i64, unexpected};
+use crate::ml::regression::{as_i64, unexpected};
 use crate::ml::{MlMatrix, MlVector};
 use crate::row::Value;
 use spark_connect_core::error::{Result, SparkError};

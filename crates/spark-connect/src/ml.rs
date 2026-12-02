@@ -138,9 +138,9 @@ mod stage_kinds;
 // areas that complete them (see `object` for their server-side objects).
 mod classification;
 pub use classification::*;
-mod regression_api;
+mod regression;
 #[allow(unused_imports)] // Until the area adds its first public item.
-pub use regression_api::*;
+pub use regression::*;
 mod clustering_api;
 #[allow(unused_imports)] // Until the area adds its first public item.
 pub use clustering_api::*;

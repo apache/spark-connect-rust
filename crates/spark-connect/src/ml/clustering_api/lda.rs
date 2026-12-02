@@ -10,7 +10,7 @@
 use super::{as_bool, as_strings};
 use crate::dataframe::DataFrame;
 use crate::ml::object::{attribute_relation, fetch, FetchArg, MlValue};
-use crate::ml::regression_api::as_matrix;
+use crate::ml::regression::as_matrix;
 use crate::ml::tree_api::{as_f64, as_i32, as_vector, fetch_value};
 use crate::ml::{
     fit_via_command, java_string_hash, read_model, read_operator, CachedModel, Estimator, LDAModel,
