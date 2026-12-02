@@ -1970,28 +1970,13 @@ mod tests {
         // A model of one class, whose model is a stand-in with no stages of its own.
         let class_model = PipelineModel::of_stages(Vec::new());
         let class_uid = class_model.uid().to_string();
-        let model = OneVsRestModel {
-            operator: MlOperator::with_uid(
-                "org.apache.spark.ml.classification.OneVsRestModel",
-                "OneVsRestModel_0123456789ab",
-                OperatorType::Model,
-            ),
-            params: Params::new(),
-            models: vec![Box::new(class_model)],
-            session_id: String::new(),
-            classifier: Some(classifier.into()),
-        };
+        let model = OneVsRestModel::new(&offline_session(), vec![Box::new(class_model)])
+            .set_classifier(classifier);
+        let model_uid = model.operator().uid.clone();
         let mut uids = Vec::new();
         nested_stages(&PipelineStage::Model(Box::new(model)), &mut uids).unwrap();
         let uids: Vec<String> = uids.into_iter().map(|(uid, _)| uid).collect();
-        assert_eq!(
-            uids,
-            vec![
-                "OneVsRestModel_0123456789ab".to_string(),
-                classifier_uid,
-                class_uid
-            ]
-        );
+        assert_eq!(uids, vec![model_uid, classifier_uid, class_uid]);
     }
 
     fn offline_session() -> SparkSession {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The typed accessors, summaries and persistence of LinearSVC and LinearSVCModel, as
-//! `pyspark.ml.classification` of PySpark 4.3.0 has them.
+//! Linear support vector classifier, fitted model and training summary.
 //!
 //! A model that a fit returns holds the target of its training summary (`_summary`), so that
 //! `has_summary` is client side. Its summary is always the training summary, and its dataset is
@@ -9,12 +8,129 @@
 use crate::dataframe::DataFrame;
 use crate::ml::tree_api::{as_f64, as_vector, fetch_value};
 use crate::ml::{
-    fetch, read_model, read_operator, BinaryClassificationSummary, ClassificationModel,
-    ClassificationSummary, Estimator, FetchArg, LinearSVC, LinearSVCModel, MlOperator, MlRef,
-    MlSummary, MlTarget, MlVector, Model, OperatorType, Params, PredictionModel, TrainingSummary,
+    fetch, read_model, read_operator, BinaryClassificationSummary, CachedModel,
+    ClassificationModel, ClassificationSummary, Estimator, FetchArg, MlOperator, MlRef, MlSummary,
+    MlTarget, MlVector, Model, OperatorType, Params, PredictionModel, TrainingSummary, Transformer,
 };
 use crate::session::SparkSession;
 use spark_connect_core::error::{Result, SparkError};
+use spark_connect_proto as proto;
+
+/// Linear support vector classifier using Spark's JVM implementation.
+///
+/// Supports binary labels (0 and 1), ML vector features and L2 regularization.
+/// Unset parameters use Spark's defaults: 100 iterations, no regularization,
+/// tolerance 1e-6, an intercept, standardization and threshold 0.
+#[derive(Debug, Clone)]
+pub struct LinearSVC {
+    pub(super) operator: MlOperator,
+    pub(super) params: Params,
+}
+
+impl LinearSVC {
+    pub fn new() -> Self {
+        Self {
+            operator: MlOperator::new(
+                "org.apache.spark.ml.classification.LinearSVC",
+                OperatorType::Estimator,
+            ),
+            params: Params::new(),
+        }
+    }
+
+    fn model_from_info(
+        &self,
+        info: proto::ml_command_result::MlOperatorInfo,
+        session: &SparkSession,
+    ) -> spark_connect_core::error::Result<LinearSVCModel> {
+        let cached = CachedModel::from_info(&info, session, "LinearSVC")?;
+        Ok(LinearSVCModel {
+            operator: MlOperator::with_uid(
+                "org.apache.spark.ml.classification.LinearSVCModel",
+                info.uid.as_deref().unwrap_or(&self.operator.uid),
+                OperatorType::Model,
+            ),
+            params: self.params.clone(),
+            cached,
+            summary: None,
+        })
+    }
+}
+
+impl Default for LinearSVC {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Estimator for LinearSVC {
+    fn operator(&self) -> &MlOperator {
+        &self.operator
+    }
+    fn operator_mut(&mut self) -> &mut MlOperator {
+        &mut self.operator
+    }
+    fn params(&self) -> &Params {
+        &self.params
+    }
+    fn params_mut(&mut self) -> &mut Params {
+        &mut self.params
+    }
+
+    fn fit_impl(&mut self, df: &DataFrame) -> spark_connect_core::error::Result<Box<dyn Model>> {
+        Ok(Box::new(self.fit(df)?))
+    }
+}
+
+/// A LinearSVC model fitted by Spark Connect and cached for its fitting session.
+/// Obtain it through [`Estimator::fit`]; prediction uses the cached model object,
+/// which the server deletes once no model, clone or transformed DataFrame refers to it.
+#[derive(Debug, Clone)]
+pub struct LinearSVCModel {
+    operator: MlOperator,
+    params: Params,
+    cached: CachedModel,
+    /// The target of the training summary, which a fit sets (`_summary`); None of a model that the
+    /// server returns without a fit, such as a loaded one.
+    summary: Option<MlTarget>,
+}
+
+impl Transformer for LinearSVCModel {
+    fn operator(&self) -> &MlOperator {
+        &self.operator
+    }
+    fn operator_mut(&mut self) -> &mut MlOperator {
+        &mut self.operator
+    }
+    fn params(&self) -> &Params {
+        &self.params
+    }
+    fn params_mut(&mut self) -> &mut Params {
+        &mut self.params
+    }
+
+    fn build_ml_relation(
+        &self,
+        input: &DataFrame,
+    ) -> spark_connect_core::error::Result<proto::MlRelation> {
+        self.cached.build_ml_relation(input, &self.params)
+    }
+
+    fn transform_impl(&mut self, df: &DataFrame) -> spark_connect_core::error::Result<DataFrame> {
+        self.cached.transform(df, &self.params)
+    }
+}
+
+impl Model for LinearSVCModel {
+    fn ml_ref(&self) -> Option<&MlRef> {
+        Some(&self.cached)
+    }
+
+    fn clone_box(&self) -> Box<dyn Model> {
+        Box::new(self.clone())
+    }
+    training_summary_parts!(summary);
+}
 
 /// The JVM class of the estimator, as PySpark saves and reads it.
 const LINEAR_SVC: &str = "org.apache.spark.ml.classification.LinearSVC";
@@ -232,3 +348,93 @@ impl LinearSVCModel {
 
 impl PredictionModel for LinearSVCModel {}
 impl ClassificationModel for LinearSVCModel {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ml::tests::offline_session;
+
+    #[test]
+    fn linear_svc_parameters_use_the_spark_names_and_literal_types() {
+        use proto::expression::literal::LiteralType as L;
+        let svc = LinearSVC::new()
+            .set_features_col("input")
+            .set_label_col("target")
+            .set_prediction_col("pred")
+            .set_raw_prediction_col("margin")
+            .set_max_iter(50)
+            .set_reg_param(0.1)
+            .set_tol(1e-5)
+            .set_fit_intercept(false)
+            .set_standardization(false)
+            .set_threshold(0.5)
+            .set_weight_col("weight")
+            .set_aggregation_depth(3)
+            .set_max_block_size_in_mb(1.0);
+        let params = svc.params().to_proto().params;
+        let expected = [
+            ("featuresCol", L::String("input".into())),
+            ("labelCol", L::String("target".into())),
+            ("predictionCol", L::String("pred".into())),
+            ("rawPredictionCol", L::String("margin".into())),
+            ("maxIter", L::Integer(50)),
+            ("regParam", L::Double(0.1)),
+            ("tol", L::Double(1e-5)),
+            ("fitIntercept", L::Boolean(false)),
+            ("standardization", L::Boolean(false)),
+            ("threshold", L::Double(0.5)),
+            ("weightCol", L::String("weight".into())),
+            ("aggregationDepth", L::Integer(3)),
+            ("maxBlockSizeInMB", L::Double(1.0)),
+        ];
+        assert_eq!(params.len(), expected.len());
+        for (name, literal) in expected {
+            assert_eq!(params[name].literal_type.as_ref(), Some(&literal), "{name}");
+        }
+    }
+
+    #[test]
+    fn linear_svc_model_uses_its_cached_reference_and_fitting_session() {
+        let session = offline_session();
+        let estimator = LinearSVC::default();
+        assert!(estimator.params().to_proto().params.is_empty());
+        assert_eq!(estimator.operator().op_type, OperatorType::Estimator);
+        let info = proto::ml_command_result::MlOperatorInfo {
+            r#type: Some(proto::ml_command_result::ml_operator_info::Type::ObjRef(
+                proto::ObjectRef {
+                    id: "svc-model-object".into(),
+                },
+            )),
+            ..Default::default()
+        };
+        let mut model = estimator.model_from_info(info, &session).unwrap();
+        assert_eq!(model.operator().uid, estimator.operator().uid);
+        assert_eq!(
+            model.operator().name,
+            "org.apache.spark.ml.classification.LinearSVCModel"
+        );
+        assert_eq!(model.operator().op_type, OperatorType::Model);
+        let df = session.range(2).unwrap();
+        let proto::ml_relation::MlType::Transform(transform) =
+            model.build_ml_relation(&df).unwrap().ml_type.unwrap()
+        else {
+            panic!("expected transform");
+        };
+        assert_eq!(
+            transform.operator,
+            Some(proto::ml_relation::transform::Operator::ObjRef(
+                proto::ObjectRef {
+                    id: "svc-model-object".into()
+                },
+            ))
+        );
+        assert_eq!(*transform.input.unwrap(), df.relation().unwrap());
+        assert!(model
+            .transform(&session.new_session().range(2).unwrap())
+            .is_err());
+        assert!(model.clone_box().transform(&df).is_ok());
+        assert!(estimator
+            .model_from_info(Default::default(), &session)
+            .is_err());
+    }
+}

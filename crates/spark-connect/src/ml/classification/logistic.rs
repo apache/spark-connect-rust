@@ -1,23 +1,143 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The typed accessors, summaries and persistence of LogisticRegression and
-//! LogisticRegressionModel, as `pyspark.ml.classification` of PySpark 4.3.0 has them.
+//! Logistic regression estimator, fitted model and training and evaluation summaries.
 //!
 //! A model that a fit returns holds the target of its training summary (`_summary`), so that
 //! `has_summary` is client side. Its summary is the binary one when `numClasses` is at most 2, as
 //! PySpark's `_summaryCls` chooses it. PySpark fetches `numClasses` at the fit; `summary()` fetches
-//! it when called. The threshold getters are the Params logic of the estimator, which this file
-//! does not repeat.
+//! it when called.
 
 use crate::dataframe::DataFrame;
 use crate::ml::tree_api::{as_f64, as_string, as_vector, fetch_value};
 use crate::ml::{
-    fetch, read_model, read_operator, BinaryClassificationSummary, ClassificationModel,
-    ClassificationSummary, Estimator, FetchArg, LogisticRegression, LogisticRegressionModel,
-    MlMatrix, MlOperator, MlRef, MlSummary, MlTarget, MlValue, MlVector, Model, OperatorType,
-    Params, PredictionModel, ProbabilisticClassificationModel, TrainingSummary,
+    fetch, read_model, read_operator, BinaryClassificationSummary, CachedModel,
+    ClassificationModel, ClassificationSummary, Estimator, FetchArg, MlMatrix, MlOperator, MlRef,
+    MlSummary, MlTarget, MlValue, MlVector, Model, OperatorType, Params, PredictionModel,
+    ProbabilisticClassificationModel, TrainingSummary, Transformer,
 };
 use crate::session::SparkSession;
 use spark_connect_core::error::{Result, SparkError};
+use spark_connect_proto as proto;
+
+/// LogisticRegression Estimator: binary/multiclass classification.
+#[derive(Debug, Clone)]
+pub struct LogisticRegression {
+    pub(super) operator: MlOperator,
+    pub(super) params: Params,
+}
+
+impl LogisticRegression {
+    pub fn new() -> Self {
+        LogisticRegression {
+            operator: MlOperator::new(
+                "org.apache.spark.ml.classification.LogisticRegression",
+                OperatorType::Estimator,
+            ),
+            params: Params::new(),
+        }
+    }
+
+    fn model_from_info(
+        &self,
+        info: proto::ml_command_result::MlOperatorInfo,
+        session: &SparkSession,
+    ) -> spark_connect_core::error::Result<LogisticRegressionModel> {
+        let cached = CachedModel::from_info(&info, session, "LogisticRegression")?;
+        Ok(LogisticRegressionModel {
+            operator: MlOperator::with_uid(
+                "org.apache.spark.ml.classification.LogisticRegressionModel",
+                info.uid.as_deref().unwrap_or(&self.operator.uid),
+                OperatorType::Model,
+            ),
+            params: self.params.clone(),
+            cached,
+            summary: None,
+        })
+    }
+}
+
+impl Default for LogisticRegression {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Estimator for LogisticRegression {
+    fn operator(&self) -> &MlOperator {
+        &self.operator
+    }
+
+    fn operator_mut(&mut self) -> &mut MlOperator {
+        &mut self.operator
+    }
+
+    fn params(&self) -> &Params {
+        &self.params
+    }
+
+    fn params_mut(&mut self) -> &mut Params {
+        &mut self.params
+    }
+
+    fn fit_impl(&mut self, df: &DataFrame) -> spark_connect_core::error::Result<Box<dyn Model>> {
+        Ok(Box::new(self.fit(df)?))
+    }
+}
+
+/// A LogisticRegression model fitted and cached by the Spark Connect server.
+///
+/// Obtain this model through [`Estimator::fit`]. Its cached object reference is
+/// distinct from its operator UID and belongs to the session used for fitting.
+/// The server keeps the cached model while a model, a clone of it, or a DataFrame
+/// it transformed is alive, then deletes it.
+#[derive(Debug, Clone)]
+pub struct LogisticRegressionModel {
+    operator: MlOperator,
+    params: Params,
+    cached: CachedModel,
+    /// The target of the training summary, which a fit sets (`_summary`); None of a model that the
+    /// server returns without a fit, such as a loaded one.
+    summary: Option<MlTarget>,
+}
+
+impl Transformer for LogisticRegressionModel {
+    fn operator(&self) -> &MlOperator {
+        &self.operator
+    }
+
+    fn operator_mut(&mut self) -> &mut MlOperator {
+        &mut self.operator
+    }
+
+    fn params(&self) -> &Params {
+        &self.params
+    }
+
+    fn params_mut(&mut self) -> &mut Params {
+        &mut self.params
+    }
+
+    fn build_ml_relation(
+        &self,
+        input: &DataFrame,
+    ) -> spark_connect_core::error::Result<proto::MlRelation> {
+        self.cached.build_ml_relation(input, &self.params)
+    }
+
+    fn transform_impl(&mut self, df: &DataFrame) -> spark_connect_core::error::Result<DataFrame> {
+        self.cached.transform(df, &self.params)
+    }
+}
+
+impl Model for LogisticRegressionModel {
+    fn ml_ref(&self) -> Option<&MlRef> {
+        Some(&self.cached)
+    }
+
+    fn clone_box(&self) -> Box<dyn Model> {
+        Box::new(self.clone())
+    }
+    training_summary_parts!(summary);
+}
 
 /// The JVM class of the estimator, as PySpark saves and reads it.
 const LOGISTIC_REGRESSION: &str = "org.apache.spark.ml.classification.LogisticRegression";
@@ -597,5 +717,130 @@ fn as_matrix(method: &str, value: MlValue) -> Result<MlMatrix> {
         other => Err(SparkError::value_msg(format!(
             "expected a matrix of `{method}`, got {other:?}"
         ))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ml::tests::offline_session;
+
+    #[test]
+    fn test_logistic_regression_creation() {
+        let lr = LogisticRegression::new()
+            .set_features_col("features")
+            .set_label_col("label")
+            .set_prediction_col("pred")
+            .set_max_iter(50);
+
+        assert_eq!(lr.features_col(), "features");
+        assert_eq!(lr.label_col(), "label");
+        assert_eq!(lr.prediction_col(), "pred");
+        assert_eq!(lr.max_iter(), 50);
+    }
+
+    #[test]
+    fn test_logistic_regression_operator_name() {
+        let lr = LogisticRegression::new();
+        let op = lr.operator();
+        assert_eq!(
+            op.name,
+            "org.apache.spark.ml.classification.LogisticRegression"
+        );
+        assert_eq!(op.op_type, OperatorType::Estimator);
+    }
+
+    fn fitted_logistic_regression(session: &SparkSession) -> LogisticRegressionModel {
+        let estimator = LogisticRegression::new().set_prediction_col("pred");
+        estimator
+            .model_from_info(
+                proto::ml_command_result::MlOperatorInfo {
+                    r#type: Some(proto::ml_command_result::ml_operator_info::Type::ObjRef(
+                        proto::ObjectRef {
+                            id: "cached-model-id".to_string(),
+                        },
+                    )),
+                    uid: Some("operator-uid".to_string()),
+                    ..Default::default()
+                },
+                session,
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn logistic_regression_transform_uses_the_fitted_object_reference() {
+        let session = offline_session();
+        let mut model = fitted_logistic_regression(&session);
+        assert_eq!(model.operator.uid, "operator-uid");
+        assert_eq!(model.operator.op_type, OperatorType::Model);
+        let data = session.range(3).unwrap();
+        let transformed = model.transform(&data).unwrap();
+        let relation = transformed.relation().unwrap();
+        let Some(proto::relation::RelType::MlRelation(ml)) = relation.rel_type else {
+            panic!("expected an ML relation");
+        };
+        let Some(proto::ml_relation::MlType::Transform(transform)) = ml.ml_type else {
+            panic!("expected a model transform");
+        };
+        assert_eq!(
+            transform.operator,
+            Some(proto::ml_relation::transform::Operator::ObjRef(
+                proto::ObjectRef {
+                    id: "cached-model-id".to_string()
+                },
+            ))
+        );
+        assert!(transform
+            .params
+            .unwrap()
+            .params
+            .contains_key("predictionCol"));
+        assert_eq!(*transform.input.unwrap(), data.relation().unwrap());
+        let _ = model.clone_box();
+    }
+
+    #[test]
+    fn logistic_regression_fit_requires_a_nonempty_model_reference() {
+        let estimator = LogisticRegression::new();
+        let session = offline_session();
+        for kind in [
+            None,
+            Some(proto::ml_command_result::ml_operator_info::Type::Name(
+                "operator".to_string(),
+            )),
+            Some(proto::ml_command_result::ml_operator_info::Type::ObjRef(
+                proto::ObjectRef::default(),
+            )),
+        ] {
+            let info = proto::ml_command_result::MlOperatorInfo {
+                r#type: kind,
+                ..Default::default()
+            };
+            assert!(estimator.model_from_info(info, &session).is_err());
+        }
+    }
+
+    #[test]
+    fn logistic_regression_rejects_a_different_session() {
+        let session = offline_session();
+        let mut model = fitted_logistic_regression(&session);
+        let other = session.new_session();
+        assert!(model.transform(&other.range(3).unwrap()).is_err());
+    }
+
+    #[test]
+    fn logistic_regression_model_reads_its_columns_from_its_params() {
+        let session = offline_session();
+        let model = fitted_logistic_regression(&session);
+        assert_eq!(
+            (
+                model.features_col(),
+                model.label_col(),
+                model.prediction_col()
+            ),
+            ("features", "label", "pred")
+        );
+        assert_eq!(model.operator().uid, "operator-uid");
     }
 }
