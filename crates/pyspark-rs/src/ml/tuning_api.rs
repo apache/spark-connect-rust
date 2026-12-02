@@ -13,7 +13,7 @@
 //!
 //! Their params are PySpark's Python values, in the orders of PySpark's `_paramMap` and
 //! `_defaultParamMap` ([`ParamValues`]), as their metadata writes them.
-use super::pipeline_api::{
+use super::pipeline::{
     extra_or_empty, load_metadata_dict, load_params_instance, metadata_str, writable,
 };
 use super::*;
@@ -1720,7 +1720,7 @@ fn save_impl<T: Validator>(
         .map(|(key, value)| Ok((key.to_string(), compact_json(value)?)))
         .collect::<PyResult<Vec<_>>>()?;
     let uid: String = instance.as_any().getattr("uid")?.extract()?;
-    let class = super::pipeline_api::metadata_class::<T>(instance.as_any(), T::METADATA_CLASS)?;
+    let class = super::pipeline::metadata_class::<T>(instance.as_any(), T::METADATA_CLASS)?;
     // Of strings.
     crate::interrupt::interruptible_without_parts(py, session, || {
         let version = session.version()?;
