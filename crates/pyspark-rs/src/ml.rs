@@ -33,7 +33,7 @@ pub(crate) mod object;
 pub(crate) mod params_api;
 
 // The typed models and summaries of each family, in the files of the areas that complete them.
-pub(crate) mod classification_api;
+pub(crate) mod classification;
 pub(crate) mod clustering_api;
 pub(crate) mod pipeline_api;
 pub(crate) mod regression_api;
@@ -960,7 +960,7 @@ native_pymethods! {
             args,
             kwargs,
         )?;
-        classification_api::check_threshold_consistency(args.py(), &this)?;
+        classification::check_threshold_consistency(args.py(), &this)?;
         Ok(this)
     }
 
@@ -980,7 +980,7 @@ native_pymethods! {
 
     /// `setParams` of PySpark's LogisticRegression: as its constructor, it sets the params that it
     /// is given (see [`set_params_of`]), then checks `threshold` and `thresholds`, whichever call
-    /// set them (see [`classification_api::check_threshold_consistency`]).
+    /// set them (see [`classification::check_threshold_consistency`]).
     #[pyo3(
         name = "setParams",
         signature = (*args, **kwargs),
@@ -998,7 +998,7 @@ native_pymethods! {
             args,
             kwargs,
         )?;
-        classification_api::check_threshold_consistency(slf.py(), &*slf.try_borrow()?)?;
+        classification::check_threshold_consistency(slf.py(), &*slf.try_borrow()?)?;
         Ok(slf)
     }
 
@@ -1155,17 +1155,17 @@ native_pymethods! {
         set_param(slf, "tol", Kind::Float, value)
     }
     /// `getThreshold()`, as PySpark's LogisticRegression (see
-    /// [`classification_api::threshold_of`]).
+    /// [`classification::threshold_of`]).
     #[pyo3(name = "getThreshold")]
     fn get_threshold(slf: &Bound<'_, Self>) -> PyResult<Py<PyAny>> {
-        classification_api::threshold_of(slf)
+        classification::threshold_of(slf)
     }
 
     /// `getThresholds()`, as PySpark's LogisticRegression (see
-    /// [`classification_api::thresholds_of`]).
+    /// [`classification::thresholds_of`]).
     #[pyo3(name = "getThresholds")]
     fn get_thresholds(slf: &Bound<'_, Self>) -> PyResult<Py<PyAny>> {
-        classification_api::thresholds_of(slf)
+        classification::thresholds_of(slf)
     }
 
     /// The Param attribute `threshold` of the class, as `params_only` of the macros makes it (the
@@ -1191,10 +1191,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<classification_api::PyLogisticRegressionModel>>> {
+    ) -> PyResult<Fitted<Py<classification::PyLogisticRegressionModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                classification_api::PyLogisticRegressionModel::fitted(
+                classification::PyLogisticRegressionModel::fitted(
                     py,
                     model,
                     df,
@@ -1447,10 +1447,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<classification_api::PyLinearSVCModel>>> {
+    ) -> PyResult<Fitted<Py<classification::PyLinearSVCModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                classification_api::PyLinearSVCModel::fitted(
+                classification::PyLinearSVCModel::fitted(
                     py,
                     model,
                     df,
@@ -1739,10 +1739,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<classification_api::PyFMClassificationModel>>> {
+    ) -> PyResult<Fitted<Py<classification::PyFMClassificationModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                classification_api::PyFMClassificationModel::fitted(
+                classification::PyFMClassificationModel::fitted(
                     py,
                     model,
                     df,
@@ -2009,10 +2009,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<classification_api::PyMultilayerPerceptronClassificationModel>>> {
+    ) -> PyResult<Fitted<Py<classification::PyMultilayerPerceptronClassificationModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                classification_api::PyMultilayerPerceptronClassificationModel::fitted(
+                classification::PyMultilayerPerceptronClassificationModel::fitted(
                     py,
                     model,
                     df,
@@ -2337,7 +2337,7 @@ native_pymethods! {
     /// The writer of the estimator, as `OneVsRest.write` over Spark Connect (`RemoteMLWriter`,
     /// which saves it as `OneVsRestWriter` does).
     fn write(slf: &Bound<'_, Self>) -> PyResult<Py<object::PyMLWriter>> {
-        object::PyMLWriter::new(object::WriteTarget::Python(classification_api::save_one_vs_rest))
+        object::PyMLWriter::new(object::WriteTarget::Python(classification::save_one_vs_rest))
             .object_of(slf.as_any())
     }
 
@@ -2351,7 +2351,7 @@ native_pymethods! {
     /// loads it as `OneVsRestReader` does).
     #[classmethod]
     fn read(cls: &Bound<'_, pyo3::types::PyType>) -> PyResult<Py<object::PyMLReader>> {
-        let reader = object::PyMLReader::python(classification_api::load_one_vs_rest);
+        let reader = object::PyMLReader::python(classification::load_one_vs_rest);
         reader.object_of(cls.as_any())
     }
 
@@ -2508,11 +2508,11 @@ fn fit_one_vs_rest(
         // The typed models of the classes, of their binary training sets, which the fits of
         // PySpark's classifier make in the pool, before the cache is released.
         *model.params_mut() = model_params;
-        let fit = classification_api::OneVsRestFit {
+        let fit = classification::OneVsRestFit {
             train: training,
             datasets,
         };
-        classification_api::PyOneVsRestModel::fitted(
+        classification::PyOneVsRestModel::fitted(
             py,
             Box::new(model),
             fit,
@@ -4250,10 +4250,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<classification_api::PyDecisionTreeClassificationModel>>> {
+    ) -> PyResult<Fitted<Py<classification::PyDecisionTreeClassificationModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                classification_api::PyDecisionTreeClassificationModel::fitted(
+                classification::PyDecisionTreeClassificationModel::fitted(
                     py,
                     model,
                     df,
@@ -4470,10 +4470,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<classification_api::PyNaiveBayesModel>>> {
+    ) -> PyResult<Fitted<Py<classification::PyNaiveBayesModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                classification_api::PyNaiveBayesModel::fitted(
+                classification::PyNaiveBayesModel::fitted(
                     py,
                     model,
                     df,
@@ -4852,10 +4852,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<classification_api::PyGBTClassificationModel>>> {
+    ) -> PyResult<Fitted<Py<classification::PyGBTClassificationModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                classification_api::PyGBTClassificationModel::fitted(
+                classification::PyGBTClassificationModel::fitted(
                     py,
                     model,
                     df,
@@ -5247,10 +5247,10 @@ native_pymethods! {
         slf: &Bound<'_, Self>,
         dataset: &Bound<'_, PyAny>,
         params: Option<&Bound<'_, PyAny>>,
-    ) -> PyResult<Fitted<Py<classification_api::PyRandomForestClassificationModel>>> {
+    ) -> PyResult<Fitted<Py<classification::PyRandomForestClassificationModel>>> {
         fit_with(slf, dataset, params, || {
             fit_native_model(slf, dataset, |py, model, df| {
-                classification_api::PyRandomForestClassificationModel::fitted(
+                classification::PyRandomForestClassificationModel::fitted(
                     py,
                     model,
                     df,

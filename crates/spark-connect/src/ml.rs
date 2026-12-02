@@ -118,9 +118,9 @@ mod stage_kinds;
 
 // The typed accessors, summaries and persistence of the models of each family, in the files of the
 // areas that complete them (see `object` for their server-side objects).
-mod classification_api;
+mod classification;
 #[allow(unused_imports)] // Until the area adds its first public item.
-pub use classification_api::*;
+pub use classification::*;
 mod regression_api;
 #[allow(unused_imports)] // Until the area adds its first public item.
 pub use regression_api::*;
@@ -3013,7 +3013,7 @@ impl OneVsRest {
             .as_ref()
             .ok_or_else(|| classifier_unset(&self.operator.uid))?;
         let supports_weight = classifier.supports_weight();
-        let num_classes = classification_api::python_int(&self.max_label(df)?)?.saturating_add(1);
+        let num_classes = classification::python_int(&self.max_label(df)?)?.saturating_add(1);
         let label = self.label_col();
         // `dataset.select(labelCol, None)` raises PySpark's TypeError of a column that is None.
         let features = self
@@ -3043,7 +3043,7 @@ impl OneVsRest {
         let training = df.select(columns);
         let enable = is_storage_level_none(&df.storage_level()?);
         validators::with_cached_at(&training, memory_and_disk(), enable, |cached| {
-            let threads = classification_api::class_threads(num_classes, self.parallelism_i64())?;
+            let threads = classification::class_threads(num_classes, self.parallelism_i64())?;
             let (model, _) = self.fit_classes(cached, num_classes as usize, threads, weight)?;
             Ok(model)
         })
