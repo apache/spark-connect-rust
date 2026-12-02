@@ -409,18 +409,6 @@ def test_standard_evaluator_subclass_dispatches_on_the_parameter_copy():
     assert result == ("r2", "input") and evaluator.getMetricName() == "mae"
 
 
-def test_unmigrated_train_validation_split_syncs_before_native_operations():
-    from pyspark.ml.connect.tuning import TrainValidationSplit
-
-    stage = TrainValidationSplit()
-    previous = _pyspark._ml_params(stage)
-    stage.setTrainRatio(0.65)
-    assert stage.getTrainRatio() == 0.65
-    assert _pyspark._ml_params(stage) == previous
-    stage.write()
-    _assert_native_params_match(stage)
-
-
 def test_direct_dictionary_mutations_still_sync_before_native_operations(estimator_cls):
     estimator = estimator_cls(maxIter=3)
     estimator._paramMap[estimator.maxIter] = 17
@@ -1257,3 +1245,42 @@ def test_standard_cross_validator_params_and_model_state():
         model.transform(None)
     model.bestModel = stage
     assert model.bestModel is stage
+
+
+def test_standard_train_validation_split_params_and_model_state():
+    from pyspark.ml import tuning
+    from pyspark.ml.connect import tuning as compat
+    from pyspark.ml.feature import Binarizer
+
+    assert tuning.TrainValidationSplit is compat.TrainValidationSplit
+    assert tuning.TrainValidationSplitModel is compat.TrainValidationSplitModel
+    validator = tuning.TrainValidationSplit(trainRatio=0.65)
+    validator._setDefault(trainRatio=0.7)
+    assert validator.setParallelism(2) is validator
+    _assert_native_params_match(validator)
+    validator.clear(validator.trainRatio)
+    assert validator.getTrainRatio() == 0.7
+    _assert_native_params_match(validator)
+
+    stage = Binarizer(inputCol="score", outputCol="bucket")
+    model = tuning.TrainValidationSplitModel(stage, [0.25], [stage])
+    assert vars(model)["bestModel"] is stage
+    copied = model.copy({stage.outputCol: "other"})
+    assert copied.uid != model.uid and copied.bestModel.uid == stage.uid
+    assert copied.bestModel.getOutputCol() == "other"
+    assert copied.subModels[0] is not stage and copied.subModels[0].getOutputCol() == "bucket"
+    assert copied.validationMetrics == [0.25]
+    assert copied.validationMetrics is not model.validationMetrics
+    del model.validationMetrics
+    restored = pickle.loads(pickle.dumps(model))
+    assert not hasattr(restored, "validationMetrics")
+    assert restored.bestModel.uid == stage.uid and restored.subModels[0] is restored.bestModel
+    del model.bestModel
+    with pytest.raises(AttributeError, match="bestModel"):
+        model.transform(None)
+    model.bestModel = copied.bestModel
+    assert model.bestModel.getOutputCol() == "other"
+    without_submodels = tuning.TrainValidationSplitModel(stage)
+    assert without_submodels.validationMetrics == [] and without_submodels.subModels is None
+    with pytest.raises(AssertionError):
+        without_submodels.copy()

@@ -10,7 +10,7 @@
   "pyspark.ml.connect.pipeline": "1b43ae0add8c16d2004e07d03694073763066eff719091b9982ce6f839789c9a",
   "pyspark.ml.connect.recommendation": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "pyspark.ml.connect.regression": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-  "pyspark.ml.connect.tuning": "8eb4f2f2bcee4c02ac446486229b76c90dba37ea98793388ff686e142cdf0cda",
+  "pyspark.ml.connect.tuning": "1b43ae0add8c16d2004e07d03694073763066eff719091b9982ce6f839789c9a",
   "pyspark.ml.stat": "a0a855bb79190896cb4de3bae95fd1a59d11756e3618b3a81184a4f60fd9cbe9",
   "pyspark.sql.avro.functions": "ca637d002e041b77e0ad17b70f0aa1b1ba605843d3d0da0000bc174a5e4b64b0",
   "pyspark.sql.connect.avro.functions": "ca637d002e041b77e0ad17b70f0aa1b1ba605843d3d0da0000bc174a5e4b64b0",
@@ -68,6 +68,6 @@
   "pyspark.sql.connect.tvf:TableValuedFunction": "Interface for invoking table-valued functions in Spark SQL.",
   "pyspark.sql.connect.session:SparkSession.getActiveSession": null,
   "pyspark.sql.connect.dataframe:DataFrame.isEmpty": null,
-  "pyspark.ml.connect.tuning:TrainValidationSplitModel": "Model from train validation split.\n\n.. versionadded:: 2.0.0"
+  "pyspark.ml.stat:Correlation": "Compute the correlation matrix for the input dataset of Vectors using the specified method.\nMethods currently supported: `pearson` (default), `spearman`.\n\n.. versionadded:: 2.2.0\n\nNotes\n-----\nFor Spearman, a rank correlation, we need to create an RDD[Double] for each column\nand sort it in order to retrieve the ranks and then join the columns back into an RDD[Vector],\nwhich is fairly costly. Cache the input Dataset before calling corr with `method = 'spearman'`\nto avoid recomputing the common lineage."
  }
 }

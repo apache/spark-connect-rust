@@ -1019,8 +1019,7 @@ pub(super) trait NativeInstance: PyClass + Sized {
     }
 
     /// The names of the instance attributes of PySpark's object that the native object holds, in
-    /// the order of PySpark's attributes, after its param maps: the objects that PySpark's
-    /// constructor of a OneVsRestModel or validator model takes (`models`, `bestModel`, ...).
+    /// the order of PySpark's attributes, after its param maps (e.g. OneVsRestModel's `models`).
     /// [`set_state`] restores them on the object allocated by `copyreg.__newobj__`.
     fn state_attributes(&self) -> &'static [&'static str] {
         &[]

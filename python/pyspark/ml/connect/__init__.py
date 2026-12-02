@@ -217,15 +217,6 @@ def _register_native_classes() -> None:
             # A class of Params that neither fits nor transforms (PrefixSpan).
             _Params.register(cls)
 
-    # Let MetaAlgorithmReadWrite recognize nested native validators.
-    from pyspark.ml import tuning as _tuning
-
-    for native, vendored in [
-        (_native.TrainValidationSplit, _tuning.TrainValidationSplit),
-        (_native.TrainValidationSplitModel, _tuning.TrainValidationSplitModel),
-    ]:
-        vendored.register(native)
-
 
 _register_native_classes()
 

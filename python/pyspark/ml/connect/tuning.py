@@ -1,11 +1,37 @@
-"""Tuning (pyspark.ml.connect.tuning): PySpark's validators of pyspark.ml.tuning, natively, and
-PySpark's ParamGridBuilder, whose param maps they take."""
+# SPDX-License-Identifier: Apache-2.0
+"""Compatibility imports for the standard PySpark tuning classes."""
 
-from pyspark._pyspark import (
+from pyspark.ml.tuning import (
+    CrossValidator,
+    CrossValidatorModel,
+    ParamGridBuilder,
     TrainValidationSplit,
     TrainValidationSplitModel,
 )
-from pyspark.ml.tuning import CrossValidator, CrossValidatorModel, ParamGridBuilder
+from pyspark.ml.tuning import (
+    CrossValidatorModelReader as CrossValidatorModelReader,
+)
+from pyspark.ml.tuning import (
+    CrossValidatorModelWriter as CrossValidatorModelWriter,
+)
+from pyspark.ml.tuning import (
+    CrossValidatorReader as CrossValidatorReader,
+)
+from pyspark.ml.tuning import (
+    CrossValidatorWriter as CrossValidatorWriter,
+)
+from pyspark.ml.tuning import (
+    TrainValidationSplitModelReader as TrainValidationSplitModelReader,
+)
+from pyspark.ml.tuning import (
+    TrainValidationSplitModelWriter as TrainValidationSplitModelWriter,
+)
+from pyspark.ml.tuning import (
+    TrainValidationSplitReader as TrainValidationSplitReader,
+)
+from pyspark.ml.tuning import (
+    TrainValidationSplitWriter as TrainValidationSplitWriter,
+)
 
 __all__ = [
     "ParamGridBuilder",
@@ -14,22 +40,3 @@ __all__ = [
     "TrainValidationSplit",
     "TrainValidationSplitModel",
 ]
-
-# The public classes of the native classes (see pyspark.ml._native_classes).
-from pyspark.ml._native_classes import publish as _publish  # noqa: E402
-
-_publish(globals(), "pyspark.ml.tuning")
-
-# PySpark's own readers and writers of the Python format of the module, which its `__all__` does
-# not name: over the param maps of the public classes, they save and load their objects too.
-import pyspark.ml.tuning as _pysparks  # noqa: E402
-
-CrossValidatorReader = _pysparks.CrossValidatorReader
-CrossValidatorWriter = _pysparks.CrossValidatorWriter
-CrossValidatorModelReader = _pysparks.CrossValidatorModelReader
-CrossValidatorModelWriter = _pysparks.CrossValidatorModelWriter
-TrainValidationSplitReader = _pysparks.TrainValidationSplitReader
-TrainValidationSplitWriter = _pysparks.TrainValidationSplitWriter
-TrainValidationSplitModelReader = _pysparks.TrainValidationSplitModelReader
-TrainValidationSplitModelWriter = _pysparks.TrainValidationSplitModelWriter
-del _pysparks

@@ -177,16 +177,9 @@ trait Validator: params_api::ParamsHolder + params_api::NativeInstance {
     fn values_mut(&mut self) -> &mut ParamValues;
 }
 
-/// The `ParamsHolder`, `NativeInstance` and `Validator` of a validator class `$ty` of the field
-/// `values`, the uid `uid`, and the fields `$field` that a duplicate shares.
+/// Implement the parameter map, UID and metadata shared by the tuning classes.
 macro_rules! validator {
-    ($ty:ty, $class:expr, [$($default:literal),*], [$($field:ident),*]) => {
-        validator!($ty, $class, [$($default),*], [$($field),*], []);
-    };
-    (
-        $ty:ty, $class:expr, [$($default:literal),*], [$($field:ident),*],
-        [$($attribute:literal),*]
-    ) => {
+    ($ty:ty, $class:expr, [$($default:literal),*]) => {
         impl params_api::ParamsHolder for $ty {
             fn set_value(&self, py: Python<'_>, name: &str) -> PyResult<Option<Py<PyAny>>> {
                 Ok(self.values.get(py, name))
@@ -223,17 +216,12 @@ macro_rules! validator {
         }
 
         impl params_api::NativeInstance for $ty {
-            fn state_attributes(&self) -> &'static [&'static str] {
-                &[$($attribute),*]
-            }
-
             fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
                 crate::ml::object::new_py(
                     py,
                     Self {
                         uid: self.uid.clone(),
                         values: self.values.clone_ref(py),
-                        $( $field: self.$field.clone_ref(py), )*
                     },
                 )
             }
@@ -248,28 +236,22 @@ macro_rules! validator {
         }
 
         impl $ty {
-            /// Visit the Python objects that the validator holds, of Python's garbage collector, as
-            /// PySpark's holds its param maps and its attributes: the values of its params (its
-            /// estimator, evaluator and param maps) and of `$field`.
+            /// Visit Python objects held in the native parameter maps.
             fn gc_traverse(&self, visit: &pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
                 if !self.values.gc_ready.get() {
                     return Ok(());
                 }
                 params_api::visit_values(&self.values.set, visit)?;
-                params_api::visit_values(&self.values.own_defaults, visit)?;
-                $( visit.call(&self.$field)?; )*
-                Ok(())
+                params_api::visit_values(&self.values.own_defaults, visit)
             }
 
-            /// Break a reference cycle that the garbage collector found unreachable: the validator
-            /// drops the values of its params and its attributes, for None.
+            /// Release the native parameter values in an unreachable cycle.
             fn gc_clear(&mut self) {
                 if !self.values.gc_ready.get() {
                     return;
                 }
                 self.values.set.clear();
                 self.values.own_defaults.clear();
-                $( self.$field = Python::attach(|py| py.None()); )*
             }
         }
 
@@ -308,8 +290,7 @@ validator!(
         "seed",
         "numFolds",
         "foldCol"
-    ],
-    []
+    ]
 );
 
 /// PySpark's `CrossValidatorModel`: the best model of a cross validation, the average and the
@@ -329,8 +310,7 @@ pub struct PyCrossValidatorModel {
 validator!(
     PyCrossValidatorModel,
     CROSS_VALIDATOR_MODEL_CLASS,
-    ["seed", "numFolds", "foldCol"],
-    []
+    ["seed", "numFolds", "foldCol"]
 );
 
 /// PySpark's `TrainValidationSplit`: the validation of an estimator over its param maps on one
@@ -348,8 +328,7 @@ pub struct PyTrainValidationSplit {
 validator!(
     PyTrainValidationSplit,
     TRAIN_VALIDATION_SPLIT_CLASS,
-    ["collectSubModels", "parallelism", "seed", "trainRatio"],
-    []
+    ["collectSubModels", "parallelism", "seed", "trainRatio"]
 );
 
 /// PySpark's `TrainValidationSplitModel`: the best model of a train validation split, the metric
@@ -357,26 +336,19 @@ validator!(
 /// instance.
 #[pyclass(
     subclass,
+    dict,
     name = "TrainValidationSplitModel",
     module = "pyspark.ml.connect.tuning"
 )]
 pub struct PyTrainValidationSplitModel {
     uid: String,
     values: ParamValues,
-    #[pyo3(get, set, name = "bestModel")]
-    best_model: Py<PyAny>,
-    #[pyo3(get, set, name = "validationMetrics")]
-    validation_metrics: Py<PyAny>,
-    #[pyo3(get, set, name = "subModels")]
-    sub_models: Py<PyAny>,
 }
 
 validator!(
     PyTrainValidationSplitModel,
     TRAIN_VALIDATION_SPLIT_MODEL_CLASS,
-    ["seed", "trainRatio"],
-    [best_model, validation_metrics, sub_models],
-    ["bestModel", "validationMetrics", "subModels"]
+    ["seed", "trainRatio"]
 );
 
 /// `value or []`, of which PySpark's models keep their metrics.
@@ -424,38 +396,35 @@ impl PyCrossValidatorModel {
 }
 
 impl PyTrainValidationSplitModel {
-    /// `TrainValidationSplitModel(bestModel, validationMetrics, subModels)`: of a new uid.
-    fn of(
-        py: Python<'_>,
+    fn set_results(
+        model: &Bound<'_, Self>,
         best_model: Py<PyAny>,
         validation_metrics: Option<&Bound<'_, PyAny>>,
         sub_models: Py<PyAny>,
-    ) -> PyResult<Self> {
-        Self::of_class(
-            py,
-            "TrainValidationSplitModel",
-            best_model,
-            validation_metrics,
-            sub_models,
-        )
+    ) -> PyResult<()> {
+        model.setattr("bestModel", best_model)?;
+        model.setattr(
+            "validationMetrics",
+            or_empty_list(model.py(), validation_metrics)?,
+        )?;
+        model.setattr("subModels", sub_models)
     }
 
-    /// The model of [`PyTrainValidationSplitModel::of`], of a uid of the class `class`, as
-    /// `Identifiable._randomUID` names the uid of the class of the object (a Python subclass's).
-    fn of_class(
-        py: Python<'_>,
-        class: &str,
+    fn of<'py>(
+        py: Python<'py>,
         best_model: Py<PyAny>,
-        validation_metrics: Option<&Bound<'_, PyAny>>,
+        validation_metrics: Option<&Bound<'py, PyAny>>,
         sub_models: Py<PyAny>,
-    ) -> PyResult<Self> {
-        Ok(Self {
-            uid: params_api::random_uid(py, class)?,
-            values: ParamValues::new(),
-            best_model,
-            validation_metrics: or_empty_list(py, validation_metrics)?,
-            sub_models,
-        })
+    ) -> PyResult<Bound<'py, Self>> {
+        let model = object::new_object(
+            py,
+            Self {
+                uid: params_api::random_uid(py, "TrainValidationSplitModel")?,
+                values: ParamValues::new(),
+            },
+        )?;
+        Self::set_results(&model, best_model, validation_metrics, sub_models)?;
+        Ok(model)
     }
 }
 
@@ -860,16 +829,16 @@ fn train_validation_split_fit(
     dataset: &Bound<'_, PyAny>,
 ) -> PyResult<Py<PyAny>> {
     let py = slf.py();
-    let est = slf.call_method0("getEstimator")?;
-    let epm = slf.call_method0("getEstimatorParamMaps")?;
+    let est = slf.call_method1("getOrDefault", (slf.getattr("estimator")?,))?;
+    let epm = slf.call_method1("getOrDefault", (slf.getattr("estimatorParamMaps")?,))?;
     let num_models = epm.len()?;
-    let eva = slf.call_method0("getEvaluator")?;
+    let eva = slf.call_method1("getOrDefault", (slf.getattr("evaluator")?,))?;
     let train_ratio: f64 = slf
-        .call_method1("getOrDefault", ("trainRatio",))?
+        .call_method1("getOrDefault", (slf.getattr("trainRatio")?,))?
         .extract()?;
     let seed = split_seed(slf)?;
     let df = split_dataframe(dataset)?;
-    let uid = slf.try_borrow()?.uid.clone();
+    let uid = slf.getattr("uid")?.extract::<String>()?;
     let (train, validation) = train_validation_split(&df, train_ratio, seed, &uid);
     let (train, validation) = (py_dataframe(py, train)?, py_dataframe(py, validation)?);
     let (metrics, sub_models) = with_cached(&train, &validation, |train, validation| {
@@ -913,7 +882,9 @@ fn train_validation_split_fit(
         Some(metrics.as_any()),
         sub_models,
     )?;
-    let model = crate::ml::object::new_object(py, model)?;
+    if slf.hasattr("_copyValues")? {
+        return Ok(slf.call_method1("_copyValues", (model,))?.unbind());
+    }
     copy_values(slf, &model, None)?;
     Ok(model.into_any().unbind())
 }
@@ -923,7 +894,6 @@ fn train_validation_split_fit(
 /// `_transform` of the models.
 fn transform_best<'py>(
     slf: &Bound<'py, PyAny>,
-    best_model: Py<PyAny>,
     dataset: &Bound<'py, PyAny>,
     params: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyAny>> {
@@ -932,8 +902,7 @@ fn transform_best<'py>(
         return copy.call_method1("transform", (dataset,));
     }
     check_params(params)?;
-    best_model
-        .bind(slf.py())
+    slf.getattr("bestModel")?
         .call_method1("transform", (dataset,))
 }
 
@@ -1192,8 +1161,7 @@ native_pymethods! {
         dataset: &Bound<'py, PyAny>,
         params: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let best_model = slf.getattr("bestModel")?.unbind();
-        transform_best(slf.as_any(), best_model, dataset, params)
+        transform_best(slf.as_any(), dataset, params)
     }
 
     /// A copy, as `CrossValidatorModel.copy`: of a new uid, of a copy of the best model of
@@ -1448,16 +1416,24 @@ native_pymethods! {
         bestModel: Option<Py<PyAny>>,
         validationMetrics: Option<&Bound<'_, PyAny>>,
         subModels: Option<Py<PyAny>>,
-    ) -> PyResult<Self> {
+    ) -> PyResult<Py<Self>> {
         let py = cls.py();
-        // Of no `bestModel`, of None (see `PyCrossValidatorModel::new`).
-        Self::of_class(
-            py,
-            &cls.name()?.to_string(),
-            bestModel.unwrap_or_else(|| py.None()),
-            validationMetrics,
-            subModels.unwrap_or_else(|| py.None()),
-        )
+        let uid = params_api::random_uid(py, &cls.name()?.to_string())?;
+        let model = crate::reduce::new_of_class(cls, Self { uid, values: ParamValues::new() })?;
+        // The published class runs PySpark's initializer; pickle only calls __new__.
+        let python_init = match object::public_class::<Self>(py) {
+            Some(public) => cls.is_subclass(&public)?,
+            None => false,
+        };
+        if !python_init {
+            Self::set_results(
+                &model,
+                bestModel.unwrap_or_else(|| py.None()),
+                validationMetrics,
+                subModels.unwrap_or_else(|| py.None()),
+            )?;
+        }
+        Ok(model.unbind())
     }
 
     /// The transform of `dataset` by the best model, as `TrainValidationSplitModel._transform`.
@@ -1467,8 +1443,7 @@ native_pymethods! {
         dataset: &Bound<'py, PyAny>,
         params: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, PyAny>> {
-        let best_model = slf.try_borrow()?.best_model.clone_ref(slf.py());
-        transform_best(slf.as_any(), best_model, dataset, params)
+        transform_best(slf.as_any(), dataset, params)
     }
 
     /// A copy, as `TrainValidationSplitModel.copy`: of a new uid, of a copy of the best model of
@@ -1478,27 +1453,19 @@ native_pymethods! {
     fn copy(slf: &Bound<'_, Self>, extra: Option<&Bound<'_, PyAny>>) -> PyResult<Py<Self>> {
         let py = slf.py();
         let extra = extra_or_empty(py, extra);
-        let (best_model, validation_metrics, sub_models) = {
-            let this = slf.try_borrow()?;
-            (
-                this.best_model.clone_ref(py),
-                this.validation_metrics.clone_ref(py),
-                this.sub_models.clone_ref(py),
-            )
-        };
-        let best_model = best_model.bind(py).call_method1("copy", (&extra,))?;
-        let validation_metrics = list_of(validation_metrics.bind(py))?;
-        if sub_models.is_none(py) {
+        let best_model = slf.getattr("bestModel")?.call_method1("copy", (&extra,))?;
+        let validation_metrics = list_of(&slf.getattr("validationMetrics")?)?;
+        let sub_models = slf.getattr("subModels")?;
+        if sub_models.is_none() {
             return Err(pyo3::exceptions::PyAssertionError::new_err(()));
         }
-        let sub_models = copied_models(sub_models.bind(py))?;
+        let sub_models = copied_models(&sub_models)?;
         let model = Self::of(
             py,
             best_model.unbind(),
             Some(&validation_metrics),
             sub_models.into_any().unbind(),
         )?;
-        let model = crate::ml::object::new_object(py, model)?;
         copy_values(slf, &model, Some(&extra))?;
         Ok(model.unbind())
     }
@@ -2198,7 +2165,6 @@ fn load_train_validation_split_model(
         Some(&validation_metrics),
         sub_models,
     )?;
-    let model = crate::ml::object::new_object(py, model)?;
     reset_uid(&model, &metadata.get_item("uid")?)?;
     set_shared(&model, &estimator, &param_maps, &evaluator)?;
     get_and_set_params(&model, &metadata, &["estimatorParamMaps"])?;

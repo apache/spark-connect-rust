@@ -211,19 +211,13 @@ def _materialize(obj):
     attributes.setdefault("_params", None)
 
 
-# The native getters of the objects that a model holds of its own (of no param), whose native
-# objects its native members read: an OneVsRestModel's models and a
-# validator model's best model and sub-models.
-_HELD = ("models", "bestModel", "subModels")
-
-
 def _sync(obj, synced=None):
     """Make the native object's params those of PySpark's param maps of `obj`, before a native
     member reads them (a fit's request sends them), and those of each object of native params that
     `obj` holds, whose native object the native members of `obj` read: of the values of its params
     (an OneVsRest's classifier, a Pipeline's stages, a validator's estimator and evaluator and the
-    values of its grids) and of its own objects (`_HELD`). `synced` has the ids of the objects
-    synced of this sync."""
+    values of its grids) and of the stages or models it holds as attributes. `synced` tracks
+    the objects already visited."""
     if synced is None:
         synced = set()
     if id(obj) in synced:
@@ -234,10 +228,10 @@ def _sync(obj, synced=None):
     held = []
     if isinstance(obj, _native.PipelineModel) and "stages" in vars(obj):
         held.append(vars(obj)["stages"])
-    if isinstance(obj, _native.CrossValidatorModel):
+    if isinstance(obj, (_native.CrossValidatorModel, _native.TrainValidationSplitModel)):
         held.extend(vars(obj)[name] for name in ("bestModel", "subModels") if name in vars(obj))
-    for name in _HELD:
-        getter = inspect.getattr_static(type(obj), name, None)
+    if isinstance(obj, _native.OneVsRestModel):
+        getter = inspect.getattr_static(type(obj), "models", None)
         if type(getter).__name__ == "getset_descriptor":
             held.append(getter.__get__(obj, type(obj)))
     for value in [*set_values.values(), *defaults.values(), *held]:
@@ -689,7 +683,9 @@ def _constructors(native, official, holder):
     )
     qualname = inner.__qualname__
     checker = _function(inner, "__init__", qualname, "pass", {})
-    if native in (_native.PipelineModel, _native.CrossValidatorModel):
+    if native in (
+        _native.PipelineModel, _native.CrossValidatorModel, _native.TrainValidationSplitModel,
+    ):
         # The upstream constructor owns the ordinary, writable model attributes. A pickle
         # allocates an empty instance and restores that attribute through __setstate__.
         def __new__(cls, *args, **kwargs):
