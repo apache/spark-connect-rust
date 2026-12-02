@@ -56,11 +56,19 @@ def native_operations_only(monkeypatch):
     def python_ml_request(*args, **kwargs):
         pytest.fail("Standard ML stage used a Python ML request builder")
 
+    execute_command = SparkConnectClient.execute_command
+
+    def guard_command(client, command, *args, **kwargs):
+        # Custom Python stages can save their metadata with a SQL DataFrameWriter.
+        if command.HasField("ml_command"):
+            python_ml_request()
+        return execute_command(client, command, *args, **kwargs)
+
     with monkeypatch.context() as guard:
         guard.setattr(serialize, "serialize_ml_params", python_ml_request)
         guard.setattr(proto.TransformerRelation, "plan", python_ml_request)
         guard.setattr(proto.AttributeRelation, "plan", python_ml_request)
-        guard.setattr(SparkConnectClient, "execute_command", python_ml_request)
+        guard.setattr(SparkConnectClient, "execute_command", guard_command)
         yield guard
 
 
@@ -185,6 +193,34 @@ def test_python_fit_override_can_delegate_to_rust(frame, native_operations_only,
         sys.modules[estimator_cls.__module__], estimator_cls.__name__ + "Model",
     )
     assert calls == [2] and estimator.getMaxIter() == 20
+
+
+def test_standard_pipeline_persists_nested_native_and_python_stages(session, tmp_path, native_operations_only):
+    from pyspark.ml import Pipeline, PipelineModel
+    from pyspark.ml.feature import Binarizer
+    from pyspark.testing.mlutils import DummyLogisticRegression, DummyLogisticRegressionModel
+
+    inner = Pipeline(stages=[DummyLogisticRegression(rawPredictionCol="")])
+    last = Binarizer(inputCol="prediction", outputCol="flag", threshold=0.5)
+    estimator = Pipeline(stages=[inner, last])
+    frame = session.range(2)
+
+    path = str(tmp_path / "estimator")
+    estimator.save(path)
+    loaded = Pipeline.load(path)
+    nested, tail = loaded.getStages()
+    assert loaded.uid == estimator.uid and nested.uid == inner.uid and tail.uid == last.uid
+    assert type(nested) is Pipeline and type(nested.getStages()[0]) is DummyLogisticRegression
+    model = loaded.fit(frame)
+    model_path = str(tmp_path / "model")
+    model.save(model_path)
+    restored = PipelineModel.load(model_path)
+    assert type(restored) is PipelineModel and restored.uid == model.uid
+    nested_model, tail = restored.stages
+    assert type(nested_model) is PipelineModel and nested_model.uid == model.stages[0].uid
+    assert type(nested_model.stages[0]) is DummyLogisticRegressionModel
+    assert type(tail) is Binarizer and tail.uid == last.uid
+    assert [row.flag for row in restored.transform(frame).select("flag").collect()] == [1.0, 1.0]
 
 
 def test_standard_pipeline_and_tuning_use_native_estimator(session, tmp_path, estimator_cls):

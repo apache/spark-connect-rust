@@ -4873,13 +4873,76 @@ def test_python_dataframe_subclass_with_official_identity_pipeline():
         Pipeline().fit(dataset)
 
 
+def test_standard_pipeline_calls_the_native_stage_loops(monkeypatch):
+    from pyspark import _pyspark
+    from pyspark.ml import Pipeline, PipelineModel, pipeline
+    from pyspark.ml._native_classes import _NativeMember
+    from pyspark.ml.connect import pipeline as compat
+    from pyspark.testing.mlutils import MockDataset, MockEstimator, MockTransformer
+
+    assert Pipeline is pipeline.Pipeline is compat.Pipeline
+    assert PipelineModel is pipeline.PipelineModel is compat.PipelineModel
+    native_calls = []
+    call = _NativeMember.__call__
+
+    def record(member, *args, **kwargs):
+        if member.native in (_pyspark.Pipeline, _pyspark.PipelineModel):
+            native_calls.append((member.native, member.name))
+        return call(member, *args, **kwargs)
+
+    monkeypatch.setattr(_NativeMember, "__call__", record)
+    stages = [MockEstimator(), MockTransformer()]
+    estimator = Pipeline().setStages(stages)
+    assert _pyspark._ml_params(estimator)[0]["stages"] is stages
+    dataset = MockDataset()
+    model = estimator.fit(dataset)
+    assert type(model) is PipelineModel and _pyspark._ml_uid(model) == model.uid
+    assert model.stages[-1] is stages[-1] and dataset.index == 0
+    assert model.transform(dataset) is dataset and dataset.index == 2
+    assert (_pyspark.Pipeline, "fit") in native_calls
+    assert (_pyspark.PipelineModel, "transform") in native_calls
+    estimator.clear(estimator.stages)
+    assert "stages" not in _pyspark._ml_params(estimator)[0]
+
+
+def test_pipeline_model_reads_its_python_stages_attribute():
+    import pickle
+
+    from pyspark.ml import PipelineModel
+    from pyspark.testing.mlutils import MockDataset, MockTransformer
+
+    class ReversedModel(PipelineModel):
+        @property
+        def stages(self):
+            return self._stages[::-1]
+
+        @stages.setter
+        def stages(self, value):
+            self._stages = value
+
+    first, last = MockTransformer(), MockTransformer()
+    dataset = MockDataset()
+    model = ReversedModel([first, last])
+    model.transform(dataset)
+    assert [last.dataset_index, first.dataset_index] == [0, 1]
+    model = PipelineModel([first])
+    model.stages = [last]
+    copied = model.copy()
+    assert copied.uid != model.uid and copied.stages[0].uid == last.uid
+    assert copied.stages[0] is not last
+    del model.stages
+    assert not hasattr(pickle.loads(pickle.dumps(model)), "stages")
+    with pytest.raises(AttributeError, match="stages"):
+        model.transform(dataset)
+    model.stages = []
+    assert model.transform(dataset) is dataset and dataset.index == 2
+
+
 def test_the_native_pipeline_iterates_its_stages_as_pysparks_fit():
-    # PySpark's `Pipeline._fit` (pipeline.py:120-142) iterates the stages three times: to check
-    # their types, to find the last estimator, and to fit them. So stages of an iterator, such as
-    # a generator, which the first iteration consumes, fit a PipelineModel of no stages, as those
-    # of PySpark's own Pipeline (vendored, `pyspark.ml.Pipeline`) do, and a list fits each stage.
-    from pyspark.ml import Pipeline as PySparksPipeline
-    from pyspark.ml.connect import Pipeline, Tokenizer
+    # The first of PySpark's three passes consumes a one-shot iterator.
+    from pyspark.ml import Pipeline
+    from pyspark.ml._upstream.pipeline import Pipeline as PySparksPipeline
+    from pyspark.ml.feature import Tokenizer
     from pyspark.testing.mlutils import MockDataset
 
     dataset = MockDataset()

@@ -1,19 +1,24 @@
-"""Pipeline (pyspark.ml.connect.pipeline)."""
+# SPDX-License-Identifier: Apache-2.0
+"""Compatibility imports for the standard PySpark pipeline classes."""
 
-from pyspark._pyspark import Pipeline, PipelineModel  # noqa: F401
-
-# The public classes of the native classes (see pyspark.ml._native_classes).
-from pyspark.ml._native_classes import publish as _publish  # noqa: E402
-
-_publish(globals(), "pyspark.ml.pipeline")
-
-# PySpark's own readers and writers of the Python format of the module, which its `__all__` does
-# not name: over the param maps of the public classes, they save and load their objects too.
-import pyspark.ml.pipeline as _pysparks  # noqa: E402
-
-PipelineReader = _pysparks.PipelineReader
-PipelineWriter = _pysparks.PipelineWriter
-PipelineModelReader = _pysparks.PipelineModelReader
-PipelineModelWriter = _pysparks.PipelineModelWriter
-PipelineSharedReadWrite = _pysparks.PipelineSharedReadWrite
-del _pysparks
+from pyspark.ml.pipeline import (
+    Pipeline as Pipeline,
+)
+from pyspark.ml.pipeline import (
+    PipelineModel as PipelineModel,
+)
+from pyspark.ml.pipeline import (
+    PipelineModelReader as PipelineModelReader,
+)
+from pyspark.ml.pipeline import (
+    PipelineModelWriter as PipelineModelWriter,
+)
+from pyspark.ml.pipeline import (
+    PipelineReader as PipelineReader,
+)
+from pyspark.ml.pipeline import (
+    PipelineSharedReadWrite as PipelineSharedReadWrite,
+)
+from pyspark.ml.pipeline import (
+    PipelineWriter as PipelineWriter,
+)

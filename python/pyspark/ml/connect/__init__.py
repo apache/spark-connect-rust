@@ -217,15 +217,10 @@ def _register_native_classes() -> None:
             # A class of Params that neither fits nor transforms (PrefixSpan).
             _Params.register(cls)
 
-    # The meta-algorithms are PySpark's classes of them too, so that `MetaAlgorithmReadWrite`
-    # reads the nested stages of a native Pipeline (`getUidMap` of a validator's estimator) and
-    # refuses a nested validator, as of PySpark's.
-    from pyspark.ml import pipeline as _pipeline
+    # Let MetaAlgorithmReadWrite recognize nested native validators.
     from pyspark.ml import tuning as _tuning
 
     for native, vendored in [
-        (_native.Pipeline, _pipeline.Pipeline),
-        (_native.PipelineModel, _pipeline.PipelineModel),
         (_native.CrossValidator, _tuning.CrossValidator),
         (_native.CrossValidatorModel, _tuning.CrossValidatorModel),
         (_native.TrainValidationSplit, _tuning.TrainValidationSplit),

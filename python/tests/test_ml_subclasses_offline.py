@@ -798,9 +798,8 @@ def test_dir_of_the_objects_of_the_native_classes_is_pysparks_and_the_native_mem
     if native_module() is None:
         pytest.skip("of this client's native classes")
 
-    import pyspark.ml.pipeline as pipeline
     import pyspark.ml.tuning as tuning
-    from pyspark.ml._upstream import classification, feature
+    from pyspark.ml._upstream import classification, feature, pipeline
 
     of_params = {"__setstate__"}
     cases = [
@@ -878,7 +877,6 @@ def test_the_class_and_static_methods_are_pysparks_functions():
     # arguments and does nothing over Spark Connect.
     import inspect
 
-    import pyspark.ml.pipeline as pipeline_reference
 
     LR = _cls("classification", "LogisticRegression")
     Pipeline = _cls("pipeline", "Pipeline")
@@ -893,7 +891,7 @@ def test_the_class_and_static_methods_are_pysparks_functions():
 
     for public, pysparks, name, qualname in [
         (LR, classification_reference.LogisticRegression, "read", "JavaMLReadable.read"),
-        (Pipeline, pipeline_reference.Pipeline, "read", "Pipeline.read"),
+        (Pipeline, Pipeline.__bases__[-1] if native_module() else Pipeline, "read", "Pipeline.read"),
         (Indexer, indexer_reference, "from_labels", "StringIndexerModel.from_labels"),
         (
             Indexer,

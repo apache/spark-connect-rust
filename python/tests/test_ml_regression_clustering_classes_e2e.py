@@ -4,7 +4,7 @@ live Connect server. Every object that this client makes in Rust, of a fit (of a
 fit of a list of param maps, fitMultiple, a load (of its class and of read()), a copy (of extra
 params too), a summary, an evaluation, DistributedLDAModel.toLocal and the trees of an ensemble, is
 of the public class of pyspark.ml.connect, as PySpark's is of its class. The
-vendored pyspark.ml.Pipeline, CrossValidator and TrainValidationSplit fit, save and load the
+standard pyspark.ml.Pipeline, CrossValidator and TrainValidationSplit fit, save and load the
 native stages. Official PySpark runs the tests too, as the reference, of its classes
 (`_native_classes.native_class`).
 """
@@ -206,7 +206,7 @@ def test_power_iteration_clustering_loads_as_its_public_class(session, scratch):
     assert type(pic.copy(_extra(pic))) is pic_class
 
 
-def test_the_vendored_pipeline_fits_saves_and_loads_native_stages(session, frames, scratch):
+def test_the_standard_pipeline_fits_saves_and_loads_native_stages(session, frames, scratch):
     from pyspark.ml import Pipeline, PipelineModel
 
     regression = cls(REGRESSION, "LinearRegression")(**KWARGS["LinearRegression"])
@@ -220,9 +220,6 @@ def test_the_vendored_pipeline_fits_saves_and_loads_native_stages(session, frame
     assert {"prediction", "cluster"} <= set(model.transform(df).columns)
     model.write().overwrite().save(scratch + "/pipeline")
     loaded = PipelineModel.load(scratch + "/pipeline")
-    # The vendored loader makes each stage of PySpark's class of the stage's JVM class
-    # (DefaultParamsReader), as official PySpark's does: of pyspark.ml.<module>, which the public
-    # class of the native stage subclasses.
     assert [type(stage) for stage in loaded.stages] == [
         official("pyspark.ml.regression", "LinearRegressionModel"),
         official("pyspark.ml.clustering", "KMeansModel"),
@@ -257,7 +254,7 @@ def test_the_vendored_validators_fit_save_and_load_a_native_estimator(
     assert type(model.bestModel) is model_class
     model.write().overwrite().save(scratch + "/validator")
     loaded = getattr(tuning, validator + "Model").load(scratch + "/validator")
-    # Of PySpark's class of its JVM class, as the vendored loader makes it (see the Pipeline's).
+    # Of PySpark's class of its JVM class, as the vendored loader makes it.
     assert type(loaded.bestModel) is official("pyspark.ml.regression", "LinearRegressionModel")
     assert loaded.bestModel.uid == model.bestModel.uid
     assert "prediction" in loaded.transform(frames["rows"]).columns

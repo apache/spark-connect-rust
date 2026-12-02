@@ -2070,19 +2070,17 @@ else the multinomial one.
 
 ## Native Pipeline and PipelineModel
 
-`pyspark.ml.connect.Pipeline` and `pyspark.ml.connect.PipelineModel` are PySpark's `Pipeline` and
-`PipelineModel` of `pyspark.ml.pipeline`, natively and in full, as PySpark 4.3.0 has them over
-Spark Connect:
+`from pyspark.ml import Pipeline, PipelineModel` uses the native Python bindings. The same
+classes are available from `pyspark.ml.pipeline` and the compatibility import paths.
 
-- **Stages:** the stages are any estimators and transformers: the native classes,
-  `pyspark.ml`'s, or the user's.
-- **Fit:** `fit` is `Pipeline._fit`. Up to the last estimator, a transformer transforms and an
-  estimator fits, and its model transforms for the stages after it. The stages after the last
-  estimator are kept as they are, in a `PipelineModel` of a new uid. As `Pipeline._fit`, it
-  iterates the stages three times (to check their types, to find the last estimator, and to fit
-  them), so stages of an iterator, such as a generator, which the first iteration consumes, fit a
-  `PipelineModel` of no stages, as PySpark's.
-- **Transform:** `PipelineModel.transform` transforms by each stage in order.
+- **Stages.** `Pipeline.setStages` updates the Python parameter map and native state.
+  A stage can be a built-in or user-defined Python estimator or transformer.
+- **Fit.** The Rust binding calls each stage's Python `fit` or `transform` in order. It stops
+  transforming the training dataset at the last estimator. Later transformers pass directly
+  into the fitted model. As in PySpark 4.3.0, stage validation consumes one-shot iterators,
+  so a pipeline constructed with a generator fits a model with no stages.
+- **Transform.** The binding reads `PipelineModel.stages` and calls each stage's `transform`
+  in order. Reassigning the list or overriding it in a Python subclass affects subsequent calls.
 - **Copy:** `Pipeline.copy` keeps the uid and copies each stage with the extra params, while
   `PipelineModel.copy` is of a new uid.
 - **Persistence:** `write`, `save`, `read` and `load` are of PySpark's Python format:
@@ -2100,16 +2098,9 @@ Spark Connect:
   loads as the native class of `pyspark.ml.connect` of its name where one loads, else as PySpark's
   class. An overwrite deletes the path by the ML helper first, as `RemoteMLWriter` does.
 
-The vendored `pyspark.ml.Pipeline` and the validators of `pyspark.ml.tuning` fit, transform and
-save native stages, which are `MLWritable` (see "PySpark's types and class Params"). A fitted model
-is a stage of `PipelineStage::model`, which a save writes by the model's server-side object: a
-`PipelineStage::transformer` of a model fails at the save, as a transformer holds no such object.
-Their loads
-(`pyspark.ml.PipelineModel.load`, `pyspark.ml.tuning.CrossValidatorModel.load`) give PySpark's
-classes of `pyspark.ml`, as they give of PySpark's own stages: `DefaultParamsReader` resolves each
-stage of its JVM class. The loads of `pyspark.ml.connect` give the native classes. The native
-meta-algorithms take an object of a native class as writable, and any other object only if it is
-an `MLWritable`, as PySpark does.
+The standard validators in `pyspark.ml.tuning` use PySpark's Python orchestration and can
+fit and persist these pipelines. In the Rust API, use `PipelineStage::model` for a fitted
+model so that saving the stage writes its server-side model reference.
 
 ## Native validators
 
@@ -2139,8 +2130,7 @@ class.
   `subModels`, which are attributes of PySpark's instance, are native properties, assignable as
   PySpark's attributes: `vars()` lacks them, and `del` of one raises `AttributeError: property has
   no deleter`, where PySpark's deletes the attribute (and its next read raises the `AttributeError`
-  of a missing attribute). So are PipelineModel's `stages` and OneVsRestModel's `models`, which the
-  native members read. `transform` transforms by the best model. `copy` copies the best model and
+  of a missing attribute). OneVsRestModel's `models` has the same behavior. `transform` transforms by the best model. `copy` copies the best model and
   the sub-models, and a model of no sub-models fails as PySpark's `assert` does.
 - **Copy:** `CrossValidator.copy` and `TrainValidationSplit.copy` keep the uid and copy the
   estimator and the evaluator with the extra params. The param maps stay the same.
