@@ -1099,20 +1099,7 @@ from pyspark import _pyspark
 from pyspark.ml import feature
 from pyspark.ml import connect
 assert pickle.loads(pickle.dumps(feature.invoke_helper_attr)) is feature.invoke_helper_attr
-for name in ("Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjectionLSHModel",
-             "Bucketizer", "ChiSqSelector", "ChiSqSelectorModel",
-             "CountVectorizer", "CountVectorizerModel", "DCT",
-             "ElementwiseProduct", "FeatureHasher", "HashingTF", "IDF", "IDFModel",
-             "Imputer", "ImputerModel", "IndexToString", "Interaction",
-             "MaxAbsScaler", "MaxAbsScalerModel", "MinHashLSH", "MinHashLSHModel",
-             "MinMaxScaler", "MinMaxScalerModel",
-             "NGram", "Normalizer", "OneHotEncoder", "OneHotEncoderModel", "PCA", "PCAModel", "PolynomialExpansion",
-             "QuantileDiscretizer", "RegexTokenizer", "RFormula", "RFormulaModel",
-             "RobustScaler", "RobustScalerModel", "SQLTransformer", "StandardScaler", "StandardScalerModel",
-             "StopWordsRemover", "StringIndexer", "StringIndexerModel", "TargetEncoder", "TargetEncoderModel", "Tokenizer",
-             "UnivariateFeatureSelector", "UnivariateFeatureSelectorModel",
-             "VarianceThresholdSelector", "VarianceThresholdSelectorModel",
-             "VectorAssembler", "VectorIndexer", "VectorIndexerModel", "VectorSizeHint", "VectorSlicer"):
+for name in _pyspark._ml_feature_names:
     cls = getattr(feature, name)
     assert cls is getattr(connect, name) is getattr(connect.feature, name)
     assert cls.__module__ == "pyspark.ml.feature"
@@ -1157,6 +1144,7 @@ for name in ("Binarizer", "BucketedRandomProjectionLSH", "BucketedRandomProjecti
     ("VectorAssembler", "inputCols", ["a"], ["b", "c"]),
     ("VectorSizeHint", "size", 2, 3),
     ("VectorSlicer", "indices", [1], [2, 0]),
+    ("Word2Vec", "seed", (1 << 40) + 1, -19),
 ])
 def test_standard_feature_eager_params_and_copy(name, param, first, second):
     from pyspark.ml import feature
@@ -1224,6 +1212,7 @@ def test_vector_transformer_dispatches_to_subclass_on_parameter_copy():
     "MaxAbsScalerModel", "MinHashLSHModel", "MinMaxScalerModel",
     "OneHotEncoderModel", "PCAModel", "RobustScalerModel", "StandardScalerModel", "StringIndexerModel",
     "TargetEncoderModel", "UnivariateFeatureSelectorModel", "VarianceThresholdSelectorModel", "VectorIndexerModel",
+    "Word2VecModel",
 ])
 def test_feature_model_parameters_sync_without_fitting(name):
     from pyspark.ml import feature
