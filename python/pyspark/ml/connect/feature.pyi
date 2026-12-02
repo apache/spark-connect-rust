@@ -129,6 +129,7 @@ from pyspark.ml.feature import RFormula as RFormula
 from pyspark.ml.feature import RFormulaModel as RFormulaModel
 from pyspark.ml.feature import RobustScaler as RobustScaler
 from pyspark.ml.feature import RobustScalerModel as RobustScalerModel
+from pyspark.ml.feature import SQLTransformer as SQLTransformer
 from pyspark.ml.feature import StandardScaler as StandardScaler
 from pyspark.ml.feature import StandardScalerModel as StandardScalerModel
 from pyspark.ml.feature import StopWordsRemover as StopWordsRemover
@@ -146,28 +147,6 @@ from pyspark.ml.feature import VectorIndexer as VectorIndexer
 from pyspark.ml.feature import VectorIndexerModel as VectorIndexerModel
 from pyspark.ml.feature import VectorSizeHint as VectorSizeHint
 from pyspark.ml.feature import VectorSlicer as VectorSlicer
-class SQLTransformer(_pysparks.SQLTransformer):
-    """Implements the transforms which are defined by SQL statement.
-    Currently we only support SQL syntax like `SELECT ... FROM __THIS__`
-    where `__THIS__` represents the underlying table of the input dataset.
-
-    .. versionadded:: 1.6.0
-
-    Examples
-    --------
-    >>> df = spark.createDataFrame([(0, 1.0, 3.0), (2, 2.0, 5.0)], ["id", "v1", "v2"])
-    >>> sqlTrans = SQLTransformer(
-    ...     statement="SELECT *, (v1 + v2) AS v3, (v1 * v2) AS v4 FROM __THIS__")
-    >>> sqlTrans.transform(df).head()
-    Row(id=0, v1=1.0, v2=3.0, v3=4.0, v4=3.0)
-    >>> sqlTransformerPath = temp_path + "/sql-transformer"
-    >>> sqlTrans.save(sqlTransformerPath)
-    >>> loadedSqlTrans = SQLTransformer.load(sqlTransformerPath)
-    >>> loadedSqlTrans.getStatement() == sqlTrans.getStatement()
-    True
-    >>> loadedSqlTrans.transform(df).take(1) == sqlTrans.transform(df).take(1)
-    True
-    """
 class Word2Vec(_pysparks.Word2Vec):
     """Word2Vec trains a model of `Map(String, Vector)`, i.e. transforms a word into a code for further
     natural language processing or machine learning process.

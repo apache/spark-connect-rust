@@ -2006,6 +2006,26 @@ def test_standard_text_stages_transform_and_persist_in_rust(session, tmp_path, n
     assert grams.getN() == 2 and grams.getOutputCol() == "pairs"
 
 
+def test_standard_sql_transformer_statement_override_and_persistence(session, tmp_path, native_operations_only):
+    from pyspark.ml.feature import SQLTransformer
+
+    frame = session.createDataFrame([
+        ("a", 2), ("a", None), ("b", 4),
+    ], "category string, `item value` int")
+    statement = "SELECT category, SUM(COALESCE(`item value`, 1)) AS total FROM __THIS__ GROUP BY category"
+    stage = SQLTransformer(statement=statement)
+    path = str(tmp_path / "sql")
+    stage.save(path)
+    loaded = SQLTransformer.load(path)
+    assert type(loaded) is SQLTransformer and loaded.uid == stage.uid
+
+    filtered = loaded.transform(frame, {loaded.statement: "SELECT category FROM __THIS__ WHERE `item value` IS NULL"})
+    assert [row.category for row in filtered.collect()] == ["a"]
+    assert loaded.getStatement() == statement
+    grouped = loaded.transform(frame).orderBy("category")
+    assert [(row.category, row.total) for row in grouped.collect()] == [("a", 3), ("b", 4)]
+
+
 def test_standard_term_features_fit_transform_and_persist(session, tmp_path, native_operations_only):
     from math import log
 
