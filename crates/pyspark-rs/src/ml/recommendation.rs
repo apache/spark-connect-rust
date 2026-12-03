@@ -28,7 +28,7 @@ const ALS_PARAMS: &[(&str, Kind)] = &[
 pub struct PyALS {
     inner: ALS,
     unsendable: Vec<&'static str>,
-    own_defaults: params_api::OwnDefaults,
+    own_defaults: params::OwnDefaults,
     gc_ready: crate::gc::GcReady,
 }
 native!(PyALS => ALS { defaults: own_defaults });
@@ -88,7 +88,7 @@ native_pymethods! {
         if !self.gc_ready.get() {
             return Ok(());
         }
-        params_api::visit_values(&self.own_defaults, &visit)
+        params::visit_values(&self.own_defaults, &visit)
     }
 
     fn __clear__(&mut self) {
@@ -269,19 +269,19 @@ native_pymethods! {
         slf: &Bound<'py, Self>,
         dataset: &Bound<'py, PyAny>,
         paramMaps: &Bound<'py, PyAny>,
-    ) -> PyResult<Py<params_api::PyFitMultipleIterator>> {
-        params_api::fit_multiple(slf.as_any(), dataset, paramMaps)
+    ) -> PyResult<Py<base::PyFitMultipleIterator>> {
+        base::fit_multiple(slf.as_any(), dataset, paramMaps)
     }
 }
 
-impl params_api::NativeInstance for PyALS {
+impl params::NativeInstance for PyALS {
     fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
         crate::ml::object::new_py(
             py,
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
-                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                own_defaults: params::clone_own_defaults(py, &self.own_defaults),
                 gc_ready: crate::gc::GcReady::new(),
             },
         )

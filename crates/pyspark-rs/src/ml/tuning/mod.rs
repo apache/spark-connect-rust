@@ -13,7 +13,7 @@
 //!
 //! Their params are PySpark's Python values, in the orders of PySpark's `_paramMap` and
 //! `_defaultParamMap` ([`ParamValues`]), as their metadata writes them.
-use super::params_api::extra_or_empty;
+use super::params::extra_or_empty;
 use super::persistence::{
     load_metadata_dict, load_params_instance, metadata_class, metadata_str, writable,
 };
@@ -41,7 +41,7 @@ const NO_SUB_MODELS: &str =
 /// of `params`, which is of the names).
 struct ParamValues {
     set: Vec<(&'static str, Py<PyAny>)>,
-    own_defaults: params_api::OwnDefaults,
+    own_defaults: params::OwnDefaults,
     sorted_defaults: bool,
     /// Whether the value of the validator is written, which its `__traverse__` checks first (see
     /// `crate::gc::GcReady`).
@@ -90,7 +90,7 @@ impl ParamValues {
                 .iter()
                 .map(|(name, value)| (*name, value.clone_ref(py)))
                 .collect(),
-            own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+            own_defaults: params::clone_own_defaults(py, &self.own_defaults),
             sorted_defaults: self.sorted_defaults,
             gc_ready: crate::gc::GcReady::new(),
         }
@@ -140,7 +140,7 @@ fn converted_to_py(py: Python<'_>, value: Converted) -> PyResult<Py<PyAny>> {
 
 /// What the code of the four classes shares: their params, and the order in which the
 /// constructor of each sets its defaults.
-trait Validator: params_api::ParamsHolder + params_api::NativeInstance {
+trait Validator: params::ParamsHolder + params::NativeInstance {
     /// The names of the defaults, in the order in which the constructor sets them (the MRO of
     /// PySpark's class: `HasCollectSubModels`, `HasParallelism`, `HasSeed`, then the class's).
     const DEFAULTS: &'static [&'static str];
@@ -153,7 +153,7 @@ trait Validator: params_api::ParamsHolder + params_api::NativeInstance {
 /// Implement the parameter map, UID and metadata shared by the tuning classes.
 macro_rules! validator {
     ($ty:ty, $class:expr, [$($default:literal),*]) => {
-        impl params_api::ParamsHolder for $ty {
+        impl params::ParamsHolder for $ty {
             fn set_value(&self, py: Python<'_>, name: &str) -> PyResult<Option<Py<PyAny>>> {
                 Ok(self.values.get(py, name))
             }
@@ -165,11 +165,11 @@ macro_rules! validator {
             }
 
             fn own_default(&self, py: Python<'_>, name: &str) -> Option<Py<PyAny>> {
-                params_api::own_default_of(py, &self.values.own_defaults, name)
+                params::own_default_of(py, &self.values.own_defaults, name)
             }
 
             fn put_own_default(&mut self, name: &'static str, value: Py<PyAny>) -> bool {
-                params_api::put_own_default_in(&mut self.values.own_defaults, name, value);
+                params::put_own_default_in(&mut self.values.own_defaults, name, value);
                 true
             }
 
@@ -188,7 +188,7 @@ macro_rules! validator {
             }
         }
 
-        impl params_api::NativeInstance for $ty {
+        impl params::NativeInstance for $ty {
             fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
                 crate::ml::object::new_py(
                     py,
@@ -214,8 +214,8 @@ macro_rules! validator {
                 if !self.values.gc_ready.get() {
                     return Ok(());
                 }
-                params_api::visit_values(&self.values.set, visit)?;
-                params_api::visit_values(&self.values.own_defaults, visit)
+                params::visit_values(&self.values.set, visit)?;
+                params::visit_values(&self.values.own_defaults, visit)
             }
 
             /// Release the native parameter values in an unreachable cycle.
@@ -265,7 +265,7 @@ fn of_init_params<'py>(
     args: &Bound<'py, PyTuple>,
     kwargs: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<(String, ParamValues)> {
-    let uid = params_api::random_uid(py, class)?;
+    let uid = params::random_uid(py, class)?;
     let mut values = ParamValues::new();
     for (name, kind, value) in bind_params("__init__", class, &[], params, args, kwargs)? {
         values.put(name, converted_to_py(py, convert(name, kind, &value)?)?);
@@ -282,7 +282,7 @@ fn set_params_of<'py, T: Validator>(
     kwargs: Option<&Bound<'py, PyDict>>,
 ) -> PyResult<Bound<'py, T>> {
     for (name, _, value) in bind_params("setParams", class, &[], params, args, kwargs)? {
-        params_api::set_by_name(&slf, name, &value)?;
+        params::set_by_name(&slf, name, &value)?;
     }
     Ok(slf)
 }
@@ -293,7 +293,7 @@ fn set_one<'py, T: Validator>(
     name: &str,
     value: &Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, T>> {
-    params_api::set_by_name(&slf, name, value)?;
+    params::set_by_name(&slf, name, value)?;
     Ok(slf)
 }
 
@@ -306,7 +306,7 @@ fn copy_validator<'py, T: Validator>(
 ) -> PyResult<Bound<'py, T>> {
     let py = slf.py();
     let extra = extra_or_empty(py, extra);
-    let that = params_api::copy(slf, Some(&extra))?;
+    let that = params::copy(slf, Some(&extra))?;
     that.try_borrow_mut()?.values_mut().sort();
     for (name, setter) in [("estimator", "setEstimator"), ("evaluator", "setEvaluator")] {
         let value = slf.try_borrow()?.values().get(py, name);
@@ -330,7 +330,7 @@ fn copy_values<F: Validator, T: Validator>(
 ) -> PyResult<()> {
     let py = from.py();
     let extras = match extra {
-        Some(extra) if !extra.is_none() => params_api::extra_values(from.as_any(), extra)?,
+        Some(extra) if !extra.is_none() => params::extra_values(from.as_any(), extra)?,
         _ => Vec::new(),
     };
     let mut names: Vec<&'static str> = F::DEFAULTS
@@ -344,7 +344,7 @@ fn copy_values<F: Validator, T: Validator>(
         if !to.as_any().call_method1("hasParam", (name,))?.is_truthy()? {
             continue;
         }
-        if let Some(default) = params_api::default_of(from, name)? {
+        if let Some(default) = params::default_of(from, name)? {
             to.try_borrow_mut()?.put_own_default(name, default);
         }
         let value = match extras.iter().find(|(n, _)| *n == name) {
@@ -352,7 +352,7 @@ fn copy_values<F: Validator, T: Validator>(
             None => from.try_borrow()?.values().get(py, name),
         };
         if let Some(value) = value {
-            params_api::set_by_name(to, name, value.bind(py))?;
+            params::set_by_name(to, name, value.bind(py))?;
         }
     }
     Ok(())

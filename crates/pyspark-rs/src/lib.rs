@@ -330,7 +330,7 @@ fn _pyspark(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ml::object::ml_watch_traverses, m)?)?;
     ml::object::register_class::<ml::PyMLModel>(m)?;
     ml::persistence::register(m)?;
-    ml::object::register_class::<ml::params_api::PyFitMultipleIterator>(m)?;
+    ml::object::register_class::<ml::PyFitMultipleIterator>(m)?;
     ml::classification::register(m)?;
     ml::clustering::register(m)?;
     ml::regression::register(m)?;
@@ -400,7 +400,7 @@ fn bare_type_names(m: &Bound<'_, PyModule>) -> PyResult<()> {
 fn classes_outside_module(py: Python<'_>) -> [Bound<'_, pyo3::types::PyType>; 6] {
     [
         py.get_type::<column::PyColumnExpression>(),
-        py.get_type::<ml::params_api::PyParamAttribute>(),
+        py.get_type::<ml::params::PyParamAttribute>(),
         py.get_type::<session::PyExitHook>(),
         py.get_type::<session::PyActiveSession>(),
         py.get_type::<session::PyWeakSession>(),

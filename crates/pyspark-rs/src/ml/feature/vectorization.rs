@@ -75,7 +75,7 @@ native_model! {
         let model = PyCountVectorizerModel::of_constructor(py, |uid| {
             let vocabulary = listed(vocabulary)?;
             let session = helper_session(py)?;
-            let literal = params_api::param_literal(&vocabulary)?;
+            let literal = params::param_literal(&vocabulary)?;
             crate::interrupt::interruptible_without_parts(py, &session, || {
                 spark_connect::ml::CountVectorizerModel::create_from_vocabulary(&session, uid, literal)
             })

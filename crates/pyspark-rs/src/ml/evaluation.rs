@@ -20,7 +20,7 @@ macro_rules! evaluator {
         pub struct $ty {
             inner: $core,
             unsendable: Vec<&'static str>,
-            own_defaults: params_api::OwnDefaults,
+            own_defaults: params::OwnDefaults,
             gc_ready: crate::gc::GcReady,
         }
 
@@ -37,14 +37,14 @@ macro_rules! evaluator {
             }
         }
 
-        impl params_api::NativeInstance for $ty {
+        impl params::NativeInstance for $ty {
             fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
                 crate::ml::object::new_py(
                     py,
                     Self {
                         inner: self.inner.clone(),
                         unsendable: self.unsendable.clone(),
-                        own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                        own_defaults: params::clone_own_defaults(py, &self.own_defaults),
                         gc_ready: crate::gc::GcReady::new(),
                     },
                 )
@@ -69,7 +69,7 @@ macro_rules! evaluator {
                 if !self.gc_ready.get() {
                     return Ok(());
                 }
-                params_api::visit_values(&self.own_defaults, &visit)
+                params::visit_values(&self.own_defaults, &visit)
             }
 
             fn __clear__(&mut self) {
@@ -106,12 +106,12 @@ fn evaluate_of<'py, T>(
     params: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<f64>
 where
-    T: Native + params_api::NativeInstance + PyClass<Frozen = False>,
+    T: Native + params::NativeInstance + PyClass<Frozen = False>,
     T::Core: Evaluator,
 {
     let map = params.filter(|p| p.cast::<PyDict>().is_ok_and(|d| !d.is_empty()));
     if let Some(map) = map {
-        let copy = params_api::copy(slf, Some(map))?;
+        let copy = params::copy(slf, Some(map))?;
         return evaluate_of(&copy, dataset, None);
     }
     check_params(params)?;
@@ -120,7 +120,7 @@ where
     // it does for standard pyspark.ml.evaluation.
     let dataset = dataset_of(dataset, "evaluate")?;
     let mut operator = slf.try_borrow()?.inner().operator().clone();
-    params_api::apply_python_class(slf, &mut operator)?;
+    params::apply_python_class(slf, &mut operator)?;
     let evaluator = snapshot(slf)?;
     // Of the plan of the dataset, which the evaluation is built over.
     crate::interrupt::interruptible_of_values(

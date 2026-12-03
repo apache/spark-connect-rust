@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Logistic regression estimator, fitted model and training and evaluation summaries.
-use super::params_api::ParamsHolder;
+use super::params::ParamsHolder;
 use super::*;
 use pyo3::types::{PyFloat, PyString};
 use spark_connect::ml::LogisticRegression;
@@ -14,7 +14,7 @@ use spark_connect::ml::LogisticRegression;
 pub struct PyLogisticRegression {
     inner: LogisticRegression,
     unsendable: Vec<&'static str>,
-    own_defaults: params_api::OwnDefaults,
+    own_defaults: params::OwnDefaults,
     // Guard traversal until PyO3 has initialized the Rust payload.
     gc_ready: crate::gc::GcReady,
 }
@@ -126,7 +126,7 @@ native_pymethods! {
         if !self.gc_ready.get() {
             return Ok(());
         }
-        params_api::visit_values(&self.own_defaults, &visit)
+        params::visit_values(&self.own_defaults, &visit)
     }
 
     fn __clear__(&mut self) {
@@ -330,15 +330,15 @@ native_pymethods! {
     /// class's Param, and of an instance, its Param of the uid).
     #[classattr]
     #[pyo3(name = "threshold")]
-    fn param_threshold() -> params_api::PyParamAttribute {
-        params_api::PyParamAttribute::new("threshold")
+    fn param_threshold() -> params::PyParamAttribute {
+        params::PyParamAttribute::new("threshold")
     }
 
     /// The Param attribute `thresholds` of the class (see `threshold`).
     #[classattr]
     #[pyo3(name = "thresholds")]
-    fn param_thresholds() -> params_api::PyParamAttribute {
-        params_api::PyParamAttribute::new("thresholds")
+    fn param_thresholds() -> params::PyParamAttribute {
+        params::PyParamAttribute::new("thresholds")
     }
 
     /// Fit `dataset`, a Spark DataFrame, as PySpark's `pyspark.ml` fits it:
@@ -370,19 +370,19 @@ native_pymethods! {
         slf: &Bound<'py, Self>,
         dataset: &Bound<'py, PyAny>,
         paramMaps: &Bound<'py, PyAny>,
-    ) -> PyResult<Py<params_api::PyFitMultipleIterator>> {
-        params_api::fit_multiple(slf.as_any(), dataset, paramMaps)
+    ) -> PyResult<Py<base::PyFitMultipleIterator>> {
+        base::fit_multiple(slf.as_any(), dataset, paramMaps)
     }
 }
 
-impl params_api::NativeInstance for PyLogisticRegression {
+impl params::NativeInstance for PyLogisticRegression {
     fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
         object::new_py(
             py,
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
-                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                own_defaults: params::clone_own_defaults(py, &self.own_defaults),
                 gc_ready: crate::gc::GcReady::new(),
             },
         )
@@ -459,7 +459,7 @@ pub(in crate::ml) fn threshold_of<T: ParamsHolder>(slf: &Bound<'_, T>) -> PyResu
     check_threshold_consistency(py, &*slf.try_borrow()?)?;
     let thresholds = slf.try_borrow()?.set_value(py, "thresholds")?;
     let Some(thresholds) = thresholds else {
-        return params_api::getter(slf, "threshold");
+        return params::getter(slf, "threshold");
     };
     let thresholds = thresholds.into_bound(py);
     if thresholds.len()? != 2 {
@@ -480,13 +480,13 @@ pub(in crate::ml) fn thresholds_of<T: ParamsHolder>(slf: &Bound<'_, T>) -> PyRes
     let thresholds_set = slf.try_borrow()?.set_value(py, "thresholds")?.is_some();
     let threshold_set = slf.try_borrow()?.set_value(py, "threshold")?.is_some();
     if !thresholds_set && threshold_set {
-        let threshold = params_api::getter(slf, "threshold")?.into_bound(py);
+        let threshold = params::getter(slf, "threshold")?.into_bound(py);
         let complement = PyFloat::new(py, 1.0).into_any().sub(&threshold)?;
         return Ok(PyList::new(py, [complement, threshold])?
             .into_any()
             .unbind());
     }
-    params_api::getter(slf, "thresholds")
+    params::getter(slf, "thresholds")
 }
 
 /// The number of classes of the model `model`, as its `numClasses` fetches it.

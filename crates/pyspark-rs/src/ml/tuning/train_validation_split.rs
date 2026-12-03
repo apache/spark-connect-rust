@@ -83,7 +83,7 @@ impl PyTrainValidationSplitModel {
         let model = object::new_object(
             py,
             Self {
-                uid: params_api::random_uid(py, "TrainValidationSplitModel")?,
+                uid: params::random_uid(py, "TrainValidationSplitModel")?,
                 values: ParamValues::new(),
             },
         )?;
@@ -281,8 +281,8 @@ native_pymethods! {
         slf: &Bound<'py, Self>,
         dataset: &Bound<'py, PyAny>,
         paramMaps: &Bound<'py, PyAny>,
-    ) -> PyResult<Py<params_api::PyFitMultipleIterator>> {
-        params_api::fit_multiple(slf.as_any(), dataset, paramMaps)
+    ) -> PyResult<Py<base::PyFitMultipleIterator>> {
+        base::fit_multiple(slf.as_any(), dataset, paramMaps)
     }
 
     /// A copy, as `TrainValidationSplit.copy` (see [`copy_validator`]).
@@ -356,7 +356,7 @@ native_pymethods! {
         subModels: Option<Py<PyAny>>,
     ) -> PyResult<Py<Self>> {
         let py = cls.py();
-        let uid = params_api::random_uid(py, &cls.name()?.to_string())?;
+        let uid = params::random_uid(py, &cls.name()?.to_string())?;
         let model = crate::reduce::new_of_class(cls, Self { uid, values: ParamValues::new() })?;
         // The published class runs PySpark's initializer; pickle only calls __new__.
         let python_init = match object::public_class::<Self>(py) {
@@ -508,7 +508,7 @@ fn load_train_validation_split(
     let metadata = load_metadata_dict(py, session, path)?;
     let (estimator, evaluator, param_maps) = load_shared(py, spark, session, path, &metadata)?;
     let (uid, values) = (
-        params_api::random_uid(py, "TrainValidationSplit")?,
+        params::random_uid(py, "TrainValidationSplit")?,
         ParamValues::new(),
     );
     let tvs = crate::ml::object::new_object(py, PyTrainValidationSplit { uid, values })?;

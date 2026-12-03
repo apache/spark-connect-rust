@@ -87,7 +87,7 @@ fn json_params<'py, T: Validator>(
     for name in &defaults {
         let value = match slf.try_borrow()?.values().get(py, name) {
             Some(value) => Some(value),
-            None => params_api::default_of(slf, name)?,
+            None => params::default_of(slf, name)?,
         };
         if let Some(value) = value {
             params.set_item(*name, value)?;
@@ -147,7 +147,7 @@ fn default_params<'py, T: Validator>(slf: &Bound<'py, T>) -> PyResult<Bound<'py,
     let names = slf.try_borrow()?.values().default_names(T::DEFAULTS);
     let defaults = PyDict::new(py);
     for name in names {
-        if let Some(value) = params_api::default_of(slf, name)? {
+        if let Some(value) = params::default_of(slf, name)? {
             defaults.set_item(name, value)?;
         }
     }
@@ -394,14 +394,14 @@ pub(super) fn get_and_set_params<T: Validator>(
 }
 
 /// `instance._resetUid(uid)` of a loaded validator: of `str(uid)`, an attribute of the object, as
-/// its `self.uid = newUid` sets it (see `params_api::assign_uid`), with its maps in the order of
+/// its `self.uid = newUid` sets it (see `params::assign_uid`), with its maps in the order of
 /// the names of the params.
 pub(super) fn reset_uid<T: Validator>(
     instance: &Bound<'_, T>,
     uid: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
     let uid = uid.str()?.to_string();
-    params_api::assign_uid(instance, &uid)?;
+    params::assign_uid(instance, &uid)?;
     instance.try_borrow_mut()?.values_mut().sort();
     Ok(())
 }
@@ -414,8 +414,8 @@ pub(super) fn set_shared<T: Validator>(
     param_maps: &Bound<'_, PyList>,
     evaluator: &Bound<'_, PyAny>,
 ) -> PyResult<()> {
-    params_api::set_by_name(instance, "estimator", estimator)?;
-    params_api::set_by_name(instance, "estimatorParamMaps", param_maps.as_any())?;
-    params_api::set_by_name(instance, "evaluator", evaluator)?;
+    params::set_by_name(instance, "estimator", estimator)?;
+    params::set_by_name(instance, "estimatorParamMaps", param_maps.as_any())?;
+    params::set_by_name(instance, "evaluator", evaluator)?;
     Ok(())
 }

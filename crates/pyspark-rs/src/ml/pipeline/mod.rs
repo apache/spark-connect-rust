@@ -5,7 +5,7 @@
 //! `PipelineModel._transform`, PySpark's `copy`, and the persistence of `PipelineWriter` and
 //! `PipelineReader` in PySpark's Python format, which each of PySpark and this client loads of the
 //! other.
-use super::params_api::extra_or_empty;
+use super::params::extra_or_empty;
 use super::*;
 use crate::ml::persistence::{PyMLReader, PyMLWriter, WriteTarget};
 use persistence::{load_pipeline, load_pipeline_model, save_pipeline, save_pipeline_model};
@@ -22,7 +22,7 @@ pub struct PyPipeline {
     stages: Option<Py<PyAny>>,
 }
 
-impl params_api::ParamsHolder for PyPipeline {
+impl params::ParamsHolder for PyPipeline {
     fn set_value(&self, py: Python<'_>, name: &str) -> PyResult<Option<Py<PyAny>>> {
         Ok(match name {
             "stages" => self.stages.as_ref().map(|stages| stages.clone_ref(py)),
@@ -55,7 +55,7 @@ impl params_api::ParamsHolder for PyPipeline {
     }
 }
 
-impl params_api::NativeInstance for PyPipeline {
+impl params::NativeInstance for PyPipeline {
     fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
         crate::ml::object::new_py(
             py,
@@ -92,7 +92,7 @@ native_pymethods! {
         kwargs: Option<&Bound<'_, PyDict>>,
     ) -> PyResult<Self> {
         let mut this = Self {
-            uid: params_api::random_uid(py, "Pipeline")?,
+            uid: params::random_uid(py, "Pipeline")?,
             stages: None,
         };
         for (_, _, value) in bind_params("__init__", "Pipeline", &[], PIPELINE_PARAMS, args, kwargs)? {
@@ -129,14 +129,14 @@ native_pymethods! {
         for (name, _, value) in
             bind_params("setParams", "Pipeline", &[], PIPELINE_PARAMS, args, kwargs)?
         {
-            params_api::set_by_name(&slf, name, &value)?;
+            params::set_by_name(&slf, name, &value)?;
         }
         Ok(slf)
     }
 
     #[pyo3(name = "setStages")]
     fn set_stages<'py>(slf: Bound<'py, Self>, value: &Bound<'py, PyAny>) -> PyResult<Bound<'py, Self>> {
-        params_api::set_by_name(&slf, "stages", value)?;
+        params::set_by_name(&slf, "stages", value)?;
         Ok(slf)
     }
 
@@ -158,8 +158,8 @@ native_pymethods! {
         slf: &Bound<'py, Self>,
         dataset: &Bound<'py, PyAny>,
         paramMaps: &Bound<'py, PyAny>,
-    ) -> PyResult<Py<params_api::PyFitMultipleIterator>> {
-        params_api::fit_multiple(slf.as_any(), dataset, paramMaps)
+    ) -> PyResult<Py<base::PyFitMultipleIterator>> {
+        base::fit_multiple(slf.as_any(), dataset, paramMaps)
     }
 
     /// A copy of the pipeline, as `Pipeline.copy`: of the same uid and params, with `extra`, of
@@ -168,7 +168,7 @@ native_pymethods! {
     fn copy<'py>(slf: &Bound<'py, Self>, extra: Option<&Bound<'py, PyAny>>) -> PyResult<Bound<'py, PyAny>> {
         let py = slf.py();
         let extra = extra_or_empty(py, extra);
-        let that = params_api::copy(slf, Some(&extra))?;
+        let that = params::copy(slf, Some(&extra))?;
         let stages = copied_stages(&that.call_method0("getStages")?, &extra)?;
         that.call_method1("setStages", (stages,))
     }
@@ -223,7 +223,7 @@ impl PyPipelineModel {
     }
 }
 
-impl params_api::ParamsHolder for PyPipelineModel {
+impl params::ParamsHolder for PyPipelineModel {
     fn set_value(&self, _py: Python<'_>, _name: &str) -> PyResult<Option<Py<PyAny>>> {
         Ok(None)
     }
@@ -235,7 +235,7 @@ impl params_api::ParamsHolder for PyPipelineModel {
     }
 }
 
-impl params_api::NativeInstance for PyPipelineModel {
+impl params::NativeInstance for PyPipelineModel {
     fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
         object::new_py(
             py,
@@ -267,7 +267,7 @@ native_pymethods! {
         stages: Option<Py<PyAny>>,
     ) -> PyResult<Py<Self>> {
         let py = cls.py();
-        let uid = params_api::random_uid(py, &cls.name()?.to_string())?;
+        let uid = params::random_uid(py, &cls.name()?.to_string())?;
         let model = crate::reduce::new_of_class(cls, Self { uid })?;
         // The public Python constructor assigns stages after Params initialization. Leave the
         // dictionary empty on its __new__ path, including when unpickling a model.

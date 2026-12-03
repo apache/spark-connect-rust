@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bind Python parameters to native ML stages and snapshot them before execution.
 
-use super::{convert, params_api, Converted, Kind};
+use super::{convert, params, Converted, Kind};
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::pyclass::boolean_struct::False;
@@ -33,13 +33,13 @@ pub(super) trait Native {
     fn jvm_name(name: &'static str) -> &'static str {
         name
     }
-    /// The defaults that the object holds itself (see [`params_api::OwnDefaults`]), of a class
+    /// The defaults that the object holds itself (see [`params::OwnDefaults`]), of a class
     /// whose objects hold them: of one with a default of its uid (`outputCol`), which a load
     /// keeps of the uid that the object was made of.
-    fn own_defaults(&self) -> Option<&params_api::OwnDefaults> {
+    fn own_defaults(&self) -> Option<&params::OwnDefaults> {
         None
     }
-    fn own_defaults_mut(&mut self) -> Option<&mut params_api::OwnDefaults> {
+    fn own_defaults_mut(&mut self) -> Option<&mut params::OwnDefaults> {
         None
     }
 }
@@ -51,7 +51,7 @@ pub(super) fn apply<T: Native>(target: &mut T, name: &'static str, value: Conver
         raw.retain(|(key, _)| *key != name);
     }
     let jvm = T::jvm_name(name);
-    let params = std::mem::take(target.params_mut()).clear_param(&params_api::unsendable_key(jvm));
+    let params = std::mem::take(target.params_mut()).clear_param(&params::unsendable_key(jvm));
     let params = match value {
         Converted::Null => params.set_param_null(jvm),
         Converted::Unsendable(text) => {
@@ -60,7 +60,7 @@ pub(super) fn apply<T: Native>(target: &mut T, name: &'static str, value: Conver
             // raises PySpark's error of the value first (see `snapshot`).
             params
                 .clear_param(jvm)
-                .set_param_string(&params_api::unsendable_key(jvm), &text)
+                .set_param_string(&params::unsendable_key(jvm), &text)
         }
         Converted::Int(value) => params.set_param_int_narrow(jvm, value),
         Converted::Float(value) => params.set_param_double(jvm, value),
@@ -196,11 +196,11 @@ where
 
 /// The core object of `slf`, cloned under a short borrow, so that a setter that another
 /// thread calls while a fit, transform or evaluate waits for the server does not fail, of the
-/// params that PySpark's `serialize_ml_params` sends of it (see [`params_api::sent_params`]): its
+/// params that PySpark's `serialize_ml_params` sends of it (see [`params::sent_params`]): its
 /// own, the values of its params of the converter `identity`, and the params of a Python subclass
 /// that its `_paramMap` holds. As PySpark's serialization of the params, it first raises the
 /// error of a value that PySpark cannot send, of the first of `_paramMap`: `VALUE_NOT_BETWEEN` of
-/// an int beyond a long (see [`params_api::unsendable_error`]), `CANNOT_INFER_ARRAY_ELEMENT_TYPE`
+/// an int beyond a long (see [`params::unsendable_error`]), `CANNOT_INFER_ARRAY_ELEMENT_TYPE`
 /// of a list param without elements, whose element type PySpark cannot infer, and the error of a
 /// value of no literal.
 pub(super) fn snapshot<T: Native + PyClass>(slf: &Bound<'_, T>) -> PyResult<T::Core> {
@@ -215,13 +215,13 @@ pub(super) fn snapshot<T: Native + PyClass>(slf: &Bound<'_, T>) -> PyResult<T::C
         (
             this.inner().clone(),
             unsendable,
-            params_api::raw_values::<T>(py, &*this),
+            params::raw_values::<T>(py, &*this),
         )
     };
     // The serialization of the params runs Python code: of the copies, after the borrow.
     let params = T::core_params_mut(&mut core);
-    let map = params_api::param_map_items(slf.as_any())?;
-    let sent = params_api::sent_params(slf.as_any(), params, &unsendable, &raw, map)?;
+    let map = params::param_map_items(slf.as_any())?;
+    let sent = params::sent_params(slf.as_any(), params, &unsendable, &raw, map)?;
     for (name, literal) in sent {
         *params = std::mem::take(params).set_param_literal(&name, literal);
     }

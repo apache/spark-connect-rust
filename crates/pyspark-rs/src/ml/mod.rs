@@ -23,7 +23,7 @@ mod model;
 mod native;
 pub(crate) mod object;
 mod param_conversion;
-pub(crate) mod params_api;
+pub(crate) mod params;
 pub(crate) mod persistence;
 pub(crate) mod pipeline;
 pub(crate) mod recommendation;
@@ -35,7 +35,7 @@ use base::{
     check_params, dataset_of, finish_custom_fit, fit_native_model, fit_with_model_factory,
     has_custom_model_hooks,
 };
-pub(crate) use base::{fit_with, log_fit_warnings, Fitted};
+pub(crate) use base::{fit_with, log_fit_warnings, Fitted, PyFitMultipleIterator};
 pub use evaluation::{
     PyBinaryClassificationEvaluator, PyClusteringEvaluator, PyMulticlassClassificationEvaluator,
     PyMultilabelClassificationEvaluator, PyRankingEvaluator, PyRegressionEvaluator,

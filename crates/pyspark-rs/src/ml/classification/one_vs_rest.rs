@@ -32,11 +32,11 @@ pub struct PyOneVsRest {
     inner: OneVsRest,
     /// The Python values of the identity params, which the core does not hold: the classifier.
     raw: Vec<(&'static str, Py<PyAny>)>,
-    own_defaults: params_api::OwnDefaults,
+    own_defaults: params::OwnDefaults,
     /// The order of the set params, of which a load makes PySpark's `_paramMap` (the classifier,
     /// then the params of the metadata in its order); the defaults of a load are of the names of
     /// the params, as its `_resetUid` makes them.
-    set_order: params_api::SetOrder,
+    set_order: params::SetOrder,
     /// Whether the value is written, which `__traverse__` checks first (see `crate::gc::GcReady`).
     gc_ready: crate::gc::GcReady,
 }
@@ -54,12 +54,12 @@ const ONE_VS_REST_PARAMS: &[(&str, Kind)] = &[
     ("parallelism", Kind::Int),
 ];
 
-impl params_api::ParamsHolder for PyOneVsRest {
+impl params::ParamsHolder for PyOneVsRest {
     fn set_value(&self, py: Python<'_>, name: &str) -> PyResult<Option<Py<PyAny>>> {
         if let Some((_, value)) = self.raw.iter().find(|(n, _)| *n == name) {
             return Ok(Some(value.clone_ref(py)));
         }
-        params_api::literal_value(py, self.inner.params(), name)
+        params::literal_value(py, self.inner.params(), name)
     }
 
     fn put(&mut self, py: Python<'_>, name: &'static str, value: Converted) -> PyResult<()> {
@@ -77,11 +77,11 @@ impl params_api::ParamsHolder for PyOneVsRest {
     }
 
     fn own_default(&self, py: Python<'_>, name: &str) -> Option<Py<PyAny>> {
-        params_api::own_default_of(py, &self.own_defaults, name)
+        params::own_default_of(py, &self.own_defaults, name)
     }
 
     fn put_own_default(&mut self, name: &'static str, value: Py<PyAny>) -> bool {
-        params_api::put_own_default_in(&mut self.own_defaults, name, value);
+        params::put_own_default_in(&mut self.own_defaults, name, value);
         true
     }
 
@@ -122,7 +122,7 @@ native_pymethods! {
             inner: OneVsRest::new(),
             raw: Vec::new(),
             own_defaults: Vec::new(),
-            set_order: params_api::SetOrder::default(),
+            set_order: params::SetOrder::default(),
             gc_ready: crate::gc::GcReady::new(),
         };
         check_classifier_kwarg(kwargs)?;
@@ -135,8 +135,8 @@ native_pymethods! {
         if !self.gc_ready.get() {
             return Ok(());
         }
-        params_api::visit_values(&self.raw, &visit)?;
-        params_api::visit_values(&self.own_defaults, &visit)
+        params::visit_values(&self.raw, &visit)?;
+        params::visit_values(&self.own_defaults, &visit)
     }
 
     /// Break a reference cycle that the garbage collector found unreachable: the estimator drops
@@ -164,7 +164,7 @@ native_pymethods! {
             bind_params("setParams", "OneVsRest", &[], ONE_VS_REST_PARAMS, args, kwargs)?
         {
             let converted = convert(name, kind, &value)?;
-            params_api::ParamsHolder::put(&mut *slf.try_borrow_mut()?, py, name, converted)?;
+            params::ParamsHolder::put(&mut *slf.try_borrow_mut()?, py, name, converted)?;
         }
         Ok(slf)
     }
@@ -270,8 +270,8 @@ native_pymethods! {
         slf: &Bound<'py, Self>,
         dataset: &Bound<'py, PyAny>,
         paramMaps: &Bound<'py, PyAny>,
-    ) -> PyResult<Py<params_api::PyFitMultipleIterator>> {
-        params_api::fit_multiple(slf.as_any(), dataset, paramMaps)
+    ) -> PyResult<Py<base::PyFitMultipleIterator>> {
+        base::fit_multiple(slf.as_any(), dataset, paramMaps)
     }
 
     /// As `OneVsRest.copy`: a copy of the same uid and params, with `extra`, and of the classifier
@@ -282,13 +282,13 @@ native_pymethods! {
         extra: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, Self>> {
         let py = slf.py();
-        let that = params_api::copy(slf, extra)?;
+        let that = params::copy(slf, extra)?;
         let classifier =
-            params_api::ParamsHolder::set_value(&*slf.try_borrow()?, py, "classifier")?;
+            params::ParamsHolder::set_value(&*slf.try_borrow()?, py, "classifier")?;
         if let Some(classifier) = classifier.filter(|c| !c.bind(py).is_none()) {
-            let extra = params_api::extra_or_empty(py, extra);
+            let extra = params::extra_or_empty(py, extra);
             let copy = classifier.bind(py).call_method1("copy", (extra,))?;
-            params_api::ParamsHolder::put(
+            params::ParamsHolder::put(
                 &mut *that.try_borrow_mut()?,
                 py,
                 "classifier",
@@ -340,7 +340,7 @@ fn fit_one_vs_rest(
 ) -> PyResult<Py<PyAny>> {
     let py = slf.py();
     let builtins = py.import("builtins")?;
-    let defaults = params_api::fit_defaults(slf)?;
+    let defaults = params::fit_defaults(slf)?;
     let label_col = slf.call_method0("getLabelCol")?;
     let features_col = slf.call_method0("getFeaturesCol")?;
     // `numClasses = int(dataset.agg({labelCol: "max"}).head()["max(" + labelCol + ")"]) + 1`, of
@@ -481,9 +481,9 @@ fn fit_one_vs_rest(
     let mut fitted = tuning::exit_context(&cache, fitted)?;
     // The model has the defaults of the estimator, as `_copyValues` gives it.
     if !slf.call_method1("isSet", ("classifier",))?.is_truthy()? {
-        params_api::ParamsHolder::unset(&mut fitted, "classifier")?;
+        params::ParamsHolder::unset(&mut fitted, "classifier")?;
     }
-    params_api::copy_defaults(py, defaults, &mut fitted)?;
+    params::copy_defaults(py, defaults, &mut fitted)?;
     Ok(object::new_py(py, fitted)?.into_any())
 }
 
@@ -497,7 +497,7 @@ fn set_ovr<'py>(
     let py = slf.py();
     // Converted before the borrow: the conversion runs Python code.
     let converted = convert(name, kind, value)?;
-    params_api::ParamsHolder::put(&mut *slf.try_borrow_mut()?, py, name, converted)?;
+    params::ParamsHolder::put(&mut *slf.try_borrow_mut()?, py, name, converted)?;
     Ok(slf)
 }
 
@@ -514,12 +514,12 @@ fn set_ovr_params(
         bind_params(method, "OneVsRest", &[], ONE_VS_REST_PARAMS, args, kwargs)?
     {
         let converted = convert(name, kind, &value)?;
-        params_api::ParamsHolder::put(target, py, name, converted)?;
+        params::ParamsHolder::put(target, py, name, converted)?;
     }
     Ok(())
 }
 
-impl params_api::NativeInstance for PyOneVsRest {
+impl params::NativeInstance for PyOneVsRest {
     /// As PySpark's `copy`, which copies the classifier too (`self.getClassifier().copy(extra)`).
     fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
         let raw = self
@@ -539,7 +539,7 @@ impl params_api::NativeInstance for PyOneVsRest {
             Self {
                 inner: self.inner.clone(),
                 raw,
-                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                own_defaults: params::clone_own_defaults(py, &self.own_defaults),
                 set_order: self.set_order.clone(),
                 gc_ready: crate::gc::GcReady::new(),
             },
@@ -696,7 +696,7 @@ pub struct PyOneVsRestModel {
     default_order: &'static [&'static str],
     /// The order of the set params of a load (the classifier, then the params of the metadata in
     /// its order); none of a fit, whose `_copyValues` sets them in the order of their names.
-    set_order: params_api::SetOrder,
+    set_order: params::SetOrder,
 }
 
 impl PyOneVsRestModel {
@@ -710,13 +710,13 @@ impl PyOneVsRestModel {
     ) -> PyResult<Self> {
         let mut core =
             object::ModelCore::fitted(py, model, &fit.train, object::SummaryDataset::None, None)?;
-        core.model.operator_mut().uid = params_api::random_uid(py, "OneVsRestModel")?;
+        core.model.operator_mut().uid = params::random_uid(py, "OneVsRestModel")?;
         let this = Self {
             core,
             raw: vec![("classifier", classifier)],
             models: Mutex::new(None),
             default_order: MODEL_DEFAULTS,
-            set_order: params_api::SetOrder::default(),
+            set_order: params::SetOrder::default(),
         };
         // As PySpark's classifier fits make their models, with their summaries, during the fit.
         // The model keeps no dataset of the fit but those of its core's models of the classes
@@ -751,11 +751,11 @@ impl PyOneVsRestModel {
 }
 
 /// The defaults of the classifier `classifier`, which PySpark's submodels have as the classifier's
-/// copy has them (see `params_api::fit_defaults`).
-fn classifier_defaults(classifier: &Bound<'_, PyAny>) -> PyResult<params_api::OwnDefaults> {
+/// copy has them (see `params::fit_defaults`).
+fn classifier_defaults(classifier: &Bound<'_, PyAny>) -> PyResult<params::OwnDefaults> {
     let (_, values) = object::ml_params(classifier)?;
     let mut defaults = Vec::with_capacity(values.len());
-    for param in params_api::params_of(classifier)? {
+    for param in params::params_of(classifier)? {
         if let Some(value) = values.get_item(&param.name)? {
             defaults.push((param.name.as_str(), value.unbind()));
         }
@@ -782,7 +782,7 @@ fn submodel(
     index: usize,
     sub: SubModel,
     fit: &OneVsRestFit,
-    defaults: &params_api::OwnDefaults,
+    defaults: &params::OwnDefaults,
 ) -> PyResult<Py<PyAny>> {
     let Some(binary) = fit.datasets.get(index) else {
         return Err(PyValueError::new_err(format!(
@@ -804,11 +804,7 @@ fn submodel(
                 binary,
                 object::SummaryDataset::Train,
             )?;
-            params_api::copy_defaults(
-                py,
-                params_api::clone_own_defaults(py, defaults),
-                &mut typed,
-            )?;
+            params::copy_defaults(py, params::clone_own_defaults(py, defaults), &mut typed)?;
             Ok(crate::ml::object::new_py(py, typed)?.into_any())
         }
         SubModel::NaiveBayes(model) => {
@@ -818,11 +814,7 @@ fn submodel(
                 binary,
                 object::SummaryDataset::None,
             )?;
-            params_api::copy_defaults(
-                py,
-                params_api::clone_own_defaults(py, defaults),
-                &mut typed,
-            )?;
+            params::copy_defaults(py, params::clone_own_defaults(py, defaults), &mut typed)?;
             Ok(crate::ml::object::new_py(py, typed)?.into_any())
         }
         SubModel::FMClassification(model) => {
@@ -832,11 +824,7 @@ fn submodel(
                 binary,
                 object::SummaryDataset::Train,
             )?;
-            params_api::copy_defaults(
-                py,
-                params_api::clone_own_defaults(py, defaults),
-                &mut typed,
-            )?;
+            params::copy_defaults(py, params::clone_own_defaults(py, defaults), &mut typed)?;
             Ok(crate::ml::object::new_py(py, typed)?.into_any())
         }
         SubModel::MultilayerPerceptronClassification(model) => {
@@ -846,11 +834,7 @@ fn submodel(
                 binary,
                 object::SummaryDataset::Train,
             )?;
-            params_api::copy_defaults(
-                py,
-                params_api::clone_own_defaults(py, defaults),
-                &mut typed,
-            )?;
+            params::copy_defaults(py, params::clone_own_defaults(py, defaults), &mut typed)?;
             Ok(crate::ml::object::new_py(py, typed)?.into_any())
         }
         SubModel::LogisticRegression(model) => {
@@ -860,11 +844,7 @@ fn submodel(
                 binary,
                 object::SummaryDataset::Train,
             )?;
-            params_api::copy_defaults(
-                py,
-                params_api::clone_own_defaults(py, defaults),
-                &mut typed,
-            )?;
+            params::copy_defaults(py, params::clone_own_defaults(py, defaults), &mut typed)?;
             Ok(crate::ml::object::new_py(py, typed)?.into_any())
         }
         SubModel::DecisionTreeClassification(model) => {
@@ -874,11 +854,7 @@ fn submodel(
                 binary,
                 object::SummaryDataset::None,
             )?;
-            params_api::copy_defaults(
-                py,
-                params_api::clone_own_defaults(py, defaults),
-                &mut typed,
-            )?;
+            params::copy_defaults(py, params::clone_own_defaults(py, defaults), &mut typed)?;
             Ok(crate::ml::object::new_py(py, typed)?.into_any())
         }
         SubModel::RandomForestClassification(model) => {
@@ -888,11 +864,7 @@ fn submodel(
                 binary,
                 object::SummaryDataset::Train,
             )?;
-            params_api::copy_defaults(
-                py,
-                params_api::clone_own_defaults(py, defaults),
-                &mut typed,
-            )?;
+            params::copy_defaults(py, params::clone_own_defaults(py, defaults), &mut typed)?;
             Ok(crate::ml::object::new_py(py, typed)?.into_any())
         }
         SubModel::GBTClassification(model) => {
@@ -902,11 +874,7 @@ fn submodel(
                 binary,
                 object::SummaryDataset::None,
             )?;
-            params_api::copy_defaults(
-                py,
-                params_api::clone_own_defaults(py, defaults),
-                &mut typed,
-            )?;
+            params::copy_defaults(py, params::clone_own_defaults(py, defaults), &mut typed)?;
             Ok(crate::ml::object::new_py(py, typed)?.into_any())
         }
         SubModel::Other(model) => generic_submodel(py, with_label(model), binary),
@@ -949,12 +917,12 @@ fn submodels(slf: &Bound<'_, PyOneVsRestModel>) -> PyResult<Py<PyAny>> {
     }
 }
 
-impl params_api::ParamsHolder for PyOneVsRestModel {
+impl params::ParamsHolder for PyOneVsRestModel {
     fn set_value(&self, py: Python<'_>, name: &str) -> PyResult<Option<Py<PyAny>>> {
         if let Some((_, value)) = self.raw.iter().find(|(n, _)| *n == name) {
             return Ok(Some(value.clone_ref(py)));
         }
-        params_api::literal_value(py, self.core.model.params(), name)
+        params::literal_value(py, self.core.model.params(), name)
     }
 
     fn put(&mut self, py: Python<'_>, name: &'static str, value: Converted) -> PyResult<()> {
@@ -972,11 +940,11 @@ impl params_api::ParamsHolder for PyOneVsRestModel {
     }
 
     fn own_default(&self, py: Python<'_>, name: &str) -> Option<Py<PyAny>> {
-        params_api::own_default_of(py, &self.core.own_defaults, name)
+        params::own_default_of(py, &self.core.own_defaults, name)
     }
 
     fn put_own_default(&mut self, name: &'static str, value: Py<PyAny>) -> bool {
-        params_api::put_own_default_in(&mut self.core.own_defaults, name, value);
+        params::put_own_default_in(&mut self.core.own_defaults, name, value);
         true
     }
 
@@ -995,7 +963,7 @@ impl params_api::ParamsHolder for PyOneVsRestModel {
     }
 }
 
-impl params_api::NativeInstance for PyOneVsRestModel {
+impl params::NativeInstance for PyOneVsRestModel {
     fn state_attributes(&self) -> &'static [&'static str] {
         &["models"]
     }
@@ -1065,7 +1033,7 @@ native_pymethods! {
             return Ok(());
         }
         self.core.traverse(&visit)?;
-        params_api::visit_values(&self.raw, &visit)?;
+        params::visit_values(&self.raw, &visit)?;
         if let Ok(models) = self.models.try_lock() {
             if let Some(models) = models.as_ref() {
                 visit.call(models)?;
@@ -1107,7 +1075,7 @@ native_pymethods! {
             raw: Vec::new(),
             models: Mutex::new(Some(models)),
             default_order: MODEL_DEFAULTS,
-            set_order: params_api::SetOrder::default(),
+            set_order: params::SetOrder::default(),
         })
     }
 
@@ -1120,8 +1088,8 @@ native_pymethods! {
         extra: Option<&Bound<'py, PyAny>>,
     ) -> PyResult<Bound<'py, Self>> {
         let py = slf.py();
-        let extra = params_api::extra_or_empty(py, extra);
-        let that = params_api::copy(slf, Some(&extra))?;
+        let extra = params::extra_or_empty(py, extra);
+        let that = params::copy(slf, Some(&extra))?;
         let models = PyList::empty(py);
         for model in submodels(slf)?.bind(py).try_iter()? {
             models.append(model?.call_method1("copy", (&extra,))?)?;
@@ -1165,7 +1133,7 @@ native_pymethods! {
         slf: Bound<'py, Self>,
         value: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, Self>> {
-        params_api::set_by_name(&slf, "featuresCol", value)?;
+        params::set_by_name(&slf, "featuresCol", value)?;
         Ok(slf)
     }
 
@@ -1174,7 +1142,7 @@ native_pymethods! {
         slf: Bound<'py, Self>,
         value: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, Self>> {
-        params_api::set_by_name(&slf, "predictionCol", value)?;
+        params::set_by_name(&slf, "predictionCol", value)?;
         Ok(slf)
     }
 
@@ -1183,7 +1151,7 @@ native_pymethods! {
         slf: Bound<'py, Self>,
         value: &Bound<'py, PyAny>,
     ) -> PyResult<Bound<'py, Self>> {
-        params_api::set_by_name(&slf, "rawPredictionCol", value)?;
+        params::set_by_name(&slf, "rawPredictionCol", value)?;
         Ok(slf)
     }
 }
@@ -1481,11 +1449,11 @@ fn load_one_vs_rest_model(
         raw: vec![("classifier", classifier.unbind())],
         models: Mutex::new(Some(models.into_any().unbind())),
         default_order: &[],
-        set_order: params_api::SetOrder::of(&["classifier"]),
+        set_order: params::SetOrder::of(&["classifier"]),
     };
     let model = crate::ml::object::new_object(py, model)?;
     let uid = metadata_str(&metadata.get_item("uid")?)?;
-    params_api::NativeInstance::set_uid(&mut *model.try_borrow_mut()?, &uid);
+    params::NativeInstance::set_uid(&mut *model.try_borrow_mut()?, &uid);
     set_metadata_params(model.as_any(), &metadata)?;
     Ok(model.into_any().unbind())
 }

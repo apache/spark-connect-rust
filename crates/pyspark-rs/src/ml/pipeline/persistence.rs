@@ -146,7 +146,7 @@ pub(super) fn load_pipeline_model(
 ) -> PyResult<Py<PyAny>> {
     let (uid, stages) = load_with_stages(py, spark, session, path)?;
     let model = PyPipelineModel::of_stages(stages.as_any())?;
-    params_api::assign_uid(&model, &uid)?;
+    params::assign_uid(&model, &uid)?;
     Ok(model.into_any().unbind())
 }
 
