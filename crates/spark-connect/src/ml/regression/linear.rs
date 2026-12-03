@@ -205,6 +205,16 @@ impl LinearRegression {
         Ok(model)
     }
 
+    /// Fit one model per parameter map, in input order. Each map overrides the parameters
+    /// of a separate copy of this estimator.
+    pub fn fit_multiple(
+        &self,
+        df: &DataFrame,
+        param_maps: &[Params],
+    ) -> Result<Vec<LinearRegressionModel>> {
+        crate::ml::base::fit_multiple(self, df, param_maps, Self::fit)
+    }
+
     /// The estimator saved at `path`, as `LinearRegression.load` of PySpark.
     pub fn load(session: &SparkSession, path: &str) -> Result<Self> {
         let (operator, params) =

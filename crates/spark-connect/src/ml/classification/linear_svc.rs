@@ -265,14 +265,7 @@ impl LinearSVC {
         df: &DataFrame,
         param_maps: &[Params],
     ) -> Result<Vec<LinearSVCModel>> {
-        param_maps
-            .iter()
-            .map(|map| {
-                let mut estimator = self.clone();
-                estimator.params.extend_from(map);
-                estimator.fit(df)
-            })
-            .collect()
+        crate::ml::base::fit_multiple(self, df, param_maps, Self::fit)
     }
 
     /// The estimator that `write().save(path)` saved, as `LinearSVC.load` of PySpark reads it.
