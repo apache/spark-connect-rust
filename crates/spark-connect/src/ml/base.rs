@@ -9,6 +9,23 @@ use crate::dataframe::DataFrame;
 use spark_connect_core::error::SparkError;
 use spark_connect_proto as proto;
 
+/// Fit a separate copy for each parameter map, retaining the concrete model type.
+pub(super) fn fit_multiple<E: Estimator + Clone, M>(
+    estimator: &E,
+    df: &DataFrame,
+    param_maps: &[Params],
+    fit: impl Fn(&mut E, &DataFrame) -> spark_connect_core::error::Result<M>,
+) -> spark_connect_core::error::Result<Vec<M>> {
+    param_maps
+        .iter()
+        .map(|map| {
+            let mut copy = estimator.clone();
+            copy.params_mut().extend_from(map);
+            fit(&mut copy, df)
+        })
+        .collect()
+}
+
 /// Base trait for ML Estimators that fit to data and produce Models.
 ///
 /// Mirrors `pyspark.ml.base.Estimator`, whose fit over Spark Connect is `try_remote_fit`'s.

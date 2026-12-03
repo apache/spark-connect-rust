@@ -120,6 +120,41 @@ fn linear_regression_fits_different_lines_and_keeps_lazy_predictions_alive() {
 }
 
 #[test]
+fn linear_regression_fit_multiple_applies_overrides_in_order() {
+    use spark_connect::ml::{Params, PredictionModel};
+
+    let Some(s) = live_session() else {
+        return;
+    };
+    let training = vectorize(
+        s.sql("SELECT array(double(x)) AS xs, double(2*x) AS label FROM VALUES (-2), (-1), (1), (2) AS t(x)")
+            .unwrap(),
+        "input",
+    );
+    let estimator = LinearRegression::new()
+        .set_features_col("input")
+        .set_reg_param(0.5);
+    assert!(estimator.fit_multiple(&training, &[]).unwrap().is_empty());
+
+    let maps = [
+        Params::new().set_param_double("regParam", 0.0),
+        Params::new().set_param_double("regParam", 1.0),
+    ];
+    let models = estimator.fit_multiple(&training, &maps).unwrap();
+    assert_eq!(models.len(), 2);
+    assert_eq!(models[0].reg_param(), 0.0);
+    assert_eq!(models[1].reg_param(), 1.0);
+    assert_eq!(estimator.reg_param(), 0.5);
+
+    let features = [2.0].into();
+    let unregularized = models[0].predict(&features).unwrap();
+    let regularized = models[1].predict(&features).unwrap();
+    assert!((unregularized - 4.0).abs() < 1e-6);
+    assert!(regularized > 0.0 && regularized < unregularized);
+    s.stop().unwrap();
+}
+
+#[test]
 fn linear_regression_default_columns_and_zero_weight_outlier() {
     let Some(s) = live_session() else {
         return;
