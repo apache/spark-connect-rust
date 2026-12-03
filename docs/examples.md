@@ -85,6 +85,21 @@ spark
     .show(20)?;
 ```
 
+## Train a Logistic Regression Model
+
+With a [Spark Connect server](quickstart.md#prerequisites) running, run the example from the repository root.
+It connects to `sc://localhost:15002` by default. Set `SPARK_REMOTE` to use another server.
+
+```bash
+cargo run -p examples --bin logistic_regression
+```
+
+The [Rust example](https://github.com/apache/spark-connect-rust/blob/master/examples/src/logistic_regression.rs)
+uses `VectorAssembler` to turn study hours and practice-test counts into a feature vector.
+It fits `LogisticRegression` on six labeled rows and shows the predicted class for two new students.
+The student with one study hour and one practice test gets a prediction of `0.0`.
+The student with seven study hours and four practice tests gets `1.0` (predicted to pass).
+
 ## More Examples
 
 Explore the repository's `examples/` directory for additional runnable examples, including streaming, complex transformations, and integration with external data sources.

@@ -25,8 +25,8 @@ In order to build these examples, you must have the `protoc` protocol buffers co
 installed.
 
 ```bash
-# Build and run an example:
-cargo run --example <name>
+# Build and run an example from the repository root
+cargo run -p examples --bin <name>
 ```
 
 ### sql
@@ -35,6 +35,15 @@ Write a simple SQL statement and save the dataframe as a parquet
 
 ```bash
 cargo run --bin sql
+```
+
+### logistic_regression
+
+Fit a binary classifier to a small inline dataset and display its predictions for two new rows.
+Start a Spark Connect server on `sc://localhost:15002`, or set `SPARK_REMOTE` to a running server.
+
+```bash
+cargo run -p examples --bin logistic_regression
 ```
 
 ### reader

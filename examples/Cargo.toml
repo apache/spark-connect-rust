@@ -35,6 +35,10 @@ name = "deltalake"
 path = "src/deltalake.rs"
 
 [[bin]]
+name = "logistic_regression"
+path = "src/logistic_regression.rs"
+
+[[bin]]
 name = "reader"
 path = "src/reader.rs"
 
