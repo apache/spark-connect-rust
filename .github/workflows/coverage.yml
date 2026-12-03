@@ -84,10 +84,11 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
-      - name: Cache cargo & target
-        uses: actions/cache@v4
+      - name: Restore Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v4
         with:
-          path: |
+          path: &cargo-cache-paths |
             ~/.cargo/registry
             ~/.cargo/git
             target
@@ -439,3 +440,11 @@ jobs:
           name: coverage-connect-server-log
           path: /tmp/connect-server.log
           if-no-files-found: warn
+
+      # Base-branch pushes populate the cache that pull requests restore.
+      - name: Save Cargo cache
+        if: github.event_name == 'push' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: *cargo-cache-paths
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
