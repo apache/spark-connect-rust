@@ -44,6 +44,8 @@ pytest.importorskip("google.protobuf")
 import pyspark.sql.connect.proto as pb2  # noqa: E402
 from google.protobuf import text_format  # noqa: E402
 from pyspark.errors import PySparkTypeError, PySparkValueError  # noqa: E402
+from pyspark.ml.classification import LogisticRegression  # noqa: E402
+from pyspark.ml.clustering import GaussianMixture  # noqa: E402
 from pyspark.ml.linalg import DenseMatrix, DenseVector, SparseMatrix, SparseVector  # noqa: E402
 from pyspark.sql import SparkSession  # noqa: E402
 from pyspark.sql import functions as F  # noqa: E402
@@ -2592,6 +2594,54 @@ def _deleted_models(service, model, wait):
         if deleted or time.time() > deadline:
             return deleted
         time.sleep(0.05)
+
+
+@pytest.mark.parametrize(
+    "estimator_cls, derive",
+    [
+        pytest.param(LogisticRegression, lambda model, df: model.transform(df), id="transform"),
+        pytest.param(
+            LogisticRegression, lambda model, _: model.summary.predictions, id="training-predictions"
+        ),
+        pytest.param(
+            LogisticRegression, lambda model, df: model.evaluate(df).predictions,
+            id="evaluation-predictions",
+        ),
+        pytest.param(GaussianMixture, lambda model, _: model.gaussiansDF, id="gaussiansDF"),
+    ],
+)
+def test_derived_dataframe_keeps_cached_model_through_union(ml_mock, estimator_cls, derive):
+    # The upstream Pipeline GC cases leave only the derived frame, then only its union.
+    # Observe Delete on the wire because native plans can outlive the Python model wrapper.
+    spark, service = ml_mock
+    data = spark.range(3)
+    estimator = estimator_cls()
+    model_id = estimator.uid
+    _answer_fit(service, estimator, ref=model_id)
+    model = estimator.fit(data)
+    service.payload_for_request = {
+        b"evaluate": _ml_result(summary="evaluated-summary"),
+        b"numClasses": _ml_result(param=pb2.Expression.Literal(integer=2)),
+    }
+    derived = derive(model, data)
+    del model
+    gc.collect()
+    derived.explain()
+    relation = _session_analyses(service, spark)[-1].explain.plan.root
+    assert relation.HasField("ml_relation")
+    assert not _deleted_models(service, model_id, wait=0)
+
+    union = derived.unionByName(spark.range(10), allowMissingColumns=True)
+    del derived
+    gc.collect()
+    union.explain()
+    union_relation = _session_analyses(service, spark)[-1].explain.plan.root
+    assert union_relation.set_op.left_input == relation
+    assert not _deleted_models(service, model_id, wait=0)
+
+    del union
+    gc.collect()
+    assert len(_deleted_models(service, model_id, wait=5)) == 1
 
 
 @pytest.mark.parametrize("reads", ["plain", "client", "call stack"])
