@@ -5,18 +5,12 @@ use common::live_session;
 use spark_connect::column::{col, lit, lit_double, lit_string};
 use spark_connect::expression::Expression;
 use spark_connect::ml::{
-    AFTSurvivalRegression, Estimator, FMRegressor, IsotonicRegression, Transformer,
+    array_to_vector, AFTSurvivalRegression, Estimator, FMRegressor, IsotonicRegression, Transformer,
 };
 use spark_connect::{Column, DataFrame};
 
 fn vectorize(df: DataFrame) -> DataFrame {
-    df.with_column(
-        "input",
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    df.with_column("input", array_to_vector("xs"))
 }
 
 fn predictions(df: DataFrame) -> Vec<f64> {

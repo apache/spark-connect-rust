@@ -3,18 +3,11 @@ mod common;
 
 use common::live_session;
 use spark_connect::column::{col, lit};
-use spark_connect::expression::Expression;
-use spark_connect::ml::{LinearSVC, Model, Transformer};
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::ml::{array_to_vector, LinearSVC, Model, Transformer};
+use spark_connect::{DataFrame, SparkSession};
 
 fn vectorize(df: DataFrame, name: &str) -> DataFrame {
-    df.with_column(
-        name,
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    df.with_column(name, array_to_vector("xs"))
 }
 
 fn predictions(df: DataFrame, name: &str) -> Vec<f64> {

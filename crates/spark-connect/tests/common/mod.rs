@@ -122,13 +122,10 @@ pub fn load_ml_goldens(file: &str) -> HashMap<String, MlGolden> {
 /// `array_to_vector(array(col("id").cast("double"), lit(1.0)))`.
 pub fn ml_features() -> spark_connect::Column {
     use spark_connect::column::{col, lit_double};
-    use spark_connect::expression::Expression;
+    use spark_connect::ml::array_to_vector;
     let array =
         spark_connect::functions::array(vec![col("id").cast_str("double"), lit_double(1.0)]);
-    spark_connect::Column::new(Expression::function(
-        "array_to_vector",
-        vec![array.expression().clone()],
-    ))
+    array_to_vector(array)
 }
 
 /// The dataset of the ML goldens: a vector column `features` of [`ml_features`] for each id of

@@ -5,7 +5,7 @@ use common::live_session;
 use serde_json::Value as Json;
 use spark_connect::column::{col, lit_string};
 use spark_connect::expression::Expression;
-use spark_connect::ml::{Model, PowerIterationClustering, Transformer, LDA};
+use spark_connect::ml::{array_to_vector, Model, PowerIterationClustering, Transformer, LDA};
 use spark_connect::row::Value;
 use spark_connect::{Column, DataFrame, SparkSession};
 
@@ -36,13 +36,7 @@ fn documents(s: &SparkSession, rows: &Json) -> DataFrame {
         .join(",");
     s.sql(&format!("SELECT * FROM VALUES {rows} AS t(id, xs)"))
         .unwrap()
-        .with_column(
-            "input",
-            Column::new(Expression::function(
-                "array_to_vector",
-                vec![col("xs").expression().clone()],
-            )),
-        )
+        .with_column("input", array_to_vector("xs"))
         .coalesce(1)
 }
 

@@ -4,17 +4,11 @@ mod common;
 use common::live_session;
 use spark_connect::column::{col, lit_double, lit_string};
 use spark_connect::expression::Expression;
-use spark_connect::ml::{Estimator, Model, RandomForestClassifier, Transformer};
+use spark_connect::ml::{array_to_vector, Estimator, Model, RandomForestClassifier, Transformer};
 use spark_connect::{Column, DataFrame, SparkSession};
 
 fn vectors(s: &SparkSession, sql: &str, name: &str) -> DataFrame {
-    s.sql(sql).unwrap().with_column(
-        name,
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    s.sql(sql).unwrap().with_column(name, array_to_vector("xs"))
 }
 
 fn vector_array(name: &str) -> Column {

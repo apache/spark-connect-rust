@@ -8,15 +8,13 @@
 mod common;
 
 use common::live_session;
-use spark_connect::column::col;
-use spark_connect::expression::Expression;
 use spark_connect::ml::{
-    read_operator, BinaryClassificationEvaluator, CrossValidator, Estimator, LinearSVC, MlValue,
-    OperatorEstimator, OperatorType, ParamGridBuilder, Pipeline, PipelineModel, PipelineStage,
-    RegressionEvaluator, TrainValidationSplit,
+    array_to_vector, read_operator, BinaryClassificationEvaluator, CrossValidator, Estimator,
+    LinearSVC, MlValue, OperatorEstimator, OperatorType, ParamGridBuilder, Pipeline, PipelineModel,
+    PipelineStage, RegressionEvaluator, TrainValidationSplit,
 };
 use spark_connect::row::Row;
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::{DataFrame, SparkSession};
 
 /// The fixture pipeline `name` of `tests/fixtures/ml_meta`, saved by PySpark 4.3.0 before a fit.
 fn fixture(name: &str) -> String {
@@ -33,13 +31,7 @@ fn training(s: &SparkSession) -> DataFrame {
          CAST(id % 2 AS DOUBLE) AS label FROM range(40)",
     )
     .unwrap()
-    .with_column(
-        "features",
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    .with_column("features", array_to_vector("xs"))
     .coalesce(1)
 }
 
@@ -347,13 +339,7 @@ fn a_loaded_minhash_lsh_pipeline_fits_and_transforms_as_pyspark_does() {
         )
         .unwrap()
         .coalesce(1)
-        .with_column(
-            "vec",
-            Column::new(Expression::function(
-                "array_to_vector",
-                vec![col("xs").expression().clone()],
-            )),
-        );
+        .with_column("vec", array_to_vector("xs"));
     let mut pipeline = Pipeline::load(&s, &fixture("lsh")).unwrap();
     let mut model = pipeline.fit(&data).unwrap();
     let rows = model.transform(&data).unwrap().take(3).unwrap();

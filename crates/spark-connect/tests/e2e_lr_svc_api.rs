@@ -7,15 +7,14 @@ mod common;
 
 use common::live_session;
 use serde_json::Value;
-use spark_connect::column::col;
-use spark_connect::expression::Expression;
 use spark_connect::ml::{
-    BinaryClassificationSummary, ClassificationModel, ClassificationSummary, Estimator, LinearSVC,
-    LinearSVCModel, LogisticRegression, LogisticRegressionEvaluation, LogisticRegressionModel,
-    LogisticRegressionModelSummary, LogisticRegressionSummaryApi, MlMatrix, MlVector, Model,
-    Params, PredictionModel, ProbabilisticClassificationModel, TrainingSummary,
+    array_to_vector, BinaryClassificationSummary, ClassificationModel, ClassificationSummary,
+    Estimator, LinearSVC, LinearSVCModel, LogisticRegression, LogisticRegressionEvaluation,
+    LogisticRegressionModel, LogisticRegressionModelSummary, LogisticRegressionSummaryApi,
+    MlMatrix, MlVector, Model, Params, PredictionModel, ProbabilisticClassificationModel,
+    TrainingSummary,
 };
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::{DataFrame, SparkSession};
 
 const MODELS: &str = include_str!("../../../tests/golden/classification_models.json");
 const SUMMARIES: &str = include_str!("../../../tests/golden/classification_summaries.json");
@@ -58,13 +57,7 @@ fn dataset(s: &SparkSession, golden: &Value, name: &str) -> DataFrame {
         values.join(", ")
     ))
     .unwrap()
-    .with_column(
-        "features",
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    .with_column("features", array_to_vector("xs"))
 }
 
 /// The params that the golden fit of `family` sent, which the test fits with.

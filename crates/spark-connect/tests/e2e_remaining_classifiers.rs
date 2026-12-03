@@ -2,23 +2,16 @@
 mod common;
 use common::live_session;
 use spark_connect::column::{col, lit};
-use spark_connect::expression::Expression;
 use spark_connect::ml::{
-    Estimator, FMClassifier, LinearSVC, MlVector, Model, MultilayerPerceptronClassifier, OneVsRest,
-    Transformer,
+    array_to_vector, Estimator, FMClassifier, LinearSVC, MlVector, Model,
+    MultilayerPerceptronClassifier, OneVsRest, Transformer,
 };
 use spark_connect::row::Value;
-use spark_connect::{Column, DataFrame};
+use spark_connect::DataFrame;
 use std::sync::Arc;
 
 fn vectors(df: DataFrame) -> DataFrame {
-    df.with_column(
-        "features",
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    df.with_column("features", array_to_vector("xs"))
 }
 fn predictions(df: DataFrame) -> Vec<f64> {
     df.order_by([col("id")])

@@ -12,13 +12,14 @@ use serde_json::Value;
 use spark_connect::column::col;
 use spark_connect::expression::Expression;
 use spark_connect::ml::{
-    fetch, load_metadata, load_stage, BinaryClassificationEvaluator, BinaryClassificationSummary,
-    ClassificationModel, ClassificationSummary, Classifier, CrossValidator, CrossValidatorModel,
-    Estimator, FMClassificationModel, FMClassifier, FetchArg, LogisticRegression, MlMatrix,
-    MlTarget, MlValue, MlVector, Model, MultilayerPerceptronClassificationModel,
-    MultilayerPerceptronClassifier, NaiveBayes, NaiveBayesModel, OneVsRest, OneVsRestModel,
-    ParamGridBuilder, ParamMap, Pipeline, PipelineModel, PipelineStage, PredictionModel,
-    ProbabilisticClassificationModel, SubModel, TrainingSummary, Transformer,
+    array_to_vector, fetch, load_metadata, load_stage, BinaryClassificationEvaluator,
+    BinaryClassificationSummary, ClassificationModel, ClassificationSummary, Classifier,
+    CrossValidator, CrossValidatorModel, Estimator, FMClassificationModel, FMClassifier, FetchArg,
+    LogisticRegression, MlMatrix, MlTarget, MlValue, MlVector, Model,
+    MultilayerPerceptronClassificationModel, MultilayerPerceptronClassifier, NaiveBayes,
+    NaiveBayesModel, OneVsRest, OneVsRestModel, ParamGridBuilder, ParamMap, Pipeline,
+    PipelineModel, PipelineStage, PredictionModel, ProbabilisticClassificationModel, SubModel,
+    TrainingSummary, Transformer,
 };
 use spark_connect::{Column, DataFrame, SparkSession};
 
@@ -116,13 +117,10 @@ fn dataset(s: &SparkSession, root: &Value, name: &str) -> DataFrame {
         "SELECT label, weight, xs FROM VALUES {} AS t(label, weight, xs)",
         rows.join(", ")
     );
-    s.sql(&sql).unwrap().coalesce(1).with_column(
-        "features",
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    s.sql(&sql)
+        .unwrap()
+        .coalesce(1)
+        .with_column("features", array_to_vector("xs"))
 }
 
 fn scratch_path(name: &str) -> String {
