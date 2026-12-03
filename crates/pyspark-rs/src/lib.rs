@@ -400,7 +400,7 @@ fn bare_type_names(m: &Bound<'_, PyModule>) -> PyResult<()> {
 fn classes_outside_module(py: Python<'_>) -> [Bound<'_, pyo3::types::PyType>; 6] {
     [
         py.get_type::<column::PyColumnExpression>(),
-        py.get_type::<ml::params_api::PyParamAttribute>(),
+        py.get_type::<ml::params::PyParamAttribute>(),
         py.get_type::<session::PyExitHook>(),
         py.get_type::<session::PyActiveSession>(),
         py.get_type::<session::PyWeakSession>(),

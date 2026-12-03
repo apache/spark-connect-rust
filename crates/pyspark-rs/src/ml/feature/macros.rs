@@ -17,7 +17,7 @@ macro_rules! feature_transformer {
             inner: core::$core,
             unsendable: Vec<&'static str>,
             raw: Vec<(&'static str, Py<PyAny>)>,
-            own_defaults: params_api::OwnDefaults,
+            own_defaults: params::OwnDefaults,
             /// Whether the value is written, which `__traverse__` checks first (see
             /// `crate::gc::GcReady`).
             gc_ready: crate::gc::GcReady,
@@ -32,8 +32,8 @@ macro_rules! feature_transformer {
             fn unsendable_mut(&mut self) -> &mut Vec<&'static str> { &mut self.unsendable }
             fn raw_params_mut(&mut self) -> Option<&mut Vec<(&'static str, Py<PyAny>)>> { Some(&mut self.raw) }
             fn raw_params(&self) -> Option<&[(&'static str, Py<PyAny>)]> { Some(&self.raw) }
-            fn own_defaults(&self) -> Option<&params_api::OwnDefaults> { Some(&self.own_defaults) }
-            fn own_defaults_mut(&mut self) -> Option<&mut params_api::OwnDefaults> { Some(&mut self.own_defaults) }
+            fn own_defaults(&self) -> Option<&params::OwnDefaults> { Some(&self.own_defaults) }
+            fn own_defaults_mut(&mut self) -> Option<&mut params::OwnDefaults> { Some(&mut self.own_defaults) }
         }
         native_pymethods! {
             $wrapper;
@@ -48,7 +48,7 @@ macro_rules! feature_transformer {
             // the public class runs, sets (`_setDefault`), which the native object takes of the
             // param maps (`_sync`): so a construction or a load sends PySpark's requests, once
             // each. The object of no `__init__` of PySpark's fetches them where it reads them (see
-            // `params_api::class_default`).
+            // `params::class_default`).
             fn new(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
                 bind_params("__init__", $name, &[], &[$(($param, Kind::$kind)),*], args, kwargs)?;
                 let own_defaults = Vec::new();
@@ -63,13 +63,13 @@ macro_rules! feature_transformer {
                 Ok(this)
             }
             /// Visit the Python values of the params that the stage holds, of Python's garbage
-            /// collector, as PySpark's param maps hold them (see `params_api::visit_values`).
+            /// collector, as PySpark's param maps hold them (see `params::visit_values`).
             fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
                 if !self.gc_ready.get() {
                     return Ok(());
                 }
-                params_api::visit_values(&self.raw, &visit)?;
-                params_api::visit_values(&self.own_defaults, &visit)
+                params::visit_values(&self.raw, &visit)?;
+                params::visit_values(&self.own_defaults, &visit)
             }
             /// Break a reference cycle that the garbage collector found unreachable: the stage
             /// drops the Python values of its params.
@@ -105,7 +105,7 @@ macro_rules! feature_transformer {
             ) -> PyResult<Py<PyAny>> {
                 let map = params.filter(|p| p.cast::<PyDict>().is_ok_and(|d| !d.is_empty()));
                 if let Some(map) = map {
-                    let copy = params_api::copy(slf, Some(map))?;
+                    let copy = params::copy(slf, Some(map))?;
                     return Ok(copy.as_any().call_method1("transform", (dataset,))?.unbind());
                 }
                 Ok(transform_native(slf, dataset, params)?.into_py(slf.py())?.into_any())
@@ -113,13 +113,13 @@ macro_rules! feature_transformer {
             $($($extra)*)?
         }
 
-        impl params_api::NativeInstance for $wrapper {
+        impl params::NativeInstance for $wrapper {
             fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
                 crate::ml::object::new_py(py, Self {
                     inner: self.inner.clone(),
                     unsendable: self.unsendable.clone(),
                     raw: self.raw.iter().map(|(name, value)| (*name, value.clone_ref(py))).collect(),
-                    own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                    own_defaults: params::clone_own_defaults(py, &self.own_defaults),
                     gc_ready: crate::gc::GcReady::new(),
                 })
             }
@@ -172,7 +172,7 @@ macro_rules! feature_estimator {
             inner: core::$core,
             unsendable: Vec<&'static str>,
             raw: Vec<(&'static str, Py<PyAny>)>,
-            own_defaults: params_api::OwnDefaults,
+            own_defaults: params::OwnDefaults,
             /// Whether the value is written, which `__traverse__` checks first (see
             /// `crate::gc::GcReady`).
             gc_ready: crate::gc::GcReady,
@@ -187,8 +187,8 @@ macro_rules! feature_estimator {
             fn unsendable_mut(&mut self) -> &mut Vec<&'static str> { &mut self.unsendable }
             fn raw_params_mut(&mut self) -> Option<&mut Vec<(&'static str, Py<PyAny>)>> { Some(&mut self.raw) }
             fn raw_params(&self) -> Option<&[(&'static str, Py<PyAny>)]> { Some(&self.raw) }
-            fn own_defaults(&self) -> Option<&params_api::OwnDefaults> { Some(&self.own_defaults) }
-            fn own_defaults_mut(&mut self) -> Option<&mut params_api::OwnDefaults> { Some(&mut self.own_defaults) }
+            fn own_defaults(&self) -> Option<&params::OwnDefaults> { Some(&self.own_defaults) }
+            fn own_defaults_mut(&mut self) -> Option<&mut params::OwnDefaults> { Some(&mut self.own_defaults) }
         }
         native_pymethods! {
             $wrapper;
@@ -203,7 +203,7 @@ macro_rules! feature_estimator {
             // the public class runs, sets (`_setDefault`), which the native object takes of the
             // param maps (`_sync`): so a construction or a load sends PySpark's requests, once
             // each. The object of no `__init__` of PySpark's fetches them where it reads them (see
-            // `params_api::class_default`).
+            // `params::class_default`).
             fn new(args: &Bound<'_, PyTuple>, kwargs: Option<&Bound<'_, PyDict>>) -> PyResult<Self> {
                 bind_params("__init__", $name, &[], &[$(($param, Kind::$kind)),*], args, kwargs)?;
                 let own_defaults = Vec::new();
@@ -218,13 +218,13 @@ macro_rules! feature_estimator {
                 Ok(this)
             }
             /// Visit the Python values of the params that the stage holds, of Python's garbage
-            /// collector, as PySpark's param maps hold them (see `params_api::visit_values`).
+            /// collector, as PySpark's param maps hold them (see `params::visit_values`).
             fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
                 if !self.gc_ready.get() {
                     return Ok(());
                 }
-                params_api::visit_values(&self.raw, &visit)?;
-                params_api::visit_values(&self.own_defaults, &visit)
+                params::visit_values(&self.raw, &visit)?;
+                params::visit_values(&self.own_defaults, &visit)
             }
             /// Break a reference cycle that the garbage collector found unreachable: the stage
             /// drops the Python values of its params.
@@ -264,13 +264,13 @@ macro_rules! feature_estimator {
             }
         }
 
-        impl params_api::NativeInstance for $wrapper {
+        impl params::NativeInstance for $wrapper {
             fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
                 crate::ml::object::new_py(py, Self {
                     inner: self.inner.clone(),
                     unsendable: self.unsendable.clone(),
                     raw: self.raw.iter().map(|(name, value)| (*name, value.clone_ref(py))).collect(),
-                    own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                    own_defaults: params::clone_own_defaults(py, &self.own_defaults),
                     gc_ready: crate::gc::GcReady::new(),
                 })
             }

@@ -92,7 +92,7 @@ impl PyCrossValidatorModel {
         let model = object::new_object(
             py,
             Self {
-                uid: params_api::random_uid(py, "CrossValidatorModel")?,
+                uid: params::random_uid(py, "CrossValidatorModel")?,
                 values: ParamValues::new(),
             },
         )?;
@@ -440,7 +440,7 @@ native_pymethods! {
         stdMetrics: Option<&Bound<'_, PyAny>>,
     ) -> PyResult<Py<Self>> {
         let py = cls.py();
-        let uid = params_api::random_uid(py, &cls.name()?.to_string())?;
+        let uid = params::random_uid(py, &cls.name()?.to_string())?;
         let model = crate::reduce::new_of_class(cls, Self { uid, values: ParamValues::new() })?;
         // The published class initializes its attributes in Python. Its __new__ must also
         // allocate an empty dictionary when pickle restores a model with deleted attributes.
@@ -607,7 +607,7 @@ fn load_cross_validator(
     let metadata = load_metadata_dict(py, session, path)?;
     let (estimator, evaluator, param_maps) = load_shared(py, spark, session, path, &metadata)?;
     let (uid, values) = (
-        params_api::random_uid(py, "CrossValidator")?,
+        params::random_uid(py, "CrossValidator")?,
         ParamValues::new(),
     );
     let cv = crate::ml::object::new_object(py, PyCrossValidator { uid, values })?;

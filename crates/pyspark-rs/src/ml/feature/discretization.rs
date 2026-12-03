@@ -86,7 +86,7 @@ feature_estimator!(PyQuantileDiscretizer, QuantileDiscretizer, "QuantileDiscreti
             let df = dataset_of(dataset, "fit")?;
             let session = df.spark_session();
             let mut estimator = snapshot(slf)?;
-            params_api::apply_python_class(slf, estimator.operator_mut())?;
+            params::apply_python_class(slf, estimator.operator_mut())?;
             let trained = crate::interrupt::interruptible_of_values(py, &session, df.held_parts(), || {
                 estimator.fit(&df).map_err(Box::new)
             })?;

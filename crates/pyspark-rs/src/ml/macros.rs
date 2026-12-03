@@ -31,29 +31,29 @@ macro_rules! params_api_block {
         impl $ty {
             /// The set values and the defaults of the params of `obj`, an object of this class,
             /// by name, of which the public class makes PySpark's param maps of the object (see
-            /// `params_api::native_params` and `NativeHelpers`).
+            /// `params::native_params` and `NativeHelpers`).
             #[allow(dead_code)] // The helper of the class's `NativeClass`.
             fn __ml_params<'py>(
                 obj: &Bound<'py, PyAny>,
             ) -> PyResult<(Bound<'py, PyDict>, Bound<'py, PyDict>)> {
-                $crate::ml::params_api::native_params(obj.cast::<Self>()?)
+                $crate::ml::params::native_params(obj.cast::<Self>()?)
             }
 
             /// The uid of the native object of `obj`, an object of this class.
             #[allow(dead_code)] // The helper of the class's `NativeClass`.
             fn __ml_uid(obj: &Bound<'_, PyAny>) -> PyResult<String> {
-                Ok($crate::ml::params_api::NativeInstance::uid(&*obj.cast::<Self>()?.try_borrow()?))
+                Ok($crate::ml::params::NativeInstance::uid(&*obj.cast::<Self>()?.try_borrow()?))
             }
 
             /// Make the params of `obj`, an object of this class, those of PySpark's param maps of
-            /// the object, of their values by name (see `params_api::sync_params`).
+            /// the object, of their values by name (see `params::sync_params`).
             #[allow(dead_code)] // The helper of the class's `NativeClass`.
             fn __ml_sync(
                 obj: &Bound<'_, PyAny>,
                 set: &Bound<'_, PyDict>,
                 defaults: &Bound<'_, PyDict>,
             ) -> PyResult<()> {
-                $crate::ml::params_api::sync_params(obj.cast::<Self>()?, set, defaults)
+                $crate::ml::params::sync_params(obj.cast::<Self>()?, set, defaults)
             }
         }
 
@@ -64,46 +64,46 @@ macro_rules! params_api_block {
             /// The Param objects, as `Params.params`, of its walk (`ParamsHolder::walk`).
             #[getter]
             fn params<'py>(slf: &Bound<'py, Self>) -> PyResult<Vec<Bound<'py, PyAny>>> {
-                $crate::ml::params_api::ParamsHolder::walk(&*slf.try_borrow()?, slf.py())?;
-                $crate::ml::params_api::params(slf.as_any())
+                $crate::ml::params::ParamsHolder::walk(&*slf.try_borrow()?, slf.py())?;
+                $crate::ml::params::params(slf.as_any())
             }
 
             /// An attribute of the object, of CPython's generic lookup, and of PySpark's attributes
             /// of the object that this client makes at their first read (`uid`, the param maps,
             /// `_java_obj`, ...), of no second run of a getter that raised the AttributeError (see
-            /// `params_api::get_attribute`). Assignments and deletions are CPython's own, of the
+            /// `params::get_attribute`). Assignments and deletions are CPython's own, of the
             /// instance dict, which the native object takes before its members read it (see
             /// `NativeInstance::apply_attributes`).
             fn __getattribute__(
                 slf: &Bound<'_, Self>,
                 name: &Bound<'_, PyAny>,
             ) -> PyResult<Py<PyAny>> {
-                $crate::ml::params_api::get_attribute(slf, name)
+                $crate::ml::params::get_attribute(slf, name)
             }
 
             /// The AttributeError of `__getattribute__`, which PyO3 calls this of (see
-            /// `params_api::missing_attribute`).
+            /// `params::missing_attribute`).
             fn __getattr__(slf: &Bound<'_, Self>, name: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-                Err($crate::ml::params_api::missing_attribute(slf.as_any(), name))
+                Err($crate::ml::params::missing_attribute(slf.as_any(), name))
             }
 
-            /// The state that `copy.deepcopy` and `pickle` take (see `params_api::get_state`).
+            /// The state that `copy.deepcopy` and `pickle` take (see `params::get_state`).
             fn __getstate__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
-                $crate::ml::params_api::get_state(slf)
+                $crate::ml::params::get_state(slf)
             }
 
             /// The reduce of `pickle`, `copy.copy` and `copy.deepcopy`, as of PySpark's object, at
-            /// every protocol (see `params_api::reduce_ex`).
+            /// every protocol (see `params::reduce_ex`).
             fn __reduce_ex__<'py>(
                 slf: &Bound<'py, Self>,
                 protocol: &Bound<'py, PyAny>,
             ) -> PyResult<Bound<'py, PyAny>> {
-                $crate::ml::params_api::reduce_ex(slf, protocol)
+                $crate::ml::params::reduce_ex(slf, protocol)
             }
 
-            /// The object of a state of `__getstate__` (see `params_api::set_state`).
+            /// The object of a state of `__getstate__` (see `params::set_state`).
             fn __setstate__(slf: &Bound<'_, Self>, state: &Bound<'_, PyAny>) -> PyResult<()> {
-                $crate::ml::params_api::set_state(slf, state)
+                $crate::ml::params::set_state(slf, state)
             }
 
             /// `getParam(paramName)`, of PySpark's keyword.
@@ -113,7 +113,7 @@ macro_rules! params_api_block {
                 slf: &Bound<'py, Self>,
                 paramName: &Bound<'py, PyAny>,
             ) -> PyResult<Bound<'py, PyAny>> {
-                $crate::ml::params_api::get_param(slf.as_any(), paramName)
+                $crate::ml::params::get_param(slf.as_any(), paramName)
             }
 
             /// `hasParam(paramName)`, of PySpark's keyword.
@@ -123,12 +123,12 @@ macro_rules! params_api_block {
                 slf: &Bound<'_, Self>,
                 paramName: &Bound<'_, PyAny>,
             ) -> PyResult<bool> {
-                $crate::ml::params_api::has_param(slf.as_any(), paramName)
+                $crate::ml::params::has_param(slf.as_any(), paramName)
             }
 
             #[pyo3(name = "isSet")]
             fn __params_is_set(slf: &Bound<'_, Self>, param: &Bound<'_, PyAny>) -> PyResult<bool> {
-                $crate::ml::params_api::is_set(slf, param)
+                $crate::ml::params::is_set(slf, param)
             }
 
             #[pyo3(name = "isDefined")]
@@ -136,7 +136,7 @@ macro_rules! params_api_block {
                 slf: &Bound<'_, Self>,
                 param: &Bound<'_, PyAny>,
             ) -> PyResult<bool> {
-                $crate::ml::params_api::is_defined(slf, param)
+                $crate::ml::params::is_defined(slf, param)
             }
 
             #[pyo3(name = "hasDefault")]
@@ -144,7 +144,7 @@ macro_rules! params_api_block {
                 slf: &Bound<'_, Self>,
                 param: &Bound<'_, PyAny>,
             ) -> PyResult<bool> {
-                $crate::ml::params_api::has_default(slf, param)
+                $crate::ml::params::has_default(slf, param)
             }
 
             #[pyo3(name = "getOrDefault")]
@@ -152,7 +152,7 @@ macro_rules! params_api_block {
                 slf: &Bound<'_, Self>,
                 param: &Bound<'_, PyAny>,
             ) -> PyResult<Py<PyAny>> {
-                $crate::ml::params_api::get_or_default(slf, param)
+                $crate::ml::params::get_or_default(slf, param)
             }
 
             #[pyo3(name = "explainParam")]
@@ -160,12 +160,12 @@ macro_rules! params_api_block {
                 slf: &Bound<'_, Self>,
                 param: &Bound<'_, PyAny>,
             ) -> PyResult<String> {
-                $crate::ml::params_api::explain_param(slf, param)
+                $crate::ml::params::explain_param(slf, param)
             }
 
             #[pyo3(name = "explainParams")]
             fn __params_explain_params(slf: &Bound<'_, Self>) -> PyResult<String> {
-                $crate::ml::params_api::explain_params(slf)
+                $crate::ml::params::explain_params(slf)
             }
 
             #[pyo3(name = "extractParamMap", signature = (extra=None))]
@@ -173,7 +173,7 @@ macro_rules! params_api_block {
                 slf: &Bound<'py, Self>,
                 extra: Option<&Bound<'py, PyAny>>,
             ) -> PyResult<Bound<'py, PyDict>> {
-                $crate::ml::params_api::extract_param_map(slf, extra)
+                $crate::ml::params::extract_param_map(slf, extra)
             }
 
             #[pyo3(name = "set")]
@@ -182,7 +182,7 @@ macro_rules! params_api_block {
                 param: &Bound<'_, PyAny>,
                 value: &Bound<'_, PyAny>,
             ) -> PyResult<()> {
-                $crate::ml::params_api::set(slf, param, value)
+                $crate::ml::params::set(slf, param, value)
             }
 
 
@@ -191,23 +191,23 @@ macro_rules! params_api_block {
                 /// a tree ensemble model, whose `getNumTrees` is a property).
                 #[classattr]
                 #[pyo3(name = $po)]
-                fn $po_attr() -> $crate::ml::params_api::PyParamAttribute {
-                    $crate::ml::params_api::PyParamAttribute::new($po)
+                fn $po_attr() -> $crate::ml::params::PyParamAttribute {
+                    $crate::ml::params::PyParamAttribute::new($po)
                 }
             )*
 
             $(
                 #[pyo3(name = $getter_py)]
                 fn $getter(slf: &Bound<'_, Self>) -> PyResult<Py<PyAny>> {
-                    $crate::ml::params_api::getter(slf, $param)
+                    $crate::ml::params::getter(slf, $param)
                 }
 
                 /// The Param attribute, of the class's Param and of the instance's (see
                 /// `PyParamAttribute`).
                 #[classattr]
                 #[pyo3(name = $param)]
-                fn $attr() -> $crate::ml::params_api::PyParamAttribute {
-                    $crate::ml::params_api::PyParamAttribute::new($param)
+                fn $attr() -> $crate::ml::params::PyParamAttribute {
+                    $crate::ml::params::PyParamAttribute::new($param)
                 }
             )*
         }
@@ -272,12 +272,12 @@ macro_rules! native_pymethods {
                     slf: &Bound<'py, Self>,
                     extra: Option<&Bound<'py, PyAny>>,
                 ) -> PyResult<Bound<'py, Self>> {
-                    $crate::ml::params_api::copy(slf, extra)
+                    $crate::ml::params::copy(slf, extra)
                 }
 
                 /// The writer of the operator, as `JavaMLWritable.write` (`RemoteMLWriter`).
                 fn write(slf: &Bound<'_, Self>) -> PyResult<Py<$crate::ml::persistence::PyMLWriter>> {
-                    let writer = $crate::ml::params_api::operator_writer(
+                    let writer = $crate::ml::params::operator_writer(
                         slf,
                         $jvm,
                         spark_connect::ml::OperatorType::$op,
@@ -323,7 +323,7 @@ macro_rules! native_pymethods {
                 py: Python<'py>,
                 read: spark_connect::ml::ReadResult,
             ) -> PyResult<Py<PyAny>> {
-                $crate::ml::params_api::from_read::<$ty>(py, read)
+                $crate::ml::params::from_read::<$ty>(py, read)
             }
         }
     };
@@ -377,7 +377,7 @@ macro_rules! native_pymethods {
                 /// param, if set, is unset.
                 #[pyo3(name = "clear")]
                 fn __params_clear(slf: &Bound<'_, Self>, param: &Bound<'_, PyAny>) -> PyResult<()> {
-                    $crate::ml::params_api::clear(slf, param)
+                    $crate::ml::params::clear(slf, param)
                 }
             }
         }
@@ -603,9 +603,9 @@ macro_rules! native_model {
             make: fn(Python<'_>, $crate::ml::object::ModelCore) -> PyResult<Py<$ty>>,
         }
 
-        impl $crate::ml::params_api::ParamsHolder for $ty {
+        impl $crate::ml::params::ParamsHolder for $ty {
             fn set_value(&self, py: Python<'_>, name: &str) -> PyResult<Option<Py<PyAny>>> {
-                $crate::ml::params_api::literal_value(py, self.core.model.params(), name)
+                $crate::ml::params::literal_value(py, self.core.model.params(), name)
             }
 
             fn put(
@@ -621,13 +621,13 @@ macro_rules! native_model {
             }
 
             fn own_default(&self, py: Python<'_>, name: &str) -> Option<Py<PyAny>> {
-                $crate::ml::params_api::own_default_of(py, &self.core.own_defaults, name)
+                $crate::ml::params::own_default_of(py, &self.core.own_defaults, name)
             }
 
             /// Unset the param `name`, as `del self._paramMap[param]` of PySpark's `_clear`.
             fn unset(&mut self, name: &'static str) -> PyResult<()> {
                 let params = std::mem::take(self.core.model.params_mut())
-                    .clear_param(&$crate::ml::params_api::unsendable_key(name))
+                    .clear_param(&$crate::ml::params::unsendable_key(name))
                     .clear_param(name);
                 *self.core.model.params_mut() = params;
                 Ok(())
@@ -635,7 +635,7 @@ macro_rules! native_model {
 
             fn put_own_default(&mut self, name: &'static str, value: Py<PyAny>) -> bool {
                 let defaults = &mut self.core.own_defaults;
-                $crate::ml::params_api::put_own_default_in(defaults, name, value);
+                $crate::ml::params::put_own_default_in(defaults, name, value);
                 true
             }
 
@@ -645,7 +645,7 @@ macro_rules! native_model {
             }
         }
 
-        impl $crate::ml::params_api::NativeInstance for $ty {
+        impl $crate::ml::params::NativeInstance for $ty {
             fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
                 (self.make)(py, self.core.duplicate_of(py)?)
             }
@@ -664,7 +664,7 @@ macro_rules! native_model {
                 if self.core.is_of_no_object() {
                     Ok(())
                 } else {
-                    Err($crate::ml::params_api::lock_error())
+                    Err($crate::ml::params::lock_error())
                 }
             }
 
@@ -689,7 +689,7 @@ macro_rules! native_model {
             /// or do not have of a deleted one.
             fn take_state_attributes(slf: &Bound<'_, Self>) -> PyResult<()> {
                 slf.try_borrow()?.core.made_java_obj();
-                <Self as $crate::ml::params_api::NativeInstance>::apply_attributes(slf)
+                <Self as $crate::ml::params::NativeInstance>::apply_attributes(slf)
             }
         }
 
@@ -731,8 +731,8 @@ macro_rules! native_model {
                 object: impl FnOnce(&str) -> PyResult<spark_connect::ml::MlRef>,
             ) -> PyResult<()> {
                 // Eager setters can run before JavaWrapper.__init__ assigns _java_obj.
-                <Self as $crate::ml::params_api::NativeInstance>::apply_attributes(model)?;
-                $crate::ml::params_api::sync_uid(model)?;
+                <Self as $crate::ml::params::NativeInstance>::apply_attributes(model)?;
+                $crate::ml::params::sync_uid(model)?;
                 let uid = model.try_borrow()?.core.uid();
                 let object = object(&uid)?;
                 model.try_borrow_mut()?.core.bind(object);
@@ -772,7 +772,7 @@ macro_rules! native_model {
             /// `ModelCore::java_obj`).
             fn __ml_java_obj(obj: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
                 let model = obj.cast::<Self>()?;
-                <Self as $crate::ml::params_api::NativeInstance>::apply_attributes(model)?;
+                <Self as $crate::ml::params::NativeInstance>::apply_attributes(model)?;
                 model.try_borrow()?.core.java_obj(obj.py())
             }
 
@@ -787,7 +787,7 @@ macro_rules! native_model {
                 let attributes = attributes.cast_into::<PyDict>()?;
                 let model = obj.cast::<Self>()?;
                 // A deletion of the attribute first, which makes none again.
-                <Self as $crate::ml::params_api::NativeInstance>::apply_attributes(model)?;
+                <Self as $crate::ml::params::NativeInstance>::apply_attributes(model)?;
                 if attributes.contains(pyo3::intern!(py, "_java_obj"))? {
                     return Ok(());
                 }
@@ -818,7 +818,7 @@ macro_rules! native_model {
             fn __ml_finalize<'py>(obj: &Bound<'py, PyAny>, release_reference: &Bound<'py, PyAny>) -> PyResult<()> {
                 let py = obj.py();
                 let model = obj.cast::<Self>()?;
-                <Self as $crate::ml::params_api::NativeInstance>::apply_attributes(model)?;
+                <Self as $crate::ml::params::NativeInstance>::apply_attributes(model)?;
                 let (reference, owned) = {
                     let model = model.try_borrow()?;
                     (model.core.finalize(py)?, model.core.finalize_owned(py))
@@ -833,12 +833,12 @@ macro_rules! native_model {
             }
 
             /// The shallow copy of the model `obj` of a server-side object, of the same object (see
-            /// `params_api::shallow_copy`), which `copy.copy` of its reduce makes (see
-            /// `params_api::reduce_ex`).
+            /// `params::shallow_copy`), which `copy.copy` of its reduce makes (see
+            /// `params::reduce_ex`).
             fn __ml_copy<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
                 let model = obj.cast::<Self>()?;
-                <Self as $crate::ml::params_api::NativeInstance>::apply_attributes(model)?;
-                $crate::ml::params_api::shallow_copy(model)
+                <Self as $crate::ml::params::NativeInstance>::apply_attributes(model)?;
+                $crate::ml::params::shallow_copy(model)
             }
         }
 
@@ -911,7 +911,7 @@ macro_rules! native_model {
                 ) -> PyResult<Py<PyAny>> {
                     let map = params.filter(|p| p.cast::<PyDict>().is_ok_and(|d| !d.is_empty()));
                     if let Some(map) = map {
-                        let copy = $crate::ml::params_api::copy(slf, Some(map))?;
+                        let copy = $crate::ml::params::copy(slf, Some(map))?;
                         return Ok(copy.call_method1("transform", (dataset,))?.unbind());
                     }
                     $crate::ml::check_params(params)?;
@@ -934,12 +934,12 @@ macro_rules! native_model {
                     slf: &Bound<'py, Self>,
                     extra: Option<&Bound<'py, PyAny>>,
                 ) -> PyResult<Bound<'py, Self>> {
-                    $crate::ml::params_api::copy(slf, extra)
+                    $crate::ml::params::copy(slf, extra)
                 }
 
                 /// The server's description of the model, as `JavaModel.__repr__` (its `toString`).
                 fn __repr__(slf: &Bound<'_, Self>) -> PyResult<Py<PyAny>> {
-                    <Self as $crate::ml::params_api::NativeInstance>::apply_attributes(slf)?;
+                    <Self as $crate::ml::params::NativeInstance>::apply_attributes(slf)?;
                     let target = slf.try_borrow()?.core.target()?;
                     let out = $crate::ml::object::fetch_py(slf.py(), &target, "toString", &[])?;
                     $crate::ml::object::fetch_output_to_py(slf.py(), out)
@@ -953,7 +953,7 @@ macro_rules! native_model {
                         slf: Bound<'py, Self>,
                         value: &Bound<'py, PyAny>,
                     ) -> PyResult<Bound<'py, Self>> {
-                        $crate::ml::params_api::set_by_name(&slf, $set_param, value)?;
+                        $crate::ml::params::set_by_name(&slf, $set_param, value)?;
                         Ok(slf)
                     }
                 )*
@@ -1260,26 +1260,26 @@ macro_rules! native_summary {
             /// AttributeError of the lookup as PySpark's class, of no `__getattr__`, raises it:
             /// that of a getter (of a summary of no server-side object, or of no
             /// `_summary_dataset`) as it was raised, of no second run of it (see
-            /// `params_api::attribute_error`).
+            /// `params::attribute_error`).
             fn __getattribute__(
                 slf: &Bound<'_, Self>,
                 name: &Bound<'_, PyAny>,
             ) -> PyResult<Py<PyAny>> {
                 let obj = slf.as_any();
-                match $crate::ml::params_api::generic_attribute(obj, name) {
+                match $crate::ml::params::generic_attribute(obj, name) {
                     Err(error)
                         if error.is_instance_of::<pyo3::exceptions::PyAttributeError>(slf.py()) =>
                     {
-                        Err($crate::ml::params_api::attribute_error(obj, name, error)?)
+                        Err($crate::ml::params::attribute_error(obj, name, error)?)
                     }
                     found => found,
                 }
             }
 
             /// The AttributeError of `__getattribute__`, which PyO3 calls this of (see
-            /// `params_api::missing_attribute`).
+            /// `params::missing_attribute`).
             fn __getattr__(slf: &Bound<'_, Self>, name: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-                Err($crate::ml::params_api::missing_attribute(slf.as_any(), name))
+                Err($crate::ml::params::missing_attribute(slf.as_any(), name))
             }
 
             /// `pickle`, `copy.copy` and `copy.deepcopy`, as of PySpark's summary: the reduce of a
@@ -1407,10 +1407,10 @@ macro_rules! native {
                 &mut self.unsendable
             }
             $(
-            fn own_defaults(&self) -> Option<&params_api::OwnDefaults> {
+            fn own_defaults(&self) -> Option<&params::OwnDefaults> {
                 Some(&self.$defaults)
             }
-            fn own_defaults_mut(&mut self) -> Option<&mut params_api::OwnDefaults> {
+            fn own_defaults_mut(&mut self) -> Option<&mut params::OwnDefaults> {
                 Some(&mut self.$defaults)
             }
             )?

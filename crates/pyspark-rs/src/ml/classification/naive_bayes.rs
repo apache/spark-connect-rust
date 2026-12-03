@@ -12,7 +12,7 @@ use spark_connect::ml::NaiveBayes;
 pub struct PyNaiveBayes {
     inner: NaiveBayes,
     unsendable: Vec<&'static str>,
-    own_defaults: params_api::OwnDefaults,
+    own_defaults: params::OwnDefaults,
     gc_ready: crate::gc::GcReady,
 }
 
@@ -69,7 +69,7 @@ native_pymethods! {
         if !self.gc_ready.get() {
             return Ok(());
         }
-        params_api::visit_values(&self.own_defaults, &visit)
+        params::visit_values(&self.own_defaults, &visit)
     }
 
     fn __clear__(&mut self) {
@@ -194,14 +194,14 @@ native_pymethods! {
     }
 }
 
-impl params_api::NativeInstance for PyNaiveBayes {
+impl params::NativeInstance for PyNaiveBayes {
     fn duplicate(&self, py: Python<'_>) -> PyResult<Py<Self>> {
         object::new_py(
             py,
             Self {
                 inner: self.inner.clone(),
                 unsendable: self.unsendable.clone(),
-                own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+                own_defaults: params::clone_own_defaults(py, &self.own_defaults),
                 gc_ready: crate::gc::GcReady::new(),
             },
         )

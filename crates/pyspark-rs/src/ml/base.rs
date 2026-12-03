@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared Python fit, transform and evaluation argument handling and dispatch.
 
-use super::{object, params_api, snapshot, Native};
+use super::{object, params, snapshot, Native};
 use crate::dataframe::PyDataFrame;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -271,16 +271,16 @@ pub(super) fn fit_native_model<T, M>(
 where
     T: Native + PyClass<Frozen = False>,
     T::Core: Estimator,
-    M: params_api::ParamsHolder + pyo3::PyTypeInfo + object::ModelObject,
+    M: params::ParamsHolder + pyo3::PyTypeInfo + object::ModelObject,
 {
     let py = slf.py();
     let df = dataset_of(dataset, "fit")?;
     let mut estimator = snapshot(slf)?;
     // The defaults of the estimator, which `_copyValues` gives the model of the fit.
-    let defaults = params_api::fit_defaults(slf)?;
+    let defaults = params::fit_defaults(slf)?;
     let fitted = run_estimator_fit(slf, &mut estimator, &df)?;
     let mut model = model(py, fitted, &df)?;
-    params_api::copy_defaults(py, defaults, &mut model)?;
+    params::copy_defaults(py, defaults, &mut model)?;
     // The object of the model's class, as `Fitted` returns it.
     object::ModelObject::into_object(model, py)
 }
@@ -297,7 +297,7 @@ pub(super) fn fit_with_model_factory<T, M>(
 where
     T: Native + PyClass<Frozen = False>,
     T::Core: Estimator,
-    M: params_api::ParamsHolder + pyo3::PyTypeInfo + object::ModelObject,
+    M: params::ParamsHolder + pyo3::PyTypeInfo + object::ModelObject,
 {
     fit_with(slf, dataset, params, || {
         if !has_custom_model_hooks(slf, &["_create_model", "_copyValues"])? {
@@ -362,7 +362,7 @@ fn run_estimator_fit<T: PyClass>(
     estimator: &mut dyn Estimator,
     df: &DataFrame,
 ) -> PyResult<Box<dyn Model>> {
-    params_api::apply_python_class(slf, estimator.operator_mut())?;
+    params::apply_python_class(slf, estimator.operator_mut())?;
     crate::interrupt::interruptible_of_values(
         slf.py(),
         &df.spark_session(),

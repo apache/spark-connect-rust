@@ -34,7 +34,7 @@ where
     check_params(params)?;
     let input = dataset_of(dataset, "transform")?;
     let mut transformer = snapshot(slf)?;
-    params_api::apply_python_class(slf, transformer.operator_mut())?;
+    params::apply_python_class(slf, transformer.operator_mut())?;
     // Of the plan of the input, which the transform is built over.
     let output = crate::gc::detach_of_values(slf.py(), input.held_parts(), || {
         transformer.transform(&input).map_err(Box::new)

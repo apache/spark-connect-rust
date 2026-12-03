@@ -361,7 +361,7 @@ pub(crate) fn ml_uid(obj: &Bound<'_, PyAny>) -> PyResult<String> {
 }
 
 /// The set values and the defaults of the params of `obj` by name, of which the public class makes
-/// PySpark's param maps of the object (see `params_api::native_params`). Not a stable API.
+/// PySpark's param maps of the object (see `params::native_params`). Not a stable API.
 #[pyfunction]
 #[pyo3(name = "_ml_params")]
 pub(crate) fn ml_params<'py>(
@@ -371,7 +371,7 @@ pub(crate) fn ml_params<'py>(
 }
 
 /// Make the params of `obj` those of PySpark's param maps of it, of their values by name (see
-/// `params_api::sync_params`). Not a stable API.
+/// `params::sync_params`). Not a stable API.
 #[pyfunction]
 #[pyo3(name = "_ml_sync")]
 pub(crate) fn ml_sync(
@@ -402,7 +402,7 @@ pub(crate) fn ml_make_java_obj(obj: &Bound<'_, PyAny>) -> PyResult<()> {
 }
 
 /// The shallow copy of `obj`, a model of a server-side object, of the same object, which
-/// `copy.copy` of its reduce makes (see `params_api::reduce_ex`). Not a stable API.
+/// `copy.copy` of its reduce makes (see `params::reduce_ex`). Not a stable API.
 #[pyfunction]
 #[pyo3(name = "_ml_copy")]
 pub(crate) fn ml_copy<'py>(obj: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyAny>> {
@@ -771,7 +771,7 @@ pub(crate) fn lock_pickle_error(py: Python<'_>, protocol: &Bound<'_, PyAny>) -> 
         .and_then(|lock| py.import("pickle")?.call_method1("dumps", (lock, protocol)));
     match pickled {
         Err(error) => error,
-        Ok(_) => params_api::lock_error(),
+        Ok(_) => params::lock_error(),
     }
 }
 
@@ -1164,7 +1164,7 @@ pub(crate) enum SummaryDataset {
 
 /// The state of a native model: its core model, the session of its fit, the training summary of
 /// its fit (PySpark's `_summary`, which a remote fit sets and a load does not), and the defaults
-/// that it holds itself (see [`params_api::OwnDefaults`]: of its estimator, or of the uid that a
+/// that it holds itself (see [`params::OwnDefaults`]: of its estimator, or of the uid that a
 /// loaded model was made of).
 pub(super) struct ModelCore {
     /// The references of `summary` to the parts of plans, of its summary dataset, which
@@ -1185,7 +1185,7 @@ pub(super) struct ModelCore {
     /// The object of the training summary, PySpark's `_summary`, which the fit makes (see
     /// [`ModelCore::summary_object`]).
     summary_object: std::sync::OnceLock<Py<PyAny>>,
-    pub(super) own_defaults: params_api::OwnDefaults,
+    pub(super) own_defaults: params::OwnDefaults,
     /// PySpark's `_java_obj` of the model, the `RemoteModelRef` of its server-side object, made at
     /// its first need (see [`ModelCore::java_obj`]): a copy holds a reference of its own of the
     /// same object, as PySpark's copies hold the same object in their attributes, which each
@@ -1652,7 +1652,7 @@ impl ModelCore {
     /// The model that a `Read` loads: of its object, the model's JVM class `jvm_class`, its uid and
     /// params, without a training summary, as PySpark's loaded models have none, and of the
     /// defaults that a model of the class `class` derives from the uid that it is made of (see
-    /// [`params_api::uid_defaults`]).
+    /// [`params::uid_defaults`]).
     pub(super) fn loaded(
         py: Python<'_>,
         jvm_class: &str,
@@ -1675,7 +1675,7 @@ impl ModelCore {
             session_id,
             summary: None,
             summary_object: std::sync::OnceLock::new(),
-            own_defaults: params_api::uid_defaults(py, class)?,
+            own_defaults: params::uid_defaults(py, class)?,
             java_obj: Default::default(),
             cache: Default::default(),
             method_cache: Default::default(),
@@ -1714,7 +1714,7 @@ impl ModelCore {
     /// The model of no server-side object, as PySpark's `JavaModel(java_model=None)` makes one:
     /// of the model's JVM class `jvm_class` and a new uid of the class `class`, of no set params,
     /// and of the defaults that it derives from that uid (`outputCol`, see
-    /// [`params_api::uid_defaults_of`]). Its Params API, copy and write work, and the members of
+    /// [`params::uid_defaults_of`]). Its Params API, copy and write work, and the members of
     /// the server, a transform and a save raise PySpark's bare AssertionError.
     pub(super) fn unbound(py: Python<'_>, jvm_class: &str, class: &str) -> PyResult<Self> {
         Self::unbound_named(py, jvm_class, class, class)
@@ -1729,7 +1729,7 @@ impl ModelCore {
         class: &str,
         uid_class: &str,
     ) -> PyResult<Self> {
-        let uid = params_api::random_uid(py, uid_class)?;
+        let uid = params::random_uid(py, uid_class)?;
         let operator = MlOperator::with_uid(jvm_class, &uid, OperatorType::Model);
         Ok(Self {
             summary_parts: crate::gc::Parts::none(),
@@ -1741,7 +1741,7 @@ impl ModelCore {
             session_id: String::new(),
             summary: None,
             summary_object: std::sync::OnceLock::new(),
-            own_defaults: params_api::uid_defaults_of(py, class, &uid)?,
+            own_defaults: params::uid_defaults_of(py, class, &uid)?,
             java_obj: Default::default(),
             cache: Default::default(),
             method_cache: Default::default(),
@@ -2118,7 +2118,7 @@ impl ModelCore {
                 Some(object) => std::sync::OnceLock::from(object.clone_ref(py)),
                 None => std::sync::OnceLock::new(),
             },
-            own_defaults: params_api::clone_own_defaults(py, &self.own_defaults),
+            own_defaults: params::clone_own_defaults(py, &self.own_defaults),
             // A copy has the `RemoteModelRef` of the model, of a reference of its own, as
             // `copy.copy` and PySpark's `JavaParams.copy` share its `_java_obj`.
             java_obj: match self.java_obj.get() {
@@ -2127,7 +2127,7 @@ impl ModelCore {
             },
             // A copy shares the values cached before it, as of the `__dict__` that `copy.copy`
             // copies.
-            cache: std::sync::Mutex::new(params_api::clone_own_defaults(
+            cache: std::sync::Mutex::new(params::clone_own_defaults(
                 py,
                 &self.cache.lock().expect("the cache is not poisoned"),
             )),
@@ -2202,7 +2202,7 @@ impl ModelCore {
                 .cache_of(method)
                 .lock()
                 .expect("the cache is not poisoned");
-            if let Some(value) = params_api::own_default_of(py, &cached, key) {
+            if let Some(value) = params::own_default_of(py, &cached, key) {
                 return Ok(value);
             }
             drop(cached);
@@ -2241,13 +2241,13 @@ impl ModelCore {
         make: impl FnOnce() -> PyResult<Py<PyAny>>,
     ) -> PyResult<Py<PyAny>> {
         let lock = || cache.lock().expect("the cache is not poisoned");
-        if let Some(value) = params_api::own_default_of(py, &lock(), key) {
+        if let Some(value) = params::own_default_of(py, &lock(), key) {
             return Ok(value);
         }
         // Made without the lock, as `make` runs Python.
         let value = make()?;
         let mut cache = lock();
-        if let Some(existing) = params_api::own_default_of(py, &cache, key) {
+        if let Some(existing) = params::own_default_of(py, &cache, key) {
             return Ok(existing);
         }
         cache.push((key, value.clone_ref(py)));
@@ -2332,7 +2332,7 @@ impl ModelCore {
     }
 
     /// The error of PySpark's serialization of the model's params: of a value that it cannot send
-    /// (see [`params_api::unsendable_error`]), the first of them by name.
+    /// (see [`params::unsendable_error`]), the first of them by name.
     pub(super) fn serialization_error(&self, py: Python<'_>) -> Option<PyErr> {
         let params = self.model.params();
         let jvm = params
@@ -2341,7 +2341,7 @@ impl ModelCore {
             .into_keys()
             .filter_map(|key| key.strip_prefix("\u{0}unsendable:").map(str::to_string))
             .min()?;
-        Some(params_api::unsendable_error(py, params, &jvm))
+        Some(params::unsendable_error(py, params, &jvm))
     }
 
     /// The transform of `df` by the model, of `df` as it is, as `try_remote_transform_relation` of
@@ -2407,19 +2407,19 @@ impl ModelCore {
 /// Set the param `jvm` of the model params `params` to `value`, as the setters of a model set it:
 /// a value of the converter `identity` as the literal of `LiteralExpression._from_value`, and a
 /// value that PySpark cannot send (an int beyond a long, or a list of ints whose literal fails)
-/// under the reserved key that keeps it (see [`params_api::unsendable_key`]).
+/// under the reserved key that keeps it (see [`params::unsendable_key`]).
 pub(super) fn put_model_param(
     py: Python<'_>,
     params: Params,
     jvm: &str,
     value: Converted,
 ) -> PyResult<Params> {
-    let params = params.clear_param(&params_api::unsendable_key(jvm));
+    let params = params.clear_param(&params::unsendable_key(jvm));
     Ok(match value {
         Converted::Null => params.set_param_null(jvm),
         Converted::Unsendable(text) => params
             .clear_param(jvm)
-            .set_param_string(&params_api::unsendable_key(jvm), &text),
+            .set_param_string(&params::unsendable_key(jvm), &text),
         Converted::Int(value) => params.set_param_int_narrow(jvm, value),
         Converted::Float(value) => params.set_param_double(jvm, value),
         Converted::Str(value) => params.set_param_string(jvm, &value),

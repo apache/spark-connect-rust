@@ -63,7 +63,7 @@ pub(super) enum Converted {
     /// A value that PySpark's `LiteralExpression` cannot send, of the `repr` of the converted
     /// value, which its getter returns: an int beyond a long, or a list of ints whose literal
     /// fails (see [`int_list`]). The next fit, transform or save raises the error of its literal
-    /// (see [`params_api::unsendable_error`](super::params_api::unsendable_error)).
+    /// (see [`params::unsendable_error`](super::params::unsendable_error)).
     Unsendable(String),
     Float(f64),
     Str(String),
