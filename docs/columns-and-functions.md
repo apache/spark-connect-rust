@@ -157,5 +157,11 @@ let expr = when(f::col("phone").is_not_null(), f::col("phone"))
 | `element_at` | `f::element_at(...)` | Get array element |
 | `array_contains` | `f::array_contains(...)` | Check membership |
 
+## ML Vector Conversions
+
+Use `spark_connect::ml::array_to_vector("measurements")` to turn a numeric array column into a dense feature vector before fitting a model.
+To read a dense or sparse probability vector as an array of doubles, select `spark_connect::ml::vector_to_array("probability")`.
+For single-precision output, use `spark_connect::ml::vector_to_array_with_dtype("probability", "float32")`.
+
 !!! tip
     See [DataFrames](dataframes.md) for transformation examples and [SQL](sql.md) for SQL-based expressions.

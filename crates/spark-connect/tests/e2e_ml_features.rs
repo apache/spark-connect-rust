@@ -8,10 +8,10 @@ mod feature_cases;
 use common::live_session;
 use serde_json::{json, Value as Json};
 use spark_connect::column::col;
-use spark_connect::expression::Expression;
+use spark_connect::functions::unwrap_udt;
 use spark_connect::ml::*;
 use spark_connect::row::Value;
-use spark_connect::{Column, DataFrame};
+use spark_connect::DataFrame;
 
 /// The output of the case `id`: the transform of `input` by its stage, or by the model that its
 /// estimator fits on `input`.
@@ -102,16 +102,65 @@ fn wire_schema(mut value: Json) -> Json {
 }
 
 #[test]
+fn vector_conversions_preserve_values_and_set_the_array_element_type() {
+    let Some(session) = live_session() else {
+        return;
+    };
+    let input = session
+        .sql("SELECT array(-2, 3) AS xs, 0 AS a, 0 AS b, 7 AS c, 0 AS d")
+        .unwrap();
+    let vectors = VectorAssembler::new()
+        .set_input_cols(["a", "b", "c", "d"])
+        .set_output_col("sparse")
+        .transform(&input)
+        .unwrap()
+        .with_column("dense", array_to_vector(input.col("xs")));
+
+    let row = vectors
+        .select([
+            unwrap_udt(col("dense")).get_field("type"),
+            unwrap_udt(col("sparse")).get_field("type"),
+            vector_to_array("dense"),
+            vector_to_array_with_dtype("dense", "float64"),
+            vector_to_array_with_dtype(col("sparse"), "float32"),
+        ])
+        .first()
+        .unwrap()
+        .unwrap();
+    let doubles = Value::List(vec![Value::Double(-2.0), Value::Double(3.0)]);
+    let floats = Value::List(vec![
+        Value::Float(0.0),
+        Value::Float(0.0),
+        Value::Float(7.0),
+        Value::Float(0.0),
+    ]);
+    assert_eq!(
+        row.values(),
+        &[
+            Value::Byte(1),
+            Value::Byte(0),
+            doubles.clone(),
+            doubles,
+            floats
+        ]
+    );
+
+    let error = vectors
+        .select([vector_to_array_with_dtype("dense", "float16")])
+        .collect()
+        .unwrap_err();
+    assert!(error.to_string().contains("float16"), "{error}");
+    session.stop().unwrap();
+}
+
+#[test]
 fn all_feature_stages_match_official_results_and_retain_models() {
     let Some(session) = live_session() else {
         return;
     };
     let golden: Json =
         serde_json::from_str(include_str!("../../../tests/golden/ml_features.json")).unwrap();
-    let vector = Column::new(Expression::function(
-        "array_to_vector",
-        vec![col("xs").expression().clone()],
-    ));
+    let vector = array_to_vector("xs");
     let input = session
         .sql(golden["sql"].as_str().unwrap())
         .unwrap()

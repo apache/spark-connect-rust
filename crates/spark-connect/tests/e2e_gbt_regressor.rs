@@ -2,29 +2,14 @@
 mod common;
 
 use common::live_session;
-use spark_connect::column::{col, lit_double, lit_string};
-use spark_connect::expression::Expression;
-use spark_connect::ml::{Estimator, GBTRegressor, Model, Transformer};
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::column::{col, lit_double};
+use spark_connect::ml::{
+    array_to_vector, vector_to_array, Estimator, GBTRegressor, Model, Transformer,
+};
+use spark_connect::{DataFrame, SparkSession};
 
 fn vectors(s: &SparkSession, sql: &str, name: &str) -> DataFrame {
-    s.sql(sql).unwrap().with_column(
-        name,
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
-}
-
-fn vector_array(name: &str) -> Column {
-    Column::new(Expression::function(
-        "vector_to_array",
-        vec![
-            col(name).expression().clone(),
-            lit_string("float64").expression().clone(),
-        ],
-    ))
+    s.sql(sql).unwrap().with_column(name, array_to_vector("xs"))
 }
 
 fn predictions(df: DataFrame, name: &str) -> Vec<f64> {
@@ -105,7 +90,10 @@ fn gbt_regressor_learns_nonlinear_labels_and_keeps_cached_models_alive() {
         predictions(output.clone(), "value"),
         vec![-4.0, 5.5, 5.5, -4.0]
     );
-    let leaves = output.select([vector_array("leaves")]).collect().unwrap();
+    let leaves = output
+        .select([vector_to_array("leaves")])
+        .collect()
+        .unwrap();
     for row in leaves {
         let spark_connect::row::Value::List(values) = row.get(0).unwrap() else {
             panic!("leaf vector")
@@ -289,7 +277,11 @@ fn gbt_regressor_validation_rows_stop_boosting_early() {
         predictions(output.clone(), "prediction"),
         vec![-2.0, -2.0, 3.0, 3.0, -2.0, -2.0, 3.0, 3.0]
     );
-    for row in output.select([vector_array("leaves")]).collect().unwrap() {
+    for row in output
+        .select([vector_to_array("leaves")])
+        .collect()
+        .unwrap()
+    {
         let spark_connect::row::Value::List(leaves) = row.get(0).unwrap() else {
             panic!("leaves")
         };
