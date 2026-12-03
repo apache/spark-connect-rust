@@ -2,7 +2,6 @@
 #![allow(dead_code)]
 use serde_json::{json, Value as Json};
 use spark_connect::column::col;
-use spark_connect::expression::Expression;
 use spark_connect::ml::*;
 use spark_connect::row::{Row, Value};
 use spark_connect::{Column, DataFrame, SparkSession};
@@ -14,13 +13,7 @@ pub fn dataset(spark: &SparkSession, name: &str) -> DataFrame {
     spark
         .sql(fixture()["datasets"][name].as_str().unwrap())
         .unwrap()
-        .with_column(
-            "features",
-            Column::new(Expression::function(
-                "array_to_vector",
-                vec![col("features").expression().clone()],
-            )),
-        )
+        .with_column("features", array_to_vector("features"))
 }
 pub fn helper(case: &Json, df: &DataFrame) -> DataFrame {
     let args = case["params"].as_array().unwrap();

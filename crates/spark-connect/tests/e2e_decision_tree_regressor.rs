@@ -1,8 +1,7 @@
 //! Native decision tree regression tests. Set SPARK_REMOTE to run against a live Connect server.
 use spark_connect::column::{col, lit_double};
-use spark_connect::expression::Expression;
-use spark_connect::ml::{DecisionTreeRegressor, Estimator, Model, Transformer};
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::ml::{array_to_vector, DecisionTreeRegressor, Estimator, Model, Transformer};
+use spark_connect::{DataFrame, SparkSession};
 
 fn session() -> Option<SparkSession> {
     let remote = std::env::var("SPARK_REMOTE").ok()?;
@@ -15,13 +14,7 @@ fn session() -> Option<SparkSession> {
 }
 
 fn vectors(s: &SparkSession, sql: &str, name: &str) -> DataFrame {
-    s.sql(sql).unwrap().with_column(
-        name,
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    s.sql(sql).unwrap().with_column(name, array_to_vector("xs"))
 }
 
 fn predictions(df: DataFrame, name: &str) -> Vec<f64> {

@@ -26,12 +26,10 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use futures::stream;
 use prost::Message;
 use serde_json::{json, Value as Json};
-use spark_connect::column::col;
-use spark_connect::expression::Expression;
-use spark_connect::ml::{MlMatrix, MlValue, MlVector, Params};
+use spark_connect::ml::{array_to_vector, MlMatrix, MlValue, MlVector, Params};
 use spark_connect::row::{Row, Value};
 use spark_connect::types::{DataType, StructField};
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::{DataFrame, SparkSession};
 use spark_connect_core::bytes_codec::BytesCodec;
 use spark_connect_proto as proto;
 use tokio::net::TcpListener;
@@ -67,9 +65,7 @@ pub fn dataset(session: &SparkSession, spec: &Json) -> DataFrame {
         other => panic!("the vectors of a dataset spec: {other}"),
     };
     for (column, source) in vectors {
-        let source = col(&source).expression().clone();
-        let vector = Column::new(Expression::function("array_to_vector", vec![source]));
-        frame = frame.with_column(&column, vector);
+        frame = frame.with_column(&column, array_to_vector(source));
     }
     match spec["coalesce"].as_i64() {
         Some(partitions) => frame.coalesce(partitions as i32),
@@ -123,10 +119,7 @@ pub fn golden_dataset(session: &SparkSession, datasets: &Json, name: &str) -> Da
         ],
     };
     let frame = session.create_dataframe(rows, schema).unwrap();
-    let vector = Column::new(Expression::function(
-        "array_to_vector",
-        vec![col("features").expression().clone()],
-    ));
+    let vector = array_to_vector("features");
     frame.with_column("features", vector).coalesce(1)
 }
 

@@ -6,18 +6,16 @@
 mod common;
 
 use common::live_session;
-use spark_connect::column::col;
-use spark_connect::expression::Expression;
 use spark_connect::ml::{
-    attribute_relation, evaluated_summary, fetch, handle_overwrite, json_object, k_fold,
-    load_metadata, load_stage, read, read_model, read_operator, save_metadata, stage_path,
+    array_to_vector, attribute_relation, evaluated_summary, fetch, handle_overwrite, json_object,
+    k_fold, load_metadata, load_stage, read, read_model, read_operator, save_metadata, stage_path,
     summary_transform, train_validation_split, training_summary, write_object, write_operator,
     BinaryClassificationEvaluator, CrossValidator, CrossValidatorModel, Estimator, FetchArg,
     KMeans, LinearSVC, LinearSVCModel, Metadata, MlTarget, MlValue, MlVector, Model, ObjectModel,
     OperatorType, ParamGridBuilder, Pipeline, PipelineModel, PipelineStage, RandomForestClassifier,
     TrainValidationSplit, TrainValidationSplitModel, Transformer,
 };
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::{DataFrame, SparkSession};
 
 fn training(s: &SparkSession) -> DataFrame {
     s.sql(
@@ -26,13 +24,7 @@ fn training(s: &SparkSession) -> DataFrame {
          FROM VALUES (-4), (-3), (-2), (-1), (1), (2), (3), (4) AS t(x)",
     )
     .unwrap()
-    .with_column(
-        "features",
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    .with_column("features", array_to_vector("xs"))
 }
 
 fn scratch_path(name: &str) -> String {
@@ -404,13 +396,7 @@ fn tuning_frame(s: &SparkSession) -> DataFrame {
          CAST(id % 2 AS DOUBLE) AS label FROM range(40)",
     )
     .unwrap()
-    .with_column(
-        "features",
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    .with_column("features", array_to_vector("xs"))
     .coalesce(1)
 }
 

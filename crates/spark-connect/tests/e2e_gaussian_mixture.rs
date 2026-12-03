@@ -4,18 +4,12 @@ mod common;
 use common::live_session;
 use spark_connect::column::{col, lit_double, lit_string};
 use spark_connect::expression::Expression;
-use spark_connect::ml::{GaussianMixture, Model, Transformer};
+use spark_connect::ml::{array_to_vector, GaussianMixture, Model, Transformer};
 use spark_connect::row::Value;
 use spark_connect::{Column, DataFrame, SparkSession};
 
 fn vectors(s: &SparkSession, sql: &str, name: &str) -> DataFrame {
-    s.sql(sql).unwrap().with_column(
-        name,
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    s.sql(sql).unwrap().with_column(name, array_to_vector("xs"))
 }
 
 fn training(s: &SparkSession, shift: i32, name: &str) -> DataFrame {

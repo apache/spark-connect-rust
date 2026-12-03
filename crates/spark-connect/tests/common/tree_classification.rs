@@ -6,10 +6,8 @@
 #![allow(dead_code)] // every test binary compiles this module and uses only a part of it
 
 use serde_json::{json, Value};
-use spark_connect::column::col;
-use spark_connect::expression::Expression;
-use spark_connect::ml::{MlMatrix, MlValue, MlVector};
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::ml::{array_to_vector, MlMatrix, MlValue, MlVector};
+use spark_connect::{DataFrame, SparkSession};
 
 /// A golden file of `tests/golden/`, by its name.
 pub fn golden(file: &str) -> Value {
@@ -55,13 +53,11 @@ pub fn dataset(session: &SparkSession, golden: &Value, name: &str) -> DataFrame 
         "SELECT id, label, weight, features FROM VALUES {} AS t(id, label, weight, features)",
         values.join(", ")
     );
-    session.sql(&sql).unwrap().coalesce(1).with_column(
-        "features",
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("features").expression().clone()],
-        )),
-    )
+    session
+        .sql(&sql)
+        .unwrap()
+        .coalesce(1)
+        .with_column("features", array_to_vector("features"))
 }
 
 /// An ML vector as the golden writes it: `{size, type, values}` dense, with `indices` sparse.

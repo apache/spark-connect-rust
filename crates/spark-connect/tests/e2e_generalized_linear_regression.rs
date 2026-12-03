@@ -3,20 +3,14 @@ mod common;
 
 use common::live_session;
 use spark_connect::column::{col, lit};
-use spark_connect::expression::Expression;
 use spark_connect::ml::{
-    Evaluator, GeneralizedLinearRegression, Model, RegressionEvaluator, Transformer,
+    array_to_vector, Evaluator, GeneralizedLinearRegression, Model, RegressionEvaluator,
+    Transformer,
 };
-use spark_connect::{Column, DataFrame};
+use spark_connect::DataFrame;
 
 fn vectorize(df: DataFrame, name: &str) -> DataFrame {
-    df.with_column(
-        name,
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    df.with_column(name, array_to_vector("xs"))
 }
 
 fn predictions(df: DataFrame, name: &str) -> Vec<f64> {

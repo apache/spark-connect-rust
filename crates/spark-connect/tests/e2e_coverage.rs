@@ -1187,7 +1187,8 @@ fn ml_estimators_and_transformers() {
         return;
     }
     use spark_connect::ml::{
-        Estimator, MaxAbsScaler, StandardScaler, StringIndexer, Transformer, VectorAssembler,
+        array_to_vector, Estimator, MaxAbsScaler, StandardScaler, StringIndexer, Transformer,
+        VectorAssembler,
     };
 
     let s = session();
@@ -1256,13 +1257,7 @@ fn ml_estimators_and_transformers() {
 
     // The server fits each scaler and indexer, and the transform of the model uses the cached
     // model. The scalers take ML vector features.
-    let vectors = df.with_column(
-        "vfeatures",
-        spark_connect::Column::new(spark_connect::expression::Expression::function(
-            "array_to_vector",
-            vec![col("features").expression().clone()],
-        )),
-    );
+    let vectors = df.with_column("vfeatures", array_to_vector("features"));
     let mut ss = StandardScaler::new()
         .set_input_col("vfeatures")
         .set_output_col("scaled");
@@ -1582,20 +1577,11 @@ fn logistic_regression_fits_and_predicts_with_cached_models() {
     if !should_run() {
         return;
     }
-    use spark_connect::expression::Expression;
-    use spark_connect::ml::{LogisticRegression, Model, Transformer};
-    use spark_connect::{Column, DataFrame};
+    use spark_connect::ml::{array_to_vector, LogisticRegression, Model, Transformer};
+    use spark_connect::DataFrame;
 
     let s = session();
-    let as_features = |df: DataFrame| {
-        df.with_column(
-            "input",
-            Column::new(Expression::function(
-                "array_to_vector",
-                vec![col("xs").expression().clone()],
-            )),
-        )
-    };
+    let as_features = |df: DataFrame| df.with_column("input", array_to_vector("xs"));
     let training = as_features(s.sql(
         "SELECT array(CAST(x AS DOUBLE)) AS xs,          CAST(CASE WHEN x > 0 THEN 1 ELSE 0 END AS DOUBLE) AS target          FROM VALUES (-4), (-3), (-2), (-1), (1), (2), (3), (4) AS t(x)",
     ).unwrap());
@@ -1704,20 +1690,11 @@ fn logistic_regression_model_is_deleted_from_the_server_when_its_last_owner_is_d
     if !should_run() {
         return;
     }
-    use spark_connect::expression::Expression;
-    use spark_connect::ml::{LogisticRegression, Model, Transformer};
-    use spark_connect::{Column, DataFrame};
+    use spark_connect::ml::{array_to_vector, LogisticRegression, Model, Transformer};
+    use spark_connect::DataFrame;
 
     let s = session();
-    let as_features = |df: DataFrame| {
-        df.with_column(
-            "input",
-            Column::new(Expression::function(
-                "array_to_vector",
-                vec![col("xs").expression().clone()],
-            )),
-        )
-    };
+    let as_features = |df: DataFrame| df.with_column("input", array_to_vector("xs"));
     let training = as_features(s.sql(
         "SELECT array(CAST(x AS DOUBLE)) AS xs, CAST(CASE WHEN x > 0 THEN 1 ELSE 0 END AS DOUBLE) AS target FROM VALUES (-4), (-3), (-2), (-1), (1), (2), (3), (4) AS t(x)",
     ).unwrap());
@@ -1775,20 +1752,11 @@ fn logistic_regression_default_columns_support_multiclass_training() {
     if !should_run() {
         return;
     }
-    use spark_connect::expression::Expression;
-    use spark_connect::ml::{LogisticRegression, Transformer};
-    use spark_connect::{Column, DataFrame};
+    use spark_connect::ml::{array_to_vector, LogisticRegression, Transformer};
+    use spark_connect::DataFrame;
 
     let s = session();
-    let vectorize = |df: DataFrame| {
-        df.with_column(
-            "features",
-            Column::new(Expression::function(
-                "array_to_vector",
-                vec![col("xs").expression().clone()],
-            )),
-        )
-    };
+    let vectorize = |df: DataFrame| df.with_column("features", array_to_vector("xs"));
     let training = vectorize(
         s.sql(
             "SELECT array(CAST(x AS DOUBLE)) AS xs, \

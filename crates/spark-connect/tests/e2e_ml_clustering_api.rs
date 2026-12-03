@@ -5,14 +5,12 @@
 mod common;
 
 use common::live_session;
-use spark_connect::column::col;
-use spark_connect::expression::Expression;
 use spark_connect::ml::{
-    BisectingKMeans, BisectingKMeansModel, ClusteringSummary, DistributedLDAModel, Estimator,
-    GaussianMixture, GaussianMixtureModel, KMeans, KMeansModel, LDAModelApi, LocalLDAModel,
-    MlMatrix, MlVector, Model, PowerIterationClustering, LDA,
+    array_to_vector, BisectingKMeans, BisectingKMeansModel, ClusteringSummary, DistributedLDAModel,
+    Estimator, GaussianMixture, GaussianMixtureModel, KMeans, KMeansModel, LDAModelApi,
+    LocalLDAModel, MlMatrix, MlVector, Model, PowerIterationClustering, LDA,
 };
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::{DataFrame, SparkSession};
 
 /// Two blobs of four points each, around (1, 1) and (8, 8).
 fn points(s: &SparkSession) -> DataFrame {
@@ -37,13 +35,9 @@ fn documents(s: &SparkSession) -> DataFrame {
 }
 
 fn vectors(s: &SparkSession, sql: &str) -> DataFrame {
-    s.sql(sql).unwrap().with_column(
-        "features",
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    s.sql(sql)
+        .unwrap()
+        .with_column("features", array_to_vector("xs"))
 }
 
 fn scratch_path(name: &str) -> String {

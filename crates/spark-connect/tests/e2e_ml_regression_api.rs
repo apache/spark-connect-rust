@@ -6,9 +6,8 @@ mod common;
 
 use common::live_session;
 use spark_connect::column::col;
-use spark_connect::expression::Expression;
 use spark_connect::ml::{
-    AFTSurvivalRegression, AFTSurvivalRegressionModel, DecisionTreeModel,
+    array_to_vector, AFTSurvivalRegression, AFTSurvivalRegressionModel, DecisionTreeModel,
     DecisionTreeRegressionModel, DecisionTreeRegressor, Estimator, FMRegressionModel, FMRegressor,
     GBTRegressionModel, GBTRegressor, GeneralizedLinearRegression,
     GeneralizedLinearRegressionModel, GeneralizedLinearRegressionSummaryApi, IsotonicRegression,
@@ -16,7 +15,7 @@ use spark_connect::ml::{
     MlMatrix, MlVector, Model, PredictionModel, RandomForestRegressionModel, RandomForestRegressor,
     TrainingSummary, Transformer, TreeEnsembleModel,
 };
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::{DataFrame, SparkSession};
 
 /// Eight rows of two features, whose label is exactly `2 * x0 - 3 * x1 + 1`.
 fn training(s: &SparkSession) -> DataFrame {
@@ -27,13 +26,7 @@ fn training(s: &SparkSession) -> DataFrame {
          FROM VALUES (0, 0), (1, 0), (0, 1), (1, 1), (2, 1), (1, 2), (3, 2), (2, 3) AS t(x0, x1)",
     )
     .unwrap()
-    .with_column(
-        "features",
-        Column::new(Expression::function(
-            "array_to_vector",
-            vec![col("xs").expression().clone()],
-        )),
-    )
+    .with_column("features", array_to_vector("xs"))
 }
 
 /// The same rows, of positive labels, for the survival times of AFT.

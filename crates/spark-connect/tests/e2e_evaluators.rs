@@ -6,9 +6,8 @@ mod evaluators;
 #[path = "common/ml_golden.rs"]
 mod ml_golden;
 
-use spark_connect::column::col;
-use spark_connect::expression::Expression;
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::ml::array_to_vector;
+use spark_connect::{DataFrame, SparkSession};
 use std::collections::HashMap;
 
 fn frames(session: &SparkSession, fixture: &serde_json::Value) -> HashMap<String, DataFrame> {
@@ -20,13 +19,7 @@ fn frames(session: &SparkSession, fixture: &serde_json::Value) -> HashMap<String
             let mut df = session.sql(spec["sql"].as_str().unwrap()).unwrap();
             for column in spec["vectors"].as_array().unwrap() {
                 let name = column.as_str().unwrap();
-                df = df.with_column(
-                    name,
-                    Column::new(Expression::function(
-                        "array_to_vector",
-                        vec![col(name).expression().clone()],
-                    )),
-                );
+                df = df.with_column(name, array_to_vector(name));
             }
             // One partition, as scripts/capture_evaluators_golden.py captures it: a binned metric
             // of BinaryClassificationMetrics depends on the partitioning, which local[*] takes from
