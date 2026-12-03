@@ -113,6 +113,8 @@ impl Default for GBTRegressor {
     }
 }
 
+impl_typed_estimator!(GBTRegressor, GBTRegressionModel);
+
 impl Estimator for GBTRegressor {
     fn operator(&self) -> &MlOperator {
         &self.operator
@@ -308,6 +310,8 @@ impl Default for DecisionTreeRegressor {
     }
 }
 
+impl_typed_estimator!(DecisionTreeRegressor, DecisionTreeRegressionModel);
+
 impl Estimator for DecisionTreeRegressor {
     fn operator(&self) -> &MlOperator {
         &self.operator
@@ -497,6 +501,8 @@ impl Default for RandomForestRegressor {
         Self::new()
     }
 }
+
+impl_typed_estimator!(RandomForestRegressor, RandomForestRegressionModel);
 
 impl Estimator for RandomForestRegressor {
     fn operator(&self) -> &MlOperator {

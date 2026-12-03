@@ -9,23 +9,6 @@ use crate::dataframe::DataFrame;
 use spark_connect_core::error::SparkError;
 use spark_connect_proto as proto;
 
-/// Fit a separate copy for each parameter map, retaining the concrete model type.
-pub(super) fn fit_multiple<E: Estimator + Clone, M>(
-    estimator: &E,
-    df: &DataFrame,
-    param_maps: &[Params],
-    fit: impl Fn(&mut E, &DataFrame) -> spark_connect_core::error::Result<M>,
-) -> spark_connect_core::error::Result<Vec<M>> {
-    param_maps
-        .iter()
-        .map(|map| {
-            let mut copy = estimator.clone();
-            copy.params_mut().extend_from(map);
-            fit(&mut copy, df)
-        })
-        .collect()
-}
-
 /// Base trait for ML Estimators that fit to data and produce Models.
 ///
 /// Mirrors `pyspark.ml.base.Estimator`, whose fit over Spark Connect is `try_remote_fit`'s.
@@ -73,6 +56,54 @@ pub trait Estimator: Send + Sync {
         let class = self.operator().name.clone();
         let uid = self.operator().uid.clone();
         meta::apply_pairs(self.params_mut(), &class, &uid, map)
+    }
+}
+
+/// An estimator whose single and multi-model fits return its concrete model type.
+/// Import this trait to call `fit_multiple` on an estimator.
+///
+/// ```no_run
+/// use spark_connect::DataFrame;
+/// use spark_connect::ml::{KMeans, KMeansModel, Params, TypedEstimator};
+///
+/// # fn example(training: &DataFrame) -> Result<(), Box<dyn std::error::Error>> {
+/// let maps = [2, 3].map(|k| Params::new().set_param_int32("k", k));
+/// let models: Vec<KMeansModel> = KMeans::new().fit_multiple(training, &maps)?;
+/// # Ok(())
+/// # }
+/// ```
+pub trait TypedEstimator: Estimator + Clone {
+    /// The model returned by this estimator's fit.
+    type Model: Model;
+
+    /// Single-stage estimators take [`Params`]. Pipelines, one-vs-rest classifiers and
+    /// tuning validators take a [`ParamMap`] that can address nested stages by UID.
+    type FitParams;
+
+    /// Fit one concrete model using this estimator's current settings.
+    fn fit_typed(&mut self, df: &DataFrame) -> spark_connect_core::error::Result<Self::Model>;
+
+    /// Apply the overrides for one fit to this estimator.
+    fn apply_fit_params(
+        &mut self,
+        params: &Self::FitParams,
+    ) -> spark_connect_core::error::Result<()>;
+
+    /// Fit a separate copy for each set of overrides, returning models in input order.
+    /// An empty slice returns an empty vector. The first error stops the remaining fits.
+    fn fit_multiple(
+        &self,
+        df: &DataFrame,
+        param_maps: &[Self::FitParams],
+    ) -> spark_connect_core::error::Result<Vec<Self::Model>> {
+        param_maps
+            .iter()
+            .map(|params| {
+                let mut copy = self.clone();
+                copy.apply_fit_params(params)?;
+                copy.fit_typed(df)
+            })
+            .collect()
     }
 }
 

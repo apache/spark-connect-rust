@@ -96,6 +96,11 @@ impl Default for GeneralizedLinearRegression {
     }
 }
 
+impl_typed_estimator!(
+    GeneralizedLinearRegression,
+    GeneralizedLinearRegressionModel
+);
+
 impl Estimator for GeneralizedLinearRegression {
     fn operator(&self) -> &MlOperator {
         &self.operator

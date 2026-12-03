@@ -97,6 +97,8 @@ impl Default for KMeans {
     }
 }
 
+impl_typed_estimator!(KMeans, KMeansModel);
+
 impl Estimator for KMeans {
     fn operator(&self) -> &MlOperator {
         &self.operator

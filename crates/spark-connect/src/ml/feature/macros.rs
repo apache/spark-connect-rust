@@ -54,6 +54,7 @@ macro_rules! feature_estimator {
     };
     (@stage $(#[$doc:meta])* $name:ident, $model:ident, $jvm_model:literal, [$($model_param:literal),* $(,)?]) => {
         feature_stage!($(#[$doc])* $name, Estimator);
+        impl_typed_estimator!($name, $model);
         impl $name {
             #[doc = concat!("Fit a typed `", stringify!($model), "`, as `Estimator::fit` fits it, which boxes it.")]
             pub fn fit(&mut self, df: &DataFrame) -> spark_connect_core::error::Result<$model> {
@@ -151,6 +152,7 @@ macro_rules! feature_params {
 /// Typed fit and persistence for stages with a custom estimator implementation.
 macro_rules! typed_feature_estimator {
     ($name:ident, $model:ident) => {
+        impl_typed_estimator!($name, $model);
         impl $name {
             #[doc = concat!("Fit a typed `", stringify!($model), "`, as `Estimator::fit` fits it, which boxes it.")]
             pub fn fit(&mut self, df: &DataFrame) -> MlResult<$model> {

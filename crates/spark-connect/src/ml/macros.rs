@@ -84,3 +84,31 @@ macro_rules! training_summary_parts {
         }
     };
 }
+
+/// Associate an estimator with its existing concrete fit method. Composite estimators take
+/// UID-scoped parameter maps and dispatch them through their own stage hierarchy.
+macro_rules! impl_typed_estimator {
+    ($estimator:ident, $model:ident) => {
+        impl_typed_estimator!(@impl $estimator, $model, fit, Params, |stage, params| {
+            $crate::ml::Estimator::params_mut(stage).extend_from(params);
+            Ok(())
+        });
+    };
+    ($estimator:ident, $model:ident, scoped $fit:ident) => {
+        impl_typed_estimator!(@impl $estimator, $model, $fit, ParamMap, $crate::ml::Estimator::apply_param_map);
+    };
+    (@impl $estimator:ident, $model:ident, $fit:ident, $params:ident, $apply:expr) => {
+        impl $crate::ml::TypedEstimator for $estimator {
+            type Model = $model;
+            type FitParams = $crate::ml::$params;
+
+            fn fit_typed(&mut self, df: &$crate::DataFrame) -> spark_connect_core::error::Result<Self::Model> {
+                self.$fit(df)
+            }
+
+            fn apply_fit_params(&mut self, params: &Self::FitParams) -> spark_connect_core::error::Result<()> {
+                ($apply)(self, params)
+            }
+        }
+    };
+}

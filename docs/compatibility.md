@@ -995,6 +995,15 @@ of none of its objects. When constructing variants directly, write `SharedPlan::
 the node dereferences as the `Arc` did. The plan-building helpers take `impl Into<SharedPlan>`, so
 they accept an owned `LogicalPlan`, a `Box<LogicalPlan>` or an `Arc<LogicalPlan>`, as before.
 
+## Fitting multiple models in Rust
+
+Import `spark_connect::ml::TypedEstimator` to call `fit_multiple(&df, &maps)` on any standard
+estimator. It fits a copy per map and returns a vector of concrete models in input order.
+For example, `KMeans` accepts a slice of `Params` and returns `Vec<KMeansModel>`.
+`Pipeline`, `OneVsRest`, `CrossValidator`, and `TrainValidationSplit` accept a slice of
+`ParamMap` so overrides can identify a nested stage by UID. Generic Rust code can use
+`E::Model` and `E::FitParams` for an estimator `E: TypedEstimator`.
+
 ## Native ML objects: fetch, summaries, save and load (Rust API)
 
 `spark_connect::ml` reads and writes the server-side objects of Spark Connect ML as PySpark 4.3.0

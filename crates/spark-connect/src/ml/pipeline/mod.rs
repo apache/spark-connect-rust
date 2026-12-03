@@ -116,6 +116,8 @@ impl Default for Pipeline {
     }
 }
 
+impl_typed_estimator!(Pipeline, PipelineModel, scoped fit_pipeline);
+
 impl Estimator for Pipeline {
     fn operator(&self) -> &MlOperator {
         &self.operator
@@ -299,6 +301,35 @@ mod tests {
         let op = pipeline.operator();
         assert_eq!(op.name, "org.apache.spark.ml.Pipeline");
         assert_eq!(op.op_type, OperatorType::Estimator);
+    }
+
+    #[test]
+    fn fit_multiple_applies_overrides_only_to_the_targeted_stage() {
+        let df = offline_session().range(1).unwrap();
+        let first = PipelineStage::transformer(VectorAssembler::new().set_output_col("first"));
+        let second = PipelineStage::transformer(VectorAssembler::new().set_output_col("second"));
+        let maps = [
+            ParamMap::new().put(second.uid(), "outputCol", MlValue::String("changed".into())),
+            ParamMap::new(),
+        ];
+        let pipeline = Pipeline::new().set_stages([first, second]);
+        let models: Vec<PipelineModel> = pipeline.fit_multiple(&df, &maps).unwrap();
+
+        let outputs = |stages: &[PipelineStage]| -> Vec<String> {
+            stages
+                .iter()
+                .map(|stage| {
+                    let PipelineStage::Transformer(t) = stage else {
+                        panic!("expected a transformer")
+                    };
+                    t.params().string_opt("outputCol").unwrap().to_owned()
+                })
+                .collect()
+        };
+        assert_eq!(models.len(), 2);
+        assert_eq!(outputs(models[0].stages()), ["first", "changed"]);
+        assert_eq!(outputs(models[1].stages()), ["first", "second"]);
+        assert_eq!(outputs(pipeline.stages()), ["first", "second"]);
     }
 
     #[test]

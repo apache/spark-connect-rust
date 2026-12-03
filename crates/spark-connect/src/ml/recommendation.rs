@@ -63,6 +63,8 @@ impl Default for ALS {
         Self::new()
     }
 }
+impl_typed_estimator!(ALS, ALSModel);
+
 impl Estimator for ALS {
     fn operator(&self) -> &MlOperator {
         &self.operator

@@ -104,6 +104,8 @@ impl Default for LDA {
     }
 }
 
+impl_typed_estimator!(LDA, LDAModel);
+
 impl Estimator for LDA {
     fn operator(&self) -> &MlOperator {
         &self.operator

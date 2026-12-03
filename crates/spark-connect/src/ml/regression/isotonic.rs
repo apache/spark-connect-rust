@@ -74,6 +74,8 @@ impl Default for IsotonicRegression {
     }
 }
 
+impl_typed_estimator!(IsotonicRegression, IsotonicRegressionModel);
+
 impl Estimator for IsotonicRegression {
     fn operator(&self) -> &MlOperator {
         &self.operator

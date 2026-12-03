@@ -46,6 +46,8 @@ impl FPGrowth {
         Ok(Self { operator, params })
     }
 }
+impl_typed_estimator!(FPGrowth, FPGrowthModel);
+
 impl Estimator for FPGrowth {
     fn operator(&self) -> &MlOperator {
         &self.operator

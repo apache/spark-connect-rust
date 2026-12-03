@@ -91,6 +91,8 @@ impl Default for FMRegressor {
     }
 }
 
+impl_typed_estimator!(FMRegressor, FMRegressionModel);
+
 impl Estimator for FMRegressor {
     fn operator(&self) -> &MlOperator {
         &self.operator

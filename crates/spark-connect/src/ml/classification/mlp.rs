@@ -78,6 +78,11 @@ impl Default for MultilayerPerceptronClassifier {
     }
 }
 
+impl_typed_estimator!(
+    MultilayerPerceptronClassifier,
+    MultilayerPerceptronClassificationModel
+);
+
 impl Estimator for MultilayerPerceptronClassifier {
     fn operator(&self) -> &MlOperator {
         &self.operator

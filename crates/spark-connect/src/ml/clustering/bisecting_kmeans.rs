@@ -86,6 +86,8 @@ impl Default for BisectingKMeans {
     }
 }
 
+impl_typed_estimator!(BisectingKMeans, BisectingKMeansModel);
+
 impl Estimator for BisectingKMeans {
     fn operator(&self) -> &MlOperator {
         &self.operator
