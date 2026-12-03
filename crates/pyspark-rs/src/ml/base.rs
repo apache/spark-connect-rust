@@ -3,7 +3,7 @@
 
 use super::{object, params_api, snapshot, Native};
 use crate::dataframe::PyDataFrame;
-use pyo3::exceptions::PyTypeError;
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::pyclass::boolean_struct::False;
 use pyo3::types::{PyDict, PyList, PyTuple};
@@ -103,6 +103,97 @@ pub(crate) fn fit_with<'py, T: PyClass, M>(
     }
     check_fit_params(params)?;
     fit().map(Fitted::One)
+}
+
+/// PySpark's `_FitMultipleIterator` of `fitMultiple(dataset, paramMaps)`: each `next` fits the
+/// copy of the estimator of the next param map, and returns its index and model, until none are
+/// left (`StopIteration("No models remaining.")`). It may be shared by threads, as PySpark's.
+#[pyclass(subclass, name = "_FitMultipleIterator", module = "pyspark.ml.base")]
+pub struct PyFitMultipleIterator {
+    fit: Py<PyAny>,
+    dataset: Py<PyAny>,
+    maps: Vec<Py<PyAny>>,
+    counter: std::sync::Mutex<usize>,
+    /// Whether the value is written, which `__traverse__` checks first (see `crate::gc::GcReady`).
+    gc_ready: crate::gc::GcReady,
+}
+
+impl object::NativeClass for PyFitMultipleIterator {}
+
+#[pymethods]
+impl PyFitMultipleIterator {
+    /// Visit the Python objects that the iterator holds, of Python's garbage collector, as
+    /// PySpark's holds them in the closure of its `fitSingleModel`: the `fit` of the copy of the
+    /// estimator, the dataset and the param maps.
+    fn __traverse__(&self, visit: pyo3::PyVisit<'_>) -> Result<(), pyo3::PyTraverseError> {
+        if !self.gc_ready.get() {
+            return Ok(());
+        }
+        visit.call(&self.fit)?;
+        visit.call(&self.dataset)?;
+        for map in &self.maps {
+            visit.call(map)?;
+        }
+        Ok(())
+    }
+
+    /// Break a reference cycle that the garbage collector found unreachable: the iterator drops
+    /// its param maps, and so yields no more models.
+    fn __clear__(&mut self) {
+        if self.gc_ready.get() {
+            self.maps.clear();
+        }
+    }
+
+    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
+        slf
+    }
+
+    fn __next__(&self, py: Python<'_>) -> PyResult<(usize, Py<PyAny>)> {
+        let index = {
+            let mut counter = self
+                .counter
+                .lock()
+                .map_err(|_| PyValueError::new_err("the iterator is poisoned"))?;
+            let index = *counter;
+            *counter += 1;
+            index
+        };
+        if index >= self.maps.len() {
+            return Err(pyo3::exceptions::PyStopIteration::new_err(
+                "No models remaining.",
+            ));
+        }
+        let model = self
+            .fit
+            .bind(py)
+            .call1((self.dataset.bind(py), self.maps[index].bind(py)))?;
+        Ok((index, model.unbind()))
+    }
+}
+
+/// `fitMultiple(dataset, paramMaps)`, as PySpark's `Estimator.fitMultiple`: the iterator of the
+/// fits of a copy of the estimator, one per param map.
+pub(super) fn fit_multiple<'py>(
+    slf: &Bound<'py, PyAny>,
+    dataset: &Bound<'py, PyAny>,
+    param_maps: &Bound<'py, PyAny>,
+) -> PyResult<Py<PyFitMultipleIterator>> {
+    let estimator = slf.call_method0("copy")?;
+    let maps = param_maps
+        .try_iter()?
+        .map(|m| m.map(Bound::unbind))
+        .collect::<PyResult<Vec<_>>>()?;
+    object::new_py(
+        slf.py(),
+        PyFitMultipleIterator {
+            fit: estimator.getattr("fit")?.unbind(),
+            dataset: dataset.clone().unbind(),
+            maps,
+            counter: std::sync::Mutex::new(0),
+            gc_ready: crate::gc::GcReady::new(),
+        },
+    )
 }
 
 /// Check the `params` of a transform or an evaluate, as the `Transformer.transform` and

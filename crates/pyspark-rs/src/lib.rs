@@ -330,7 +330,7 @@ fn _pyspark(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ml::object::ml_watch_traverses, m)?)?;
     ml::object::register_class::<ml::PyMLModel>(m)?;
     ml::persistence::register(m)?;
-    ml::object::register_class::<ml::params_api::PyFitMultipleIterator>(m)?;
+    ml::object::register_class::<ml::PyFitMultipleIterator>(m)?;
     ml::classification::register(m)?;
     ml::clustering::register(m)?;
     ml::regression::register(m)?;

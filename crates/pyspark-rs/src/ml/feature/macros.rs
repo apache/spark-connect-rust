@@ -259,8 +259,8 @@ macro_rules! feature_estimator {
                 slf: &Bound<'py, Self>,
                 dataset: &Bound<'py, PyAny>,
                 paramMaps: &Bound<'py, PyAny>,
-            ) -> PyResult<Py<params_api::PyFitMultipleIterator>> {
-                params_api::fit_multiple(slf.as_any(), dataset, paramMaps)
+            ) -> PyResult<Py<base::PyFitMultipleIterator>> {
+                base::fit_multiple(slf.as_any(), dataset, paramMaps)
             }
         }
 
