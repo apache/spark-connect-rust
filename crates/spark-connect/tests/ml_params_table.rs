@@ -20,14 +20,14 @@ mod evaluation;
 mod feature;
 #[path = "ml_params_table/fpm.rs"]
 mod fpm;
-#[path = "ml_params_table/no_rust_type.rs"]
-mod no_rust_type;
 #[path = "ml_params_table/recommendation.rs"]
 mod recommendation;
 #[path = "ml_params_table/regression.rs"]
 mod regression;
 #[path = "ml_params_table/tuning_pipeline.rs"]
 mod tuning_pipeline;
+#[path = "ml_params_table/without_params.rs"]
+mod without_params;
 
 /// The golden classes whose params are converted, with the `PARAM_NAMES` of their Rust type.
 fn converted() -> Vec<(&'static str, &'static [&'static str])> {
@@ -40,7 +40,6 @@ fn converted() -> Vec<(&'static str, &'static [&'static str])> {
         recommendation::CONVERTED,
         evaluation::CONVERTED,
         tuning_pipeline::CONVERTED,
-        no_rust_type::CONVERTED,
     ]
     .concat()
 }
@@ -56,7 +55,7 @@ fn excluded() -> Vec<(&'static str, &'static str)> {
         recommendation::EXCLUDED,
         evaluation::EXCLUDED,
         tuning_pipeline::EXCLUDED,
-        no_rust_type::EXCLUDED,
+        without_params::EXCLUDED,
     ]
     .concat()
 }

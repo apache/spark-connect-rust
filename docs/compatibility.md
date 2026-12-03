@@ -1467,13 +1467,12 @@ modules stay PySpark's deprecated ones, unchanged. Each class has, where its PyS
     `(udf_of_a_lambda("x") > 0) & transformed.exists()`), and at the lock of the model where the
     model comes first (`transformed.select(udf_of_a_lambda("x"))`), as PySpark's, and cloudpickle,
     which pickles the lambda, at the lock.
-  - The DataFrames of the models of PySpark's own `pyspark.ml` classes, which build PySpark's
-    plans over the drop-in's DataFrames (`pyspark.ml.regression.LinearRegression`, where the
-    drop-in's own classes are those of `pyspark.ml.connect`), are refused as PySpark's: a DataFrame
-    of such a plan (`DataFrame(plan, session)`) reaches what PySpark's pickle of the plan reaches,
-    of the models and the summaries that the plan keeps (`__source_transformer__`,
-    `__source_instance__`), its child first (the plan of a DataFrame of the drop-in, of the
-    functions of its UDFs, at which a plain pickle fails first). So a transform
+  - The retained upstream model classes can build Python plans over the drop-in's DataFrames.
+    The pickle tests use `GeneralizedLinearRegressionModel` from `pyspark.ml._upstream.regression`
+    for this case. The public class in `pyspark.ml.regression` delegates to Rust.
+    When pickling a `DataFrame(plan, session)`, pickle visits the child plan before the
+    models and summaries that the plan retains (`__source_transformer__`, `__source_instance__`).
+    A Python UDF in the child plan can therefore fail to pickle first. So a transform
     of such a model, and a DataFrame of a method of it or of the summary of its `evaluate`, raise
     the error of the lock of the model, and a DataFrame of a method of its training summary the
     AttributeError of the session of the summary's `_summary_dataset` (of `pickle`) and the
