@@ -10,7 +10,7 @@ use crate::ml::meta::{
     ONE_VS_REST_CLASS, ONE_VS_REST_MODEL_CLASS,
 };
 use crate::ml::{
-    join_path, json_object, load_stage, meta, save_metadata, tuning,
+    array_to_vector, join_path, json_object, load_stage, meta, save_metadata, tuning,
     DecisionTreeClassificationModel, DecisionTreeClassifier, Estimator, FMClassificationModel,
     FMClassifier, GBTClassificationModel, GBTClassifier, LinearSVC, LinearSVCModel,
     LogisticRegression, LogisticRegressionModel, MetaSave, Metadata, MlOperator, MlValue, MlWriter,
@@ -443,7 +443,6 @@ impl OneVsRestModel {
     /// column, which the rawPrediction and the prediction are derived from.
     fn transformed(&self, df: &DataFrame) -> spark_connect_core::error::Result<DataFrame> {
         use crate::column::{col, lit, Column};
-        use crate::expression::Expression;
         use crate::functions::{array, array_append};
         if df.session.session_id() != self.session_id {
             return Err(SparkError::value_msg(
@@ -484,13 +483,7 @@ impl OneVsRestModel {
             })?;
         let mut result = aggregated;
         if !raw.is_empty() {
-            result = result.with_column(
-                raw,
-                Column::new(Expression::function(
-                    "array_to_vector",
-                    vec![col(&acc).expression().clone()],
-                )),
-            );
+            result = result.with_column(raw, array_to_vector(&acc));
         }
         let prediction = self.params.string_or("predictionCol", "prediction");
         if !prediction.is_empty() {
