@@ -218,7 +218,7 @@ enum NameCheck {
 impl Tls {
     /// The TLS of a channel to `domain` (a host name or an IP address, without brackets), whose
     /// sessions trust `roots`. As tonic's TLS connector: TLS 1.2 and 1.3 of the default crypto
-    /// provider, or of ring, and the ALPN of HTTP/2. The certificates of a PEM that cannot be
+    /// provider, or of AWS-LC, and the ALPN of HTTP/2. The certificates of a PEM that cannot be
     /// parsed are skipped; of none to trust, the TLS is made all the same, and each attempt
     /// fails. The error is the message of what cannot be configured.
     pub(crate) fn new(domain: &str, roots: Roots<'_>) -> Result<Self, String> {
@@ -285,7 +285,7 @@ impl Tls {
         use rustls::pki_types::{pem::PemObject, CertificateDer};
         let provider = rustls::crypto::CryptoProvider::get_default()
             .cloned()
-            .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));
+            .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
         let certificates = |pem: &[u8]| -> Vec<CertificateDer<'static>> {
             CertificateDer::pem_slice_iter(pem)
                 .filter_map(Result::ok)

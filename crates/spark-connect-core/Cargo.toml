@@ -44,7 +44,7 @@ stacker = "0.1"
 # The TLS sessions of the channels, which the connector makes itself, as tonic's own TLS (its
 # `tls-ring` and `tls-native-roots` features, which the client does not use) makes them, so that the
 # settings of a TLS server are bounded by the connect deadline and its failures have grpcio's texts.
-tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "ring"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12", "aws_lc_rs"] }
 rustls-native-certs = "0.8"
 
 [target.'cfg(unix)'.dependencies]
@@ -68,7 +68,7 @@ tonic = { workspace = true, features = ["server", "router"] }
 # The paused clock of the tests of the backoff of the connections.
 tokio = { workspace = true, features = ["test-util"] }
 # The certificates and the keys of the TLS servers of the tests, made as the tests run, so that
-# no key is kept in the source; of ring, which rustls builds on here.
+# no key is kept in the source.
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 tempfile = "3"
 tonic-prost.workspace = true
