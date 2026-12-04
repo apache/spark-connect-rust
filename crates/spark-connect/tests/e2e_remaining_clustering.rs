@@ -3,11 +3,12 @@ mod common;
 
 use common::live_session;
 use serde_json::Value as Json;
-use spark_connect::column::{col, lit_string};
-use spark_connect::expression::Expression;
-use spark_connect::ml::{array_to_vector, Model, PowerIterationClustering, Transformer, LDA};
+use spark_connect::column::col;
+use spark_connect::ml::{
+    array_to_vector, vector_to_array, Model, PowerIterationClustering, Transformer, LDA,
+};
 use spark_connect::row::Value;
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::{DataFrame, SparkSession};
 
 fn fixture() -> Json {
     serde_json::from_str(include_str!(
@@ -41,13 +42,7 @@ fn documents(s: &SparkSession, rows: &Json) -> DataFrame {
 }
 
 fn topics(df: DataFrame) -> Vec<Vec<f64>> {
-    let vector = Column::new(Expression::function(
-        "vector_to_array",
-        vec![
-            col("topics").expression().clone(),
-            lit_string("float64").expression().clone(),
-        ],
-    ));
+    let vector = vector_to_array("topics");
     df.order_by(vec![col("id").asc().expression().clone()])
         .select([vector])
         .collect()

@@ -2,23 +2,14 @@
 mod common;
 
 use common::live_session;
-use spark_connect::column::{col, lit_double, lit_string};
-use spark_connect::expression::Expression;
-use spark_connect::ml::{array_to_vector, DecisionTreeClassifier, Estimator, Model, Transformer};
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::column::{col, lit_double};
+use spark_connect::ml::{
+    array_to_vector, vector_to_array, DecisionTreeClassifier, Estimator, Model, Transformer,
+};
+use spark_connect::{DataFrame, SparkSession};
 
 fn vectors(s: &SparkSession, sql: &str, name: &str) -> DataFrame {
     s.sql(sql).unwrap().with_column(name, array_to_vector("xs"))
-}
-
-fn vector_array(name: &str) -> Column {
-    Column::new(Expression::function(
-        "vector_to_array",
-        vec![
-            col(name).expression().clone(),
-            lit_string("float64").expression().clone(),
-        ],
-    ))
 }
 
 fn predictions(df: DataFrame, name: &str) -> Vec<f64> {
@@ -99,7 +90,11 @@ fn decision_tree_classifier_learns_nonlinear_labels_and_keeps_cached_models_aliv
         vec![0.0, 1.0, 1.0, 0.0]
     );
     let vectors = output
-        .select([vector_array("probs"), vector_array("votes"), col("leaves")])
+        .select([
+            vector_to_array("probs"),
+            vector_to_array("votes"),
+            col("leaves"),
+        ])
         .collect()
         .unwrap();
     for row in vectors {
@@ -154,8 +149,8 @@ fn decision_tree_classifier_supports_multiclass_probabilities_and_leaf_indices()
     let rows = output
         .order_by(vec![col("id").asc().expression().clone()])
         .select([
-            vector_array("probability"),
-            vector_array("rawPrediction"),
+            vector_to_array("probability"),
+            vector_to_array("rawPrediction"),
             col("leaves"),
         ])
         .collect()

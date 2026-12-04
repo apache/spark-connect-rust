@@ -11,10 +11,9 @@ mod tree_classification;
 
 use common::live_session;
 use serde_json::{json, Value};
-use spark_connect::column::{col, lit_string};
-use spark_connect::expression::Expression;
+use spark_connect::column::col;
 use spark_connect::ml::{
-    BinaryClassificationSummary, ClassificationModel, ClassificationSummary,
+    vector_to_array, BinaryClassificationSummary, ClassificationModel, ClassificationSummary,
     DecisionTreeClassificationModel, DecisionTreeClassifier, DecisionTreeModel, Estimator,
     GBTClassificationModel, GBTClassifier, MlSummary, MlVector, Model, PredictionModel,
     ProbabilisticClassificationModel, RandomForestClassificationModel, RandomForestClassifier,
@@ -22,7 +21,6 @@ use spark_connect::ml::{
     TreeEnsembleModel,
 };
 use spark_connect::row::{Row, Value as RowValue};
-use spark_connect::Column;
 use spark_connect::DataFrame;
 use tree_classification::{assert_close, dataset, expected, vector_json};
 
@@ -179,20 +177,8 @@ fn predictions_rows(frame: DataFrame) -> Vec<Vec<f64>> {
     sorted_rows(frame.select([
         col("label"),
         col("weight"),
-        Column::new(Expression::function(
-            "vector_to_array",
-            vec![
-                col("rawPrediction").expression().clone(),
-                lit_string("float64").expression().clone(),
-            ],
-        )),
-        Column::new(Expression::function(
-            "vector_to_array",
-            vec![
-                col("probability").expression().clone(),
-                lit_string("float64").expression().clone(),
-            ],
-        )),
+        vector_to_array("rawPrediction"),
+        vector_to_array("probability"),
         col("prediction"),
     ]))
 }
