@@ -86,6 +86,8 @@ impl Default for AFTSurvivalRegression {
     }
 }
 
+impl_typed_estimator!(AFTSurvivalRegression, AFTSurvivalRegressionModel);
+
 impl Estimator for AFTSurvivalRegression {
     fn operator(&self) -> &MlOperator {
         &self.operator

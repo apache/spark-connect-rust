@@ -248,6 +248,8 @@ impl Default for CrossValidator {
     }
 }
 
+impl_typed_estimator!(CrossValidator, CrossValidatorModel, scoped fit_validator);
+
 impl Estimator for CrossValidator {
     fn operator(&self) -> &MlOperator {
         &self.operator

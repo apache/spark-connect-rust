@@ -185,6 +185,8 @@ impl Default for TrainValidationSplit {
     }
 }
 
+impl_typed_estimator!(TrainValidationSplit, TrainValidationSplitModel, scoped fit_validator);
+
 impl Estimator for TrainValidationSplit {
     fn operator(&self) -> &MlOperator {
         &self.operator

@@ -3,7 +3,9 @@ mod common;
 
 use common::live_session;
 use spark_connect::column::{col, lit};
-use spark_connect::ml::{array_to_vector, KMeans, Model, Transformer};
+use spark_connect::ml::{
+    array_to_vector, KMeans, KMeansModel, Model, Params, Transformer, TypedEstimator,
+};
 use spark_connect::DataFrame;
 
 fn vectorize(df: DataFrame, name: &str) -> DataFrame {
@@ -173,6 +175,33 @@ fn kmeans_block_solver_random_initialization_and_three_clusters() {
         &predictions(model.transform(&held_out).unwrap(), "prediction"),
         &[0, 0, 1, 2, 2],
     );
+    s.stop().unwrap();
+}
+
+#[test]
+fn kmeans_fit_multiple_returns_typed_models_in_grid_order() {
+    let Some(s) = live_session() else {
+        return;
+    };
+    let training = vectorize(
+        s.sql("SELECT array(double(id)) AS xs FROM range(12)")
+            .unwrap(),
+        "input",
+    );
+    let estimator = KMeans::new()
+        .set_features_col("input")
+        .set_seed(42)
+        .set_k(4);
+    let maps = [2, 3].map(|k| Params::new().set_param_int32("k", k));
+
+    let models: Vec<KMeansModel> = estimator.fit_multiple(&training, &maps).unwrap();
+    let centers: Vec<_> = models
+        .iter()
+        .map(|m| m.cluster_centers().unwrap().len())
+        .collect();
+    assert_eq!(centers, [2, 3]);
+    assert_eq!(estimator.k(), 4);
+    assert!(estimator.fit_multiple(&training, &[]).unwrap().is_empty());
     s.stop().unwrap();
 }
 

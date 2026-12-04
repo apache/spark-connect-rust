@@ -79,6 +79,8 @@ impl Default for FMClassifier {
     }
 }
 
+impl_typed_estimator!(FMClassifier, FMClassificationModel);
+
 impl Estimator for FMClassifier {
     fn operator(&self) -> &MlOperator {
         &self.operator

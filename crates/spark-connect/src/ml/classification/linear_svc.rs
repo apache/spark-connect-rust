@@ -63,6 +63,8 @@ impl Default for LinearSVC {
     }
 }
 
+impl_typed_estimator!(LinearSVC, LinearSVCModel);
+
 impl Estimator for LinearSVC {
     fn operator(&self) -> &MlOperator {
         &self.operator
@@ -265,7 +267,7 @@ impl LinearSVC {
         df: &DataFrame,
         param_maps: &[Params],
     ) -> Result<Vec<LinearSVCModel>> {
-        crate::ml::base::fit_multiple(self, df, param_maps, Self::fit)
+        crate::ml::TypedEstimator::fit_multiple(self, df, param_maps)
     }
 
     /// The estimator that `write().save(path)` saved, as `LinearSVC.load` of PySpark reads it.

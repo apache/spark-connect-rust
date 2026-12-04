@@ -66,6 +66,8 @@ impl Default for NaiveBayes {
     }
 }
 
+impl_typed_estimator!(NaiveBayes, NaiveBayesModel);
+
 impl Estimator for NaiveBayes {
     fn operator(&self) -> &MlOperator {
         &self.operator

@@ -314,6 +314,8 @@ fn memory_and_disk() -> proto::StorageLevel {
     }
 }
 
+impl_typed_estimator!(OneVsRest, OneVsRestModel, scoped fit);
+
 impl Estimator for OneVsRest {
     fn operator(&self) -> &MlOperator {
         &self.operator

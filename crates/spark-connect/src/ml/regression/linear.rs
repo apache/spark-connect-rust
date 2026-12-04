@@ -94,6 +94,8 @@ impl Default for LinearRegression {
     }
 }
 
+impl_typed_estimator!(LinearRegression, LinearRegressionModel);
+
 impl Estimator for LinearRegression {
     fn operator(&self) -> &MlOperator {
         &self.operator
@@ -212,7 +214,7 @@ impl LinearRegression {
         df: &DataFrame,
         param_maps: &[Params],
     ) -> Result<Vec<LinearRegressionModel>> {
-        crate::ml::base::fit_multiple(self, df, param_maps, Self::fit)
+        crate::ml::TypedEstimator::fit_multiple(self, df, param_maps)
     }
 
     /// The estimator saved at `path`, as `LinearRegression.load` of PySpark.

@@ -86,6 +86,8 @@ impl Default for GaussianMixture {
     }
 }
 
+impl_typed_estimator!(GaussianMixture, GaussianMixtureModel);
+
 impl Estimator for GaussianMixture {
     fn operator(&self) -> &MlOperator {
         &self.operator

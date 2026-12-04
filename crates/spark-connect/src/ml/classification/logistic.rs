@@ -61,6 +61,8 @@ impl Default for LogisticRegression {
     }
 }
 
+impl_typed_estimator!(LogisticRegression, LogisticRegressionModel);
+
 impl Estimator for LogisticRegression {
     fn operator(&self) -> &MlOperator {
         &self.operator
@@ -589,7 +591,7 @@ impl LogisticRegression {
         df: &DataFrame,
         param_maps: &[Params],
     ) -> Result<Vec<LogisticRegressionModel>> {
-        crate::ml::base::fit_multiple(self, df, param_maps, Self::fit)
+        crate::ml::TypedEstimator::fit_multiple(self, df, param_maps)
     }
 
     /// The estimator that `write().save(path)` saved, as `LogisticRegression.load` of PySpark

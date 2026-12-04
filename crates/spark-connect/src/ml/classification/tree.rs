@@ -75,6 +75,8 @@ impl Default for DecisionTreeClassifier {
     }
 }
 
+impl_typed_estimator!(DecisionTreeClassifier, DecisionTreeClassificationModel);
+
 impl Estimator for DecisionTreeClassifier {
     fn operator(&self) -> &MlOperator {
         &self.operator
@@ -192,6 +194,8 @@ impl Default for GBTClassifier {
     }
 }
 
+impl_typed_estimator!(GBTClassifier, GBTClassificationModel);
+
 impl Estimator for GBTClassifier {
     fn operator(&self) -> &MlOperator {
         &self.operator
@@ -305,6 +309,8 @@ impl Default for RandomForestClassifier {
         Self::new()
     }
 }
+
+impl_typed_estimator!(RandomForestClassifier, RandomForestClassificationModel);
 
 impl Estimator for RandomForestClassifier {
     fn operator(&self) -> &MlOperator {
