@@ -2,23 +2,12 @@
 mod common;
 
 use common::live_session;
-use spark_connect::column::{col, lit_double, lit_string};
-use spark_connect::expression::Expression;
-use spark_connect::ml::{array_to_vector, Model, NaiveBayes, Transformer};
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::column::{col, lit_double};
+use spark_connect::ml::{array_to_vector, vector_to_array, Model, NaiveBayes, Transformer};
+use spark_connect::{DataFrame, SparkSession};
 
 fn vectors(s: &SparkSession, sql: &str, name: &str) -> DataFrame {
     s.sql(sql).unwrap().with_column(name, array_to_vector("xs"))
-}
-
-fn vector_array(name: &str) -> Column {
-    Column::new(Expression::function(
-        "vector_to_array",
-        vec![
-            col(name).expression().clone(),
-            lit_string("float64").expression().clone(),
-        ],
-    ))
 }
 
 fn predictions(df: DataFrame, name: &str) -> Vec<f64> {
@@ -104,7 +93,7 @@ fn naive_bayes_model_types_learn_multiclass_labels_and_keep_independent_cached_m
             "{model_type}"
         );
         let rows = lazy
-            .select([vector_array("probs"), vector_array("scores")])
+            .select([vector_to_array("probs"), vector_to_array("scores")])
             .collect()
             .unwrap();
         for row in rows {
@@ -140,8 +129,8 @@ fn naive_bayes_weights_and_smoothing_produce_the_expected_priors() {
                 .unwrap()
                 .select([
                     col("prediction"),
-                    vector_array("probability"),
-                    vector_array("rawPrediction"),
+                    vector_to_array("probability"),
+                    vector_to_array("rawPrediction"),
                 ])
                 .collect()
                 .unwrap();
@@ -187,8 +176,8 @@ fn naive_bayes_thresholds_and_optional_vector_outputs() {
             .unwrap()
             .select([
                 col("prediction"),
-                vector_array("probability"),
-                vector_array("rawPrediction"),
+                vector_to_array("probability"),
+                vector_to_array("rawPrediction"),
             ])
             .collect()
             .unwrap()

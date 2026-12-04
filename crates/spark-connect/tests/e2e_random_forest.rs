@@ -2,23 +2,14 @@
 mod common;
 
 use common::live_session;
-use spark_connect::column::{col, lit_double, lit_string};
-use spark_connect::expression::Expression;
-use spark_connect::ml::{array_to_vector, Estimator, Model, RandomForestClassifier, Transformer};
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::column::{col, lit_double};
+use spark_connect::ml::{
+    array_to_vector, vector_to_array, Estimator, Model, RandomForestClassifier, Transformer,
+};
+use spark_connect::{DataFrame, SparkSession};
 
 fn vectors(s: &SparkSession, sql: &str, name: &str) -> DataFrame {
     s.sql(sql).unwrap().with_column(name, array_to_vector("xs"))
-}
-
-fn vector_array(name: &str) -> Column {
-    Column::new(Expression::function(
-        "vector_to_array",
-        vec![
-            col(name).expression().clone(),
-            lit_string("float64").expression().clone(),
-        ],
-    ))
 }
 
 fn predictions(df: DataFrame, name: &str) -> Vec<f64> {
@@ -105,9 +96,9 @@ fn random_forest_learns_nonlinear_labels_and_keeps_cached_models_alive() {
     );
     let vectors = output
         .select([
-            vector_array("probs"),
-            vector_array("votes"),
-            vector_array("leaves"),
+            vector_to_array("probs"),
+            vector_to_array("votes"),
+            vector_to_array("leaves"),
         ])
         .collect()
         .unwrap();
@@ -162,9 +153,9 @@ fn random_forest_supports_multiclass_probabilities_and_leaf_indices() {
     let rows = output
         .order_by(vec![col("id").asc().expression().clone()])
         .select([
-            vector_array("probability"),
-            vector_array("rawPrediction"),
-            vector_array("leaves"),
+            vector_to_array("probability"),
+            vector_to_array("rawPrediction"),
+            vector_to_array("leaves"),
         ])
         .collect()
         .unwrap();

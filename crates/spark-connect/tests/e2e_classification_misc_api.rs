@@ -10,18 +10,17 @@ mod ml_golden;
 use common::live_session;
 use serde_json::Value;
 use spark_connect::column::col;
-use spark_connect::expression::Expression;
 use spark_connect::ml::{
-    array_to_vector, fetch, load_metadata, load_stage, BinaryClassificationEvaluator,
-    BinaryClassificationSummary, ClassificationModel, ClassificationSummary, Classifier,
-    CrossValidator, CrossValidatorModel, Estimator, FMClassificationModel, FMClassifier, FetchArg,
-    LogisticRegression, MlMatrix, MlTarget, MlValue, MlVector, Model,
-    MultilayerPerceptronClassificationModel, MultilayerPerceptronClassifier, NaiveBayes,
-    NaiveBayesModel, OneVsRest, OneVsRestModel, ParamGridBuilder, ParamMap, Pipeline,
+    array_to_vector, fetch, load_metadata, load_stage, vector_to_array,
+    BinaryClassificationEvaluator, BinaryClassificationSummary, ClassificationModel,
+    ClassificationSummary, Classifier, CrossValidator, CrossValidatorModel, Estimator,
+    FMClassificationModel, FMClassifier, FetchArg, LogisticRegression, MlMatrix, MlTarget, MlValue,
+    MlVector, Model, MultilayerPerceptronClassificationModel, MultilayerPerceptronClassifier,
+    NaiveBayes, NaiveBayesModel, OneVsRest, OneVsRestModel, ParamGridBuilder, ParamMap, Pipeline,
     PipelineModel, PipelineStage, PredictionModel, ProbabilisticClassificationModel, SubModel,
     TrainingSummary, Transformer,
 };
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::{DataFrame, SparkSession};
 
 const MODELS: &str = include_str!("../../../tests/golden/classification_models.json");
 const SUMMARIES: &str = include_str!("../../../tests/golden/classification_summaries.json");
@@ -541,15 +540,7 @@ fn one_vs_rest_golden_transform(root: &Value) -> Vec<(f64, f64, Vec<f64>, f64)> 
 fn one_vs_rest_rows(df: &DataFrame) -> Vec<(f64, f64, Vec<f64>, f64)> {
     use spark_connect::column::lit;
     use spark_connect::functions::get;
-    let scores = Column::new(Expression::function(
-        "vector_to_array",
-        vec![
-            col("rawPrediction").expression().clone(),
-            spark_connect::column::lit_string("float64")
-                .expression()
-                .clone(),
-        ],
-    ));
+    let scores = vector_to_array("rawPrediction");
     let raw = |index: i64, name: &str| get(scores.clone(), lit(index)).alias(name);
     let rows = df
         .select([

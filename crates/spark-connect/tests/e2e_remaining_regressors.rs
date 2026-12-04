@@ -2,12 +2,13 @@
 mod common;
 
 use common::live_session;
-use spark_connect::column::{col, lit, lit_double, lit_string};
-use spark_connect::expression::Expression;
+use spark_connect::column::{col, lit, lit_double};
+use spark_connect::functions::get;
 use spark_connect::ml::{
-    array_to_vector, AFTSurvivalRegression, Estimator, FMRegressor, IsotonicRegression, Transformer,
+    array_to_vector, vector_to_array, AFTSurvivalRegression, Estimator, FMRegressor,
+    IsotonicRegression, Transformer,
 };
-use spark_connect::{Column, DataFrame};
+use spark_connect::DataFrame;
 
 fn vectorize(df: DataFrame) -> DataFrame {
     df.with_column("input", array_to_vector("xs"))
@@ -77,19 +78,10 @@ fn aft_matches_official_censoring_quantiles_and_intercept() {
             .set_aggregation_depth(2)
             .set_max_block_size_in_mb(1.0);
         let mut model = estimator.fit(&train).unwrap();
-        let quantiles = Expression::function(
-            "vector_to_array",
-            vec![
-                col("quantiles").expression().clone(),
-                lit_string("float64").expression().clone(),
-            ],
-        );
+        let quantiles = vector_to_array("quantiles");
         let mut cols = vec![col("pred")];
         for i in 0..3 {
-            cols.push(Column::new(Expression::function(
-                "get",
-                vec![quantiles.clone(), lit(i).expression().clone()],
-            )));
+            cols.push(get(quantiles.clone(), lit(i)));
         }
         let lazy = model
             .transform(&train)

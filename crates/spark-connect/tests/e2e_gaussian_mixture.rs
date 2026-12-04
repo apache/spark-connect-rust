@@ -2,11 +2,10 @@
 mod common;
 
 use common::live_session;
-use spark_connect::column::{col, lit_double, lit_string};
-use spark_connect::expression::Expression;
-use spark_connect::ml::{array_to_vector, GaussianMixture, Model, Transformer};
+use spark_connect::column::{col, lit_double};
+use spark_connect::ml::{array_to_vector, vector_to_array, GaussianMixture, Model, Transformer};
 use spark_connect::row::Value;
-use spark_connect::{Column, DataFrame, SparkSession};
+use spark_connect::{DataFrame, SparkSession};
 
 fn vectors(s: &SparkSession, sql: &str, name: &str) -> DataFrame {
     s.sql(sql).unwrap().with_column(name, array_to_vector("xs"))
@@ -16,19 +15,9 @@ fn training(s: &SparkSession, shift: i32, name: &str) -> DataFrame {
     vectors(s,&format!("SELECT array(CASE WHEN id<40 THEN -5.0D ELSE 5.0D END + {shift} + sin(id)*0.5D) xs, 1.0D weight FROM range(80)"),name)
 }
 
-fn vector_array(name: &str) -> Column {
-    Column::new(Expression::function(
-        "vector_to_array",
-        vec![
-            col(name).expression().clone(),
-            lit_string("float64").expression().clone(),
-        ],
-    ))
-}
-
 fn outputs(df: DataFrame, prediction: &str, probability: &str) -> Vec<(i64, Vec<f64>)> {
     df.order_by(vec![col("id").asc().expression().clone()])
-        .select([col(prediction), vector_array(probability)])
+        .select([col(prediction), vector_to_array(probability)])
         .collect()
         .unwrap()
         .into_iter()

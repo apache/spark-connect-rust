@@ -1187,8 +1187,8 @@ fn ml_estimators_and_transformers() {
         return;
     }
     use spark_connect::ml::{
-        array_to_vector, Estimator, MaxAbsScaler, StandardScaler, StringIndexer, Transformer,
-        VectorAssembler,
+        array_to_vector, vector_to_array, Estimator, MaxAbsScaler, StandardScaler, StringIndexer,
+        Transformer, VectorAssembler,
     };
 
     let s = session();
@@ -1214,16 +1214,7 @@ fn ml_estimators_and_transformers() {
     let assembled = va
         .transform(&df)
         .expect("transform VectorAssembler")
-        .with_column(
-            "values",
-            spark_connect::Column::new(spark_connect::expression::Expression::function(
-                "vector_to_array",
-                vec![
-                    col("assembled").expression().clone(),
-                    lit_string("float64").expression().clone(),
-                ],
-            )),
-        )
+        .with_column("values", vector_to_array("assembled"))
         .select(vec![col("a"), col("values")])
         .collect()
         .expect("collect assembled vectors");
