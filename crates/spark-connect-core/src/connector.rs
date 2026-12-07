@@ -283,9 +283,13 @@ impl Tls {
     /// The roots of `roots`, and the crypto provider (see [`Tls::new`]).
     fn store_of(roots: Roots<'_>) -> (rustls::RootCertStore, Arc<rustls::crypto::CryptoProvider>) {
         use rustls::pki_types::{pem::PemObject, CertificateDer};
+        // rustls 0.23.48 deprecates ring's provider, which has no post-quantum key exchange; the
+        // client builds rustls on ring (see Cargo.toml), and an installed default provider wins.
+        #[allow(deprecated)]
+        let ring = rustls::crypto::ring::default_provider;
         let provider = rustls::crypto::CryptoProvider::get_default()
             .cloned()
-            .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));
+            .unwrap_or_else(|| Arc::new(ring()));
         let certificates = |pem: &[u8]| -> Vec<CertificateDer<'static>> {
             CertificateDer::pem_slice_iter(pem)
                 .filter_map(Result::ok)
