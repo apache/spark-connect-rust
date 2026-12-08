@@ -45,11 +45,11 @@ impl PlanArgs {
     /// `value` of a protobuf string field, as upb converts it: a str, or bytes of UTF-8. A str
     /// that UTF-8 cannot encode, bytes that are not UTF-8, or another object, is recorded with
     /// the error that protobuf raises for it ([`crate::dataframe::unbuildable_str_error`]), and
-    /// is [`rendered`] in its place.
+    /// is [`rendered`] in its place. The value is converted once ([`crate::dataframe::sent_str`]).
     pub(crate) fn str(&mut self, value: &Bound<'_, PyAny>) -> PyResult<String> {
-        match crate::dataframe::unbuildable_str_error(value)? {
-            None => crate::str_argument(value),
-            Some(error) => {
+        match crate::dataframe::sent_str(value)? {
+            Ok(text) => Ok(text),
+            Err(error) => {
                 self.record(error);
                 rendered(value)
             }
