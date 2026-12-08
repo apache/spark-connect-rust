@@ -5892,7 +5892,19 @@ impl PyStructField {
             return Ok(false);
         }
         let dict = pyo3::intern!(slf.py(), "__dict__");
-        type_level(slf.py(), || slf.getattr(dict)?.eq(other.getattr(dict)?))
+        type_level(slf.py(), || {
+            // Of two fields of the native class, of the dicts of their objects, which their
+            // `__dict__` gives, of no read of the attribute (see `native_field_dict`).
+            if let (Ok(a), Ok(b)) = (
+                slf.as_any().cast_exact::<PyStructField>(),
+                other.cast_exact::<PyStructField>(),
+            ) {
+                if let (Some(a), Some(b)) = (native_field_dict(a), native_field_dict(b)) {
+                    return a.eq(b);
+                }
+            }
+            slf.getattr(dict)?.eq(other.getattr(dict)?)
+        })
     }
     /// pyspark: `hash(str(self))` (inherited from `DataType`). Defining `__eq__` alone
     /// would leave StructField unhashable.
@@ -9142,6 +9154,38 @@ mod json_is_core_tests {
             let of_field = array(field(long(py), yes.clone(), empty()), yes.clone());
             assert!(!json_is_core(py, &of_field).unwrap());
             assert!(!json_is_core(py, &one).unwrap());
+        });
+    }
+}
+
+#[cfg(test)]
+mod field_eq_tests {
+    use super::*;
+
+    fn field<'py>(py: Python<'py>, name: &str) -> Bound<'py, PyStructField> {
+        let field = Bound::new(py, field_base()).unwrap();
+        field.setattr("name", name).unwrap();
+        field.setattr("nullable", true).unwrap();
+        field
+    }
+
+    #[test]
+    fn fields_of_the_native_class_are_equal_of_their_dicts() {
+        Python::initialize();
+        Python::attach(|py| {
+            let (a, b) = (field(py, "a"), field(py, "a"));
+            assert!(PyStructField::__eq__(&a, b.as_any()).unwrap());
+            assert!(!PyStructField::__eq__(&a, field(py, "b").as_any()).unwrap());
+            b.setattr("tag", 1).unwrap();
+            assert!(!PyStructField::__eq__(&a, b.as_any()).unwrap());
+            // Fields of no `__dict__` yet are equal of the empty dicts that their getter makes.
+            let (bare, other) = (
+                Bound::new(py, field_base()).unwrap(),
+                Bound::new(py, field_base()).unwrap(),
+            );
+            assert!(PyStructField::__eq__(&bare, other.as_any()).unwrap());
+            assert!(!PyStructField::__eq__(&bare, a.as_any()).unwrap());
+            assert!(!PyStructField::__eq__(&a, py.None().bind(py)).unwrap());
         });
     }
 }
