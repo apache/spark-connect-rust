@@ -29543,6 +29543,73 @@ def test_local_rows_of_an_inferred_schema_are_serialized_by_its_udt_objects_as_p
     assert table.to_pylist() == [{"_1": {"x": 2}}, {"_1": {"x": 4}}]
 
 
+class _CountedPointUDT(_DayPointUDT):
+    """A UserDefinedType that counts the reads of its description, `jsonValue()`."""
+
+    descriptions = 0
+
+    def jsonValue(self):
+        type(self).descriptions += 1
+        return super().jsonValue()
+
+    def serialize(self, obj):
+        return [obj.x, obj.y]
+
+
+class _CountedPoint:
+    __UDT__ = _CountedPointUDT()
+
+    def __init__(self, x, y):
+        self.x, self.y = x, y
+
+
+def test_inference_describes_a_user_defined_type_once_for_all_rows_as_pyspark(mock_connect):
+    # As PySpark's `_infer_type`, whose type of a value of a user-defined type is the `__UDT__`
+    # object of its class, and `_merge_type`, which keeps the first: the type of a column of such
+    # values is described as many times for 1,000 rows as for two, not at each row. It is the
+    # type that an explicit schema of that UDT gives, of the same data.
+    spark, service = mock_connect
+
+    def sent(rows, schema):
+        _CountedPointUDT.descriptions = 0
+        df = spark.createDataFrame(rows, schema)
+        described = _CountedPointUDT.descriptions
+        return _local_rows_relation_of(service, df), described
+
+    def rows(n):
+        return [(i, _CountedPoint(float(i), 2.0)) for i in range(n)]
+
+    (few_table, _), few = sent(rows(2), ["id", "p"])
+    (table, schema), described = sent(rows(1000), ["id", "p"])
+    assert described == few
+    assert schema["fields"][1]["type"] == _CountedPoint.__UDT__.jsonValue()
+    assert table.column("p").to_pylist()[:2] == few_table.column("p").to_pylist()
+    assert table.column("p").to_pylist()[999] == [999.0, 2.0]
+    explicit = T.StructType([
+        T.StructField("id", T.LongType()), T.StructField("p", _CountedPointUDT()),
+    ])
+    (explicit_table, explicit_schema), _ = sent(rows(1000), explicit)
+    assert (table, schema) == (explicit_table, explicit_schema)
+
+    # Values of two classes, each with a `__UDT__` object of its own of one UDT class, as a
+    # dense and a sparse vector have, merge to one column, also in lists.
+    class _OtherPoint(_CountedPoint):
+        __UDT__ = _CountedPointUDT()
+
+    mixed = [(i, (_CountedPoint if i % 2 else _OtherPoint)(float(i), 1.0)) for i in range(10)]
+    (mixed_table, mixed_schema), _ = sent(mixed, ["id", "p"])
+    assert mixed_schema == schema
+    assert mixed_table.column("p").to_pylist() == [[float(i), 1.0] for i in range(10)]
+
+    def listed(n):
+        return [(i, [_CountedPoint(float(i), 0.0), _OtherPoint(1.0, float(i))]) for i in range(n)]
+
+    (_, _), few_listed = sent(listed(2), ["id", "ps"])
+    (listed_table, _), described = sent(listed(50), ["id", "ps"])
+    assert described == few_listed
+    assert listed_table.column("ps").to_pylist()[49] == [[49.0, 0.0], [1.0, 49.0]]
+
+
 class _CallsTupleLen(tuple):
     """A tuple that records the calls of its `__len__` and `__iter__`."""
 

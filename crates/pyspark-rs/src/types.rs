@@ -8716,6 +8716,15 @@ pub(crate) fn py_to_data_type(obj: &Bound<'_, PyAny>) -> PyResult<DataType> {
     lower_type(obj, MetadataOf::Strict)
 }
 
+/// Keep `obj`, a user-defined type that [`py_to_data_type`] lowered into the type of the JSON
+/// `json`, as the one lowered last of that JSON, as its lowering does (see `lowered_udts`).
+pub(crate) fn keep_lowered_udt(
+    json: &Bound<'_, pyo3::types::PyString>,
+    obj: &Bound<'_, PyAny>,
+) -> PyResult<()> {
+    lowered_udts(obj.py()).set_item(json, obj)
+}
+
 std::thread_local! {
     /// Whether a lowering of the thread read a struct, a field, an array or a map of a Python
     /// subclass, whose own reads may give elements that the lowering does not read (see

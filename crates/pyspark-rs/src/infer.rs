@@ -234,10 +234,24 @@ struct Confs {
 }
 
 /// The configurations of inference, of the settings that PySpark's `createDataFrame` reads with
-/// the others of its conversions, in one request, before it converts any data.
+/// the others of its conversions, in one request, before it converts any data, and the
+/// user-defined types that the inference of one call lowered (see [`InferenceConfs::udt_type`]).
 pub(crate) struct InferenceConfs {
     confs: Confs,
+    udts: std::cell::RefCell<Vec<LoweredUdt>>,
 }
+
+/// A `__UDT__` object that inference lowered, with its type and the JSON of the type.
+struct LoweredUdt {
+    object: Py<PyAny>,
+    data_type: DataType,
+    json: Py<PyString>,
+}
+
+/// How many `__UDT__` objects the inference of one call keeps the types of. `__UDT__` is an
+/// attribute of the class of the values in PySpark, as for its vectors and matrices, so a few
+/// objects are those of every row.
+const KEPT_UDTS: usize = 8;
 
 impl InferenceConfs {
     pub(crate) fn of_options(options: &spark_connect::ArrowInputOptions) -> Self {
@@ -248,11 +262,49 @@ impl InferenceConfs {
                 map_from_first_pair: options.infer_map_from_first_pair(),
                 prefer_timestamp_ntz: options.timestamp_type() == Some("TIMESTAMP_NTZ"),
             },
+            udts: std::cell::RefCell::new(Vec::new()),
         }
     }
 
     fn get(&self, _py: Python<'_>) -> PyResult<&Confs> {
         Ok(&self.confs)
+    }
+
+    /// The type of `udt`, the `__UDT__` of a value. PySpark's `_infer_type` takes that object as
+    /// the type, and `_merge_type` keeps the first of a class, so it reads neither `jsonValue()`
+    /// nor `sqlType()` at each row. The type of an object is lowered at the first value of it,
+    /// and that of a user-defined type whose SQL type holds no other one is kept for the other
+    /// values of the call, which keep the object as the one lowered last of its JSON, as a
+    /// lowering of it again does (`crate::types::keep_lowered_udt`).
+    fn udt_type(&self, udt: &Bound<'_, PyAny>) -> PyResult<DataType> {
+        let py = udt.py();
+        let kept = self
+            .udts
+            .borrow()
+            .iter()
+            .find(|kept| kept.object.bind(py).is(udt))
+            .map(|kept| (kept.data_type.clone(), kept.json.clone_ref(py)));
+        if let Some((data_type, json)) = kept {
+            crate::types::keep_lowered_udt(json.bind(py), udt)?;
+            return Ok(data_type);
+        }
+        // No borrow is held while the code of the type runs.
+        let data_type = crate::types::py_to_data_type(udt)?;
+        if let DataType::Udt {
+            sql_type: Some(sql_type),
+            ..
+        } = &data_type
+        {
+            if !crate::types::has_udt(sql_type) && self.udts.borrow().len() < KEPT_UDTS {
+                let json = PyString::new(py, &data_type.json()).unbind();
+                self.udts.borrow_mut().push(LoweredUdt {
+                    object: udt.clone().unbind(),
+                    data_type: data_type.clone(),
+                    json,
+                });
+            }
+        }
+        Ok(data_type)
     }
 }
 
@@ -483,7 +535,9 @@ pub(crate) fn infer_type<'py>(obj: &Bound<'py, PyAny>, o: Options<'_>) -> PyResu
     }
     if obj.hasattr(intern!(py, "__UDT__"))? {
         let udt = obj.getattr(intern!(py, "__UDT__"))?;
-        let data_type = crate::types::py_to_data_type(&udt)
+        let data_type = o
+            .confs
+            .udt_type(&udt)
             .inspect_err(|_| UNLOWERED_UDT.with(|flag| flag.set(true)))?;
         return Ok((data_type, TypeObjects::of_udt(udt)));
     }
