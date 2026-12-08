@@ -2579,18 +2579,29 @@ impl PySparkSession {
             (Some(schema), true) => infer::cached_names(schema, &fields)?,
             _ => None,
         };
-        let mut parts: Vec<Vec<Bound<'_, PyAny>>> = Vec::with_capacity(items.len());
-        for item in &items {
-            budget.step(py)?;
-            parts.push(if single {
-                let len = names.as_ref().map_or(fields.len(), Vec::len);
-                if len != 1 {
-                    return Err(infer::axis_length_mismatch(py, len, 1));
-                }
-                vec![item.clone()]
-            } else {
-                infer::row_values(item, &fields, names.as_deref())?
-            });
+        // Rows that are all tuples of values that the conversion takes as they are go straight
+        // into the Arrow columns that it builds of them (`direct_local_columns`). Other data is
+        // converted from its first row, so that its errors and their order are those below.
+        let direct = if single || names.is_some() || checks.non_bool_nullable {
+            None
+        } else {
+            direct_local_columns(py, &items, &fields, &budget)?
+        };
+        let mut parts: Vec<Vec<Bound<'_, PyAny>>> = Vec::new();
+        if direct.is_none() {
+            parts.reserve(items.len());
+            for item in &items {
+                budget.step(py)?;
+                parts.push(if single {
+                    let len = names.as_ref().map_or(fields.len(), Vec::len);
+                    if len != 1 {
+                        return Err(infer::axis_length_mismatch(py, len, 1));
+                    }
+                    vec![item.clone()]
+                } else {
+                    infer::row_values(item, &fields, names.as_deref())?
+                });
+            }
         }
         // As PySpark's converters, which assert the nullable flags of the schema when they are
         // made, after the rows are taken apart.
@@ -2624,7 +2635,7 @@ impl PySparkSession {
         let row_count = parts.len();
         let mut values: Vec<Vec<Value>> = Vec::with_capacity(row_count);
         let mut late = infer::Late::default();
-        {
+        if direct.is_none() {
             let _quanta = infer::DecimalQuanta::new();
             for (i, field) in fields.iter().enumerate() {
                 let field_objects = objects.as_ref().and_then(|objects| objects.field(i));
@@ -2711,13 +2722,20 @@ impl PySparkSession {
         let schema = DataType::Struct { fields };
         // The rows are made of the values without the GIL.
         let df = crate::interrupt::interruptible_without_parts(py, &self.session, || {
-            let rows: Vec<Row> = values
-                .into_iter()
-                .map(|values| StructValue::new(names.clone(), values).into())
-                .collect();
-            self.session
-                .create_dataframe_with_options(rows, schema, &options)
-                .map_err(Box::new)
+            match direct {
+                Some(columns) => self
+                    .session
+                    .create_dataframe_from_columns_with_options(columns, schema, &options),
+                None => {
+                    let rows: Vec<Row> = values
+                        .into_iter()
+                        .map(|values| StructValue::new(names.clone(), values).into())
+                        .collect();
+                    self.session
+                        .create_dataframe_with_options(rows, schema, &options)
+                }
+            }
+            .map_err(Box::new)
         })?;
         // The rows taken apart, and the rows, are released a step at a time too.
         budget.release(py, parts)?;
@@ -6344,6 +6362,311 @@ fn exact_long_tuple_columns(
     ))
 }
 
+/// The Arrow columns of local rows that are all tuples of the width of `fields`, read as stored
+/// (as `infer::row_values` reads a tuple, a Row or a named tuple), of values that
+/// `infer::convert` takes as they are: None, or an exact bool, int, float, str or date in a field
+/// of its type, or an exact list of them in an array field. Each value is appended to its column,
+/// with no `Value` of it, no `Vec` of each row and no `Row`, and the columns are those that the
+/// conversion of the same values builds. `None` at the first other row, value or field type, such
+/// as a subclass, an int that the type does not take, a str that UTF-8 cannot encode or a None in
+/// a field that is not nullable: the conversion then converts every row from the start, and raises
+/// its errors in their order. Nothing here runs Python code of the data. Each row is a step of the
+/// budget of the conversion.
+#[inline(never)]
+fn direct_local_columns(
+    py: Python<'_>,
+    items: &[Bound<'_, PyAny>],
+    fields: &[StructField],
+    budget: &crate::interrupt::ConversionBudget,
+) -> PyResult<Option<Vec<arrow::array::ArrayRef>>> {
+    if fields.is_empty() {
+        return Ok(None);
+    }
+    let Some(mut columns) = fields
+        .iter()
+        .map(|field| DirectColumn::new(&field.data_type, field.nullable, items.len()))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    // The last class of tuple that reads as it is stored, of the rows of a Row or a named tuple.
+    let mut stored: Option<Bound<'_, pyo3::types::PyType>> = None;
+    for item in items {
+        budget.step(py)?;
+        let Ok(row) = item.cast::<PyTuple>() else {
+            return Ok(None);
+        };
+        if !row.is_exact_instance_of::<PyTuple>()
+            && !stored.as_ref().is_some_and(|ty| row.get_type().is(ty))
+        {
+            if !crate::infer::reads_as_stored(row, false)? {
+                return Ok(None);
+            }
+            stored = Some(row.get_type());
+        }
+        if row.len() != columns.len() {
+            return Ok(None);
+        }
+        for (value, column) in row.iter().zip(&mut columns) {
+            if !column.append(&value) {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(columns.into_iter().map(DirectColumn::finish).collect())
+}
+
+/// A column of [`direct_local_columns`]: of the values of its field, or of the lists of an array
+/// field, whose elements are the values.
+enum DirectColumn {
+    Values {
+        nullable: bool,
+        values: DirectValues,
+    },
+    Lists {
+        nullable: bool,
+        contains_null: bool,
+        elements: DirectValues,
+        offsets: Vec<i32>,
+        validity: arrow::array::builder::BooleanBufferBuilder,
+    },
+}
+
+impl DirectColumn {
+    fn new(data_type: &DataType, nullable: bool, rows: usize) -> Option<Self> {
+        Some(match data_type {
+            DataType::Array {
+                element_type,
+                contains_null,
+            } => {
+                let mut offsets = Vec::with_capacity(rows + 1);
+                offsets.push(0);
+                Self::Lists {
+                    nullable,
+                    contains_null: *contains_null,
+                    elements: DirectValues::new(element_type, rows)?,
+                    offsets,
+                    validity: arrow::array::builder::BooleanBufferBuilder::new(rows),
+                }
+            }
+            _ => Self::Values {
+                nullable,
+                values: DirectValues::new(data_type, rows)?,
+            },
+        })
+    }
+
+    /// Appends `value`: false if it is not one that the conversion takes as it is.
+    fn append(&mut self, value: &Bound<'_, PyAny>) -> bool {
+        match self {
+            Self::Values { nullable, values } => {
+                if !value.is_none() {
+                    return values.append(value);
+                }
+                if !*nullable {
+                    return false;
+                }
+                values.append_null();
+                true
+            }
+            Self::Lists {
+                nullable,
+                contains_null,
+                elements,
+                offsets,
+                validity,
+            } => {
+                if value.is_none() {
+                    if !*nullable {
+                        return false;
+                    }
+                    validity.append(false);
+                } else {
+                    // A list, of whose items the conversion converts each, in order.
+                    let Ok(list) = value.cast_exact::<PyList>() else {
+                        return false;
+                    };
+                    for element in list.iter() {
+                        if element.is_none() {
+                            if !*contains_null {
+                                return false;
+                            }
+                            elements.append_null();
+                        } else if !elements.append(&element) {
+                            return false;
+                        }
+                    }
+                    validity.append(true);
+                }
+                let Ok(end) = i32::try_from(elements.len()) else {
+                    return false;
+                };
+                offsets.push(end);
+                true
+            }
+        }
+    }
+
+    /// The column, as the conversion builds it (`values_to_arrow` of the core), with the element
+    /// field of an array that its Arrow type has.
+    fn finish(self) -> Option<arrow::array::ArrayRef> {
+        use arrow::array::{Array, ListArray};
+        use arrow::buffer::{NullBuffer, OffsetBuffer};
+        use arrow::datatypes::Field;
+        use std::sync::Arc;
+
+        match self {
+            Self::Values { mut values, .. } => Some(values.finish()),
+            Self::Lists {
+                contains_null,
+                mut elements,
+                offsets,
+                mut validity,
+                ..
+            } => {
+                let elements = elements.finish();
+                let field = Field::new("element", elements.data_type().clone(), contains_null);
+                ListArray::try_new(
+                    Arc::new(field),
+                    OffsetBuffer::new(offsets.into()),
+                    elements,
+                    Some(NullBuffer::new(validity.finish())),
+                )
+                .ok()
+                .map(|array| Arc::new(array) as arrow::array::ArrayRef)
+            }
+        }
+    }
+}
+
+/// The values of a [`DirectColumn`], of a type whose exact Python values `infer::convert` takes
+/// as they are.
+enum DirectValues {
+    Boolean(arrow::array::BooleanBuilder),
+    Integer(arrow::array::Int32Builder),
+    Long(arrow::array::Int64Builder),
+    Double(arrow::array::Float64Builder),
+    String(arrow::array::StringBuilder),
+    Date(arrow::array::Date32Builder),
+}
+
+impl DirectValues {
+    fn new(data_type: &DataType, capacity: usize) -> Option<Self> {
+        use arrow::array::{
+            BooleanBuilder, Date32Builder, Float64Builder, Int32Builder, Int64Builder,
+            StringBuilder,
+        };
+        Some(match data_type {
+            DataType::Boolean => Self::Boolean(BooleanBuilder::with_capacity(capacity)),
+            DataType::Integer => Self::Integer(Int32Builder::with_capacity(capacity)),
+            DataType::Long => Self::Long(Int64Builder::with_capacity(capacity)),
+            DataType::Double => Self::Double(Float64Builder::with_capacity(capacity)),
+            DataType::String { .. } => {
+                Self::String(StringBuilder::with_capacity(capacity, capacity * 8))
+            }
+            DataType::Date => Self::Date(Date32Builder::with_capacity(capacity)),
+            _ => return None,
+        })
+    }
+
+    /// Appends `value`, which is not None, as the conversion converts it: false if it is not one
+    /// that the conversion takes as it is.
+    fn append(&mut self, value: &Bound<'_, PyAny>) -> bool {
+        use pyo3::types::{PyBool, PyDate, PyFloat, PyInt, PyString};
+
+        match self {
+            Self::Boolean(builder) => match value.cast_exact::<PyBool>() {
+                Ok(value) => builder.append_value(value.is_true()),
+                Err(_) => return false,
+            },
+            // An int in the range of the type, as `convert_integral` takes it.
+            Self::Integer(builder) => match value.cast_exact::<PyInt>().map(|v| v.extract()) {
+                Ok(Ok(value)) => builder.append_value(value),
+                _ => return false,
+            },
+            Self::Long(builder) => match value.cast_exact::<PyInt>().map(|v| v.extract()) {
+                Ok(Ok(value)) => builder.append_value(value),
+                _ => return false,
+            },
+            // A float, or an int that a double represents exactly, as `infer::exact_float`.
+            Self::Double(builder) => {
+                if let Ok(value) = value.cast_exact::<PyFloat>() {
+                    builder.append_value(value.value());
+                } else {
+                    match value.cast_exact::<PyInt>().map(|v| v.extract::<i64>()) {
+                        Ok(Ok(value)) if value.unsigned_abs() <= 1 << 53 => {
+                            builder.append_value(value as f64)
+                        }
+                        _ => return false,
+                    }
+                }
+            }
+            // The UTF-8 of a str, which fails for a lone surrogate.
+            Self::String(builder) => {
+                let Ok(text) = value.cast_exact::<PyString>() else {
+                    return false;
+                };
+                let Ok(utf8) = text.encode_utf8() else {
+                    return false;
+                };
+                match std::str::from_utf8(utf8.as_bytes()) {
+                    Ok(text) => builder.append_value(text),
+                    Err(_) => return false,
+                }
+            }
+            // The days since the epoch of a date, as `infer::date_days`.
+            Self::Date(builder) => {
+                let Ok(date) = value.cast_exact::<PyDate>() else {
+                    return false;
+                };
+                let ordinal = date
+                    .call_method0(pyo3::intern!(value.py(), "toordinal"))
+                    .and_then(|ordinal| ordinal.extract::<i64>());
+                match ordinal {
+                    Ok(ordinal) => builder.append_value((ordinal - 719_163) as i32),
+                    Err(_) => return false,
+                }
+            }
+        }
+        true
+    }
+
+    fn append_null(&mut self) {
+        match self {
+            Self::Boolean(builder) => builder.append_null(),
+            Self::Integer(builder) => builder.append_null(),
+            Self::Long(builder) => builder.append_null(),
+            Self::Double(builder) => builder.append_null(),
+            Self::String(builder) => builder.append_null(),
+            Self::Date(builder) => builder.append_null(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        use arrow::array::ArrayBuilder;
+        match self {
+            Self::Boolean(builder) => builder.len(),
+            Self::Integer(builder) => builder.len(),
+            Self::Long(builder) => builder.len(),
+            Self::Double(builder) => builder.len(),
+            Self::String(builder) => builder.len(),
+            Self::Date(builder) => builder.len(),
+        }
+    }
+
+    fn finish(&mut self) -> arrow::array::ArrayRef {
+        use std::sync::Arc;
+        match self {
+            Self::Boolean(builder) => Arc::new(builder.finish()),
+            Self::Integer(builder) => Arc::new(builder.finish()),
+            Self::Long(builder) => Arc::new(builder.finish()),
+            Self::Double(builder) => Arc::new(builder.finish()),
+            Self::String(builder) => Arc::new(builder.finish()),
+            Self::Date(builder) => Arc::new(builder.finish()),
+        }
+    }
+}
+
 /// Convert a Python value to a Rust Value.
 pub(crate) fn py_to_value(obj: &Bound<'_, PyAny>) -> PyResult<Value> {
     // Check for None
@@ -6703,6 +7026,141 @@ pub(crate) fn range_arguments(
 pub(crate) fn value_out_of_range(int: &Bound<'_, PyAny>) -> PyErr {
     let shown = int.str().map(|text| text.to_string()).unwrap_or_default();
     pyo3::exceptions::PyValueError::new_err(format!("Value out of range: {shown}"))
+}
+
+#[cfg(test)]
+mod direct_local_columns_tests {
+    use super::direct_local_columns;
+    use arrow::array::{Array, AsArray};
+    use arrow::datatypes::{Date32Type, Float64Type, Int32Type, Int64Type};
+    use pyo3::prelude::*;
+    use spark_connect::types::{DataType, StructField};
+
+    fn field(name: &str, data_type: DataType, nullable: bool) -> StructField {
+        StructField {
+            name: name.to_string(),
+            data_type,
+            nullable,
+            metadata: Default::default(),
+        }
+    }
+
+    fn string() -> DataType {
+        DataType::String {
+            collation: "UTF8_BINARY".to_string(),
+        }
+    }
+
+    /// The direct columns of the rows of the Python expression `rows`, a list.
+    fn columns_of(rows: &str, fields: &[StructField]) -> Option<Vec<arrow::array::ArrayRef>> {
+        Python::attach(|py| {
+            let globals = pyo3::types::PyDict::new(py);
+            py.run(c"import datetime", Some(&globals), None).unwrap();
+            let code = std::ffi::CString::new(rows).unwrap();
+            let rows = py.eval(&code, Some(&globals), None).unwrap();
+            let items: Vec<Bound<'_, PyAny>> =
+                rows.try_iter().unwrap().map(|r| r.unwrap()).collect();
+            let budget = crate::interrupt::ConversionBudget::default();
+            direct_local_columns(py, &items, fields, &budget).unwrap()
+        })
+    }
+
+    #[test]
+    fn tuples_of_plain_values_are_their_columns() {
+        Python::initialize();
+        let fields = [
+            field("b", DataType::Boolean, true),
+            field("i", DataType::Integer, true),
+            field("l", DataType::Long, false),
+            field("d", DataType::Double, true),
+            field("s", string(), true),
+            field("t", DataType::Date, true),
+            field(
+                "a",
+                DataType::Array {
+                    element_type: Box::new(DataType::Long),
+                    contains_null: true,
+                },
+                true,
+            ),
+        ];
+        let columns = columns_of(
+            "[(True, -2**31, 2**63 - 1, 1.5, '雪', datetime.date(1970, 1, 2), [1, None]), \
+              (None, None, -2**63, 2**53, None, None, None), \
+              (False, 7, 0, None, '', datetime.date(1969, 12, 31), [])]",
+            &fields,
+        )
+        .expect("plain values are taken as they are");
+        let booleans = columns[0].as_boolean();
+        assert_eq!(
+            booleans.iter().collect::<Vec<_>>(),
+            [Some(true), None, Some(false)]
+        );
+        let ints = columns[1].as_primitive::<Int32Type>();
+        assert_eq!(
+            ints.iter().collect::<Vec<_>>(),
+            [Some(i32::MIN), None, Some(7)]
+        );
+        let longs = columns[2].as_primitive::<Int64Type>();
+        assert_eq!(
+            longs.iter().collect::<Vec<_>>(),
+            [Some(i64::MAX), Some(i64::MIN), Some(0)]
+        );
+        let doubles = columns[3].as_primitive::<Float64Type>();
+        assert_eq!(
+            doubles.iter().collect::<Vec<_>>(),
+            [Some(1.5), Some(9007199254740992.0), None]
+        );
+        let strings = columns[4].as_string::<i32>();
+        assert_eq!(
+            strings.iter().collect::<Vec<_>>(),
+            [Some("雪"), None, Some("")]
+        );
+        let dates = columns[5].as_primitive::<Date32Type>();
+        assert_eq!(dates.iter().collect::<Vec<_>>(), [Some(1), None, Some(-1)]);
+        let lists = columns[6].as_list::<i32>();
+        assert_eq!(lists.value_offsets(), [0, 2, 2, 2]);
+        assert!(lists.is_null(1) && !lists.is_null(2));
+        let elements = lists.values().as_primitive::<Int64Type>();
+        assert_eq!(elements.iter().collect::<Vec<_>>(), [Some(1), None]);
+    }
+
+    #[test]
+    fn other_rows_values_and_types_keep_the_conversion() {
+        Python::initialize();
+        let long = [field("v", DataType::Long, true)];
+        let required = [field("v", DataType::Long, false)];
+        let double = [field("v", DataType::Double, true)];
+        let text = [field("v", string(), true)];
+        let date = [field("v", DataType::Date, true)];
+        let no_nulls = [field(
+            "v",
+            DataType::Array {
+                element_type: Box::new(DataType::Long),
+                contains_null: false,
+            },
+            true,
+        )];
+        let binary = [field("v", DataType::Binary, true)];
+        for (rows, fields) in [
+            ("[(1,), [2]]", &long[..]),
+            ("[(1,), (2, 3)]", &long[..]),
+            ("[(1,), (True,)]", &long[..]),
+            ("[(2**63,)]", &long[..]),
+            ("[(None,)]", &required[..]),
+            ("[(2**53 + 1,)]", &double[..]),
+            ("[(True,)]", &double[..]),
+            ("[(1,)]", &text[..]),
+            ("[('\\ud800',)]", &text[..]),
+            ("[(datetime.datetime(2020, 1, 2),)]", &date[..]),
+            ("[([1, None],)]", &no_nulls[..]),
+            ("[((1, 2),)]", &no_nulls[..]),
+            ("[(b'x',)]", &binary[..]),
+            ("[()]", &[][..]),
+        ] {
+            assert!(columns_of(rows, fields).is_none(), "{rows}");
+        }
+    }
 }
 
 #[cfg(test)]
