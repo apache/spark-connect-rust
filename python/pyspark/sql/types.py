@@ -338,16 +338,12 @@ def _parse_datatype_json_value(json_value, fieldPath="", collationsMap=None):
 
     As PySpark's, a string at a ``fieldPath`` of ``collationsMap``, the collations of the
     ``__COLLATIONS`` of the metadata of a struct field by their paths, is of its collation."""
-    import json as _json
-
     if not isinstance(json_value, dict):
         if json_value in _MAPPABLE_TYPE_NAMES:
             if collationsMap is not None and fieldPath in collationsMap:
                 _assert_valid_type_for_collation(fieldPath, json_value, collationsMap)
                 return StringType(collationsMap[fieldPath])
-            from pyspark._pyspark import parse_datatype_json
-
-            return parse_datatype_json(_json.dumps(json_value))
+            return _parse_type_name(json_value)
         elif m := _FIXED_DECIMAL.match(json_value):
             return DecimalType(int(m.group(1)), int(m.group(2)))
         elif m := _TIME.match(json_value):
@@ -385,6 +381,40 @@ def _parse_datatype_json_value(json_value, fieldPath="", collationsMap=None):
         return UserDefinedType.fromJson(json_value)
     # As PySpark's, of an object of a type that is not one of a data type.
     raise _pyspark_value_error("UNSUPPORTED_DATA_TYPE", {"data_type": str(tpe)})
+
+
+#: The type objects of the names of ``_MAPPABLE_TYPE_NAMES`` that the core parses as one object
+#: each time, the singletons of PySpark's, as ``LongType()``: kept after the first parse of the
+#: name (see ``_parse_type_name``).
+_SINGLETONS_OF_NAMES = {}
+
+#: The names of ``_MAPPABLE_TYPE_NAMES`` that the core parses as a new object each time, the
+#: types of parameters, as ``StringType()`` and ``DecimalType()``.
+_NAMES_OF_NEW_TYPES = set()
+
+
+def _parse_type_name(name):
+    """The type that the core parses of the JSON of ``name``, a name of ``_MAPPABLE_TYPE_NAMES``:
+    of a str, the type kept of the name when the core parses it as one object each time, of no
+    JSON text and no parse again, and else a new one of each call."""
+    from pyspark._pyspark import parse_datatype_json
+
+    if type(name) is not str:
+        import json as _json
+
+        return parse_datatype_json(_json.dumps(name))
+    kept = _SINGLETONS_OF_NAMES.get(name)
+    if kept is not None:
+        return kept
+    # The JSON of a name of the set, a word of letters and underscores, which needs no escape.
+    text = '"' + name + '"'
+    parsed = parse_datatype_json(text)
+    if name not in _NAMES_OF_NEW_TYPES:
+        if parse_datatype_json(text) is parsed:
+            _SINGLETONS_OF_NAMES[name] = parsed
+        else:
+            _NAMES_OF_NEW_TYPES.add(name)
+    return parsed
 
 
 # The patterns of the JSON type strings that take arguments, as PySpark's

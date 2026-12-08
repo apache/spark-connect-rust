@@ -2269,11 +2269,99 @@ fn type_json_text(obj: &Bound<'_, PyAny>) -> PyResult<String> {
 /// [`type_json_text`] of one level.
 fn type_json_text_level(obj: &Bound<'_, PyAny>) -> PyResult<String> {
     let py = obj.py();
+    // Of a type whose JSON is the core's (see `json_is_core`), the core's text of one lowering,
+    // of no JSON value of its objects. A walk or a lowering that fails takes the walks below,
+    // which raise its error or write the JSON of the objects.
+    let core = match json_is_core(py, obj) {
+        Ok(core) => core,
+        Err(error) if !is_exception(py, &error) => return Err(error),
+        Err(_) => false,
+    };
+    if core && !json_reads_otherwise(obj)? {
+        match py_to_data_type(obj) {
+            Ok(data_type) => return Ok(data_type.json()),
+            Err(error) if !is_exception(py, &error) => return Err(error),
+            Err(_) => {}
+        }
+    }
     let (json, other) = type_json_value(py, obj)?;
     if !other {
         return Ok(py_to_data_type(obj)?.json());
     }
     json_dumps(py, &json)
+}
+
+/// Whether the JSON value of the type object `obj` is the core's of its lowering, as
+/// `type_json_value` makes it, of no flag, name or type that `keep_flags_in_json` writes of its
+/// object: of the native classes at each level, of no Python subclass (see `is_subclass_object`),
+/// of a struct of a list of `StructField`s, of fields of a str name, a bool `nullable` and an empty
+/// metadata dict, of arrays and maps of bool flags, and of a type of a core type at each place of
+/// a type, not a `StructField`, nor a type of its class only or a `UserDefinedType`. One walk of
+/// the objects; false of any other, whose JSON the walks of `type_json_value` write.
+fn json_is_core(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    // A level of a type of many levels, on a stack with room.
+    type_level(py, || json_is_core_level(py, obj))
+}
+
+/// [`json_is_core`] of one level.
+fn json_is_core_level(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<bool> {
+    use pyo3::intern;
+    if is_subclass_object(obj) {
+        return Ok(false);
+    }
+    // Of a type at the place of a type: of a core type, of the class of its kind.
+    let of_a_core_type = |child: &Bound<'_, PyAny>| {
+        child
+            .cast::<PyDataType>()
+            .is_ok_and(|data_type| data_type.borrow().inner.is_some())
+            && !child.is_instance_of::<PyStructField>()
+            && !is_subclass_object(child)
+    };
+    let child_is_core = |child: Bound<'_, PyAny>| -> PyResult<bool> {
+        Ok(of_a_core_type(&child) && json_is_core(py, &child)?)
+    };
+    let flag_is_bool = |name: &Bound<'_, pyo3::types::PyString>| -> PyResult<bool> {
+        Ok(is_bool_flag(&parameter(obj, name)?))
+    };
+    if obj.is_instance_of::<PyStructType>() {
+        let fields = struct_fields(obj)?;
+        let Ok(fields) = fields.cast_exact::<PyList>() else {
+            return Ok(false);
+        };
+        let mut index = 0;
+        while index < fields.len() {
+            let item = fields.get_item(index)?;
+            index += 1;
+            if !item.is_instance_of::<PyStructField>()
+                || is_subclass_object(&item)
+                || !json_is_core(py, &item)?
+            {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    if obj.is_instance_of::<PyStructField>() {
+        let name = parameter(obj, intern!(py, "name"))?;
+        let metadata = parameter(obj, intern!(py, "metadata"))?;
+        let empty = metadata
+            .cast::<pyo3::types::PyDict>()
+            .is_ok_and(|dict| dict.is_empty());
+        return Ok(name.is_instance_of::<pyo3::types::PyString>()
+            && empty
+            && flag_is_bool(intern!(py, "nullable"))?
+            && child_is_core(parameter(obj, intern!(py, "dataType"))?)?);
+    }
+    if obj.is_instance_of::<PyArrayType>() {
+        return Ok(flag_is_bool(intern!(py, "containsNull"))?
+            && child_is_core(parameter(obj, intern!(py, "elementType"))?)?);
+    }
+    if obj.is_instance_of::<PyMapType>() {
+        return Ok(flag_is_bool(intern!(py, "valueContainsNull"))?
+            && child_is_core(parameter(obj, intern!(py, "keyType"))?)?
+            && child_is_core(parameter(obj, intern!(py, "valueType"))?)?);
+    }
+    Ok(of_a_core_type(obj))
 }
 
 /// `json.dumps` of the JSON value `json`, with the separators and sorted keys of `json()`.
@@ -8945,4 +9033,108 @@ fn lower_type_level(obj: &Bound<'_, PyAny>, metadata: MetadataOf) -> PyResult<Da
     Err(PyErr::new::<pyo3::exceptions::PyTypeError, _>(
         "expected a DataType or a DDL type string",
     ))
+}
+
+#[cfg(test)]
+mod json_is_core_tests {
+    use super::*;
+    use pyo3::types::{PyBool, PyDict, PyString};
+
+    fn long(py: Python<'_>) -> Bound<'_, PyAny> {
+        Bound::new(
+            py,
+            init_chain!(
+                DataType::Long,
+                PyLongType,
+                [PyAtomicType, PyNumericType, PyIntegralType]
+            ),
+        )
+        .unwrap()
+        .into_any()
+    }
+
+    fn array<'py>(
+        element: Bound<'py, PyAny>,
+        contains_null: Bound<'py, PyAny>,
+    ) -> Bound<'py, PyAny> {
+        let py = element.py();
+        let array = Bound::new(py, init_chain!(array_kind(), PyArrayType, [], value))
+            .unwrap()
+            .into_any();
+        assign_parameters(
+            &array,
+            &[("elementType", element), ("containsNull", contains_null)],
+        )
+        .unwrap();
+        array
+    }
+
+    fn field<'py>(
+        data_type: Bound<'py, PyAny>,
+        nullable: Bound<'py, PyAny>,
+        metadata: Bound<'py, PyAny>,
+    ) -> Bound<'py, PyAny> {
+        let py = data_type.py();
+        let field = Bound::new(py, field_base()).unwrap().into_any();
+        let name = PyString::new(py, "a").into_any();
+        assign_parameters(
+            &field,
+            &[
+                ("name", name),
+                ("dataType", data_type),
+                ("nullable", nullable),
+                ("metadata", metadata),
+            ],
+        )
+        .unwrap();
+        field
+    }
+
+    fn structure<'py>(fields: Vec<Bound<'py, PyAny>>) -> Bound<'py, PyAny> {
+        let py = fields[0].py();
+        let structure = Bound::new(py, init_chain!(struct_kind(), PyStructType, [], value))
+            .unwrap()
+            .into_any();
+        init_struct(
+            &structure,
+            Some(PyList::new(py, fields).unwrap().into_any()),
+        )
+        .unwrap();
+        structure
+    }
+
+    #[test]
+    fn the_json_of_types_of_bool_flags_str_names_and_empty_metadata_is_the_cores() {
+        Python::initialize();
+        Python::attach(|py| {
+            let yes = PyBool::new(py, true).to_owned().into_any();
+            let one = 1i64.into_pyobject(py).unwrap().into_any();
+            let empty = || PyDict::new(py).into_any();
+            let metadata = PyDict::new(py);
+            metadata.set_item("k", 1).unwrap();
+            assert!(json_is_core(py, &long(py)).unwrap());
+            let plain = array(long(py), yes.clone());
+            assert!(json_is_core(py, &plain).unwrap());
+            assert_eq!(
+                type_json_text(&plain).unwrap(),
+                r#"{"containsNull":true,"elementType":"long","type":"array"}"#
+            );
+            let flat = structure(vec![field(long(py), yes.clone(), empty())]);
+            assert!(json_is_core(py, &flat).unwrap());
+            assert_eq!(
+                type_json_text(&flat).unwrap(),
+                r#"{"fields":[{"metadata":{},"name":"a","nullable":true,"type":"long"}],"type":"struct"}"#
+            );
+            // A flag that is not a bool, metadata, a field at the place of a type and a value that
+            // is not a type are written of their objects.
+            assert!(!json_is_core(py, &array(long(py), one.clone())).unwrap());
+            let with_metadata = structure(vec![field(long(py), yes.clone(), metadata.into_any())]);
+            assert!(!json_is_core(py, &with_metadata).unwrap());
+            let of_int_flag = structure(vec![field(long(py), one.clone(), empty())]);
+            assert!(!json_is_core(py, &of_int_flag).unwrap());
+            let of_field = array(field(long(py), yes.clone(), empty()), yes.clone());
+            assert!(!json_is_core(py, &of_field).unwrap());
+            assert!(!json_is_core(py, &one).unwrap());
+        });
+    }
 }
