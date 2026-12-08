@@ -6349,10 +6349,20 @@ fn converted_plan<T>(
 pub(crate) fn unbuildable_str_error(
     text: &Bound<'_, PyAny>,
 ) -> PyResult<Option<spark_connect_core::error::SparkError>> {
+    Ok(sent_str(text)?.err())
+}
+
+/// The text of `text` that a protobuf string field sends, as [`crate::options::str_argument`]
+/// converts it, or else the error that PySpark's plan raises when it sends it (see
+/// [`unbuildable_str_error`]), of one conversion of `text`: a check of the value that converted
+/// it and then a conversion of the text would copy each str twice.
+pub(crate) fn sent_str(
+    text: &Bound<'_, PyAny>,
+) -> PyResult<Result<String, spark_connect_core::error::SparkError>> {
     use pyo3::types::PyBytes;
     use spark_connect_core::error::SparkError;
     let err = match crate::options::str_argument(text) {
-        Ok(_) => return Ok(None),
+        Ok(sent) => return Ok(Ok(sent)),
         Err(err) => err,
     };
     let py = text.py();
@@ -6360,13 +6370,13 @@ pub(crate) fn unbuildable_str_error(
         // The UTF-32 bytes of the str, which keep the surrogates, as `unencodable_str` takes them.
         let utf32le = text.call_method1("encode", ("utf-32-le", "surrogatepass"))?;
         let utf32le = utf32le.cast::<PyBytes>()?;
-        return Ok(Some(SparkError::unencodable_str(utf32le.as_bytes())));
+        return Ok(Err(SparkError::unencodable_str(utf32le.as_bytes())));
     }
     if err.is_instance_of::<pyo3::exceptions::PyUnicodeDecodeError>(py) {
         let bytes = text.cast::<PyBytes>()?;
-        return Ok(Some(SparkError::invalid_utf8(0, bytes.as_bytes())));
+        return Ok(Err(SparkError::invalid_utf8(0, bytes.as_bytes())));
     }
-    Ok(Some(unbuildable_error(py, err)?))
+    Ok(Err(unbuildable_error(py, err)?))
 }
 
 /// The `eager` flag of a checkpoint, which PySpark passes to the constructor of its command: true

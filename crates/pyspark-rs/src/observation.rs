@@ -282,12 +282,7 @@ impl MetricsMirror for PyObservationMirror {
             // is.
             let name = || -> PyResult<Result<String, SparkError>> {
                 let name = observation.getattr(intern!(py, "_name"))?.str()?;
-                Ok(
-                    match crate::dataframe::unbuildable_str_error(name.as_any())? {
-                        Some(error) => Err(error),
-                        None => Ok(name.extract()?),
-                    },
-                )
+                crate::dataframe::sent_str(name.as_any())
             };
             Some(name().unwrap_or_else(|error| Err(crate::errors::callback_error(error))))
         })
