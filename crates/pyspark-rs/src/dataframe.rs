@@ -61,9 +61,9 @@ pub struct PyDataFrame {
     input_files: std::sync::OnceLock<Vec<String>>,
     /// The information of the execution of the core that `_execution_info` was last set of, as
     /// PySpark's actions set it (see `Frame::publish_execution`): a later execution of the
-    /// DataFrame sets it again, and an assignment of it stays until then.
-    /// Boxed, as most DataFrames execute nothing, of no room in each of them.
-    published: std::sync::Mutex<Option<Box<spark_connect::session::ExecutionInfo>>>,
+    /// DataFrame sets it again, and an assignment of it stays until then. The `Arc` that the
+    /// caches keep of that execution, which a later execution replaces with another one.
+    published: std::sync::Mutex<Option<std::sync::Arc<spark_connect::session::ExecutionInfo>>>,
 }
 
 /// The answer kept in `cell`, else that of `ask`, which is kept unless it fails, as
@@ -540,8 +540,9 @@ impl PyDataFrame {
     pub(crate) fn publish_execution(slf: &Bound<'_, PyDataFrame>) -> PyResult<()> {
         let py = slf.py();
         let this = slf.try_borrow()?;
-        // A copy of the observed metrics, of up to `spark_connect_proto::MAX_KEPT_DEPTH` levels.
-        let Some(info) = crate::on_grown_stack(|| this.caches.execution_info()) else {
+        // The `Arc` of the last execution, not a copy: each execution is kept in a new one, so
+        // that of the one published last is the same execution, without a comparison of metrics.
+        let Some(info) = this.caches.last_execution() else {
             return Ok(());
         };
         let current = this
@@ -549,7 +550,7 @@ impl PyDataFrame {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .as_ref()
-            .is_some_and(|published| same_execution(published, &info));
+            .is_some_and(|published| std::sync::Arc::ptr_eq(published, &info));
         if current {
             return Ok(());
         }
@@ -561,7 +562,7 @@ impl PyDataFrame {
         *this
             .published
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Box::new(info));
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(info);
         drop(this);
         crate::state::assign(slf.as_any(), &[(pyo3::intern!(py, "_execution_info"), &ei)])
     }
@@ -6826,28 +6827,6 @@ pub(crate) fn execution_metrics<'py>(
     Ok((plan_metrics, observed))
 }
 
-/// Whether `a` and `b` are the information of one execution, of which `executionInfo` gives one
-/// object: of the same operation, which the core makes for each execution, with the same metrics
-/// and observed metrics. An observed metric of a NaN, which is not equal to itself, compares by
-/// its encoding.
-fn same_execution(
-    a: &spark_connect::session::ExecutionInfo,
-    b: &spark_connect::session::ExecutionInfo,
-) -> bool {
-    use prost::Message;
-    a.operation_id == b.operation_id
-        && a.metrics == b.metrics
-        && a.observed_metrics.len() == b.observed_metrics.len()
-        // Of literals of up to `spark_connect_proto::MAX_KEPT_DEPTH` levels.
-        && (a.observed_metrics.is_empty()
-            || crate::on_grown_stack(|| {
-                a.observed_metrics
-                    .iter()
-                    .zip(&b.observed_metrics)
-                    .all(|(x, y)| x == y || x.encode_to_vec() == y.encode_to_vec())
-            }))
-}
-
 /// Convert an observed-metric literal to a Python value, as the metrics of an Observation.
 /// Mirrors `LiteralExpression._to_value`: the kinds it decodes map to the same Python values,
 /// and for any other kind (which the reference rejects with `UNSUPPORTED_LITERAL`, and which
@@ -7071,45 +7050,4 @@ pub(crate) fn literal_text(
             .extract()
     };
     text().unwrap_or_else(|_| format!("{literal:?}"))
-}
-
-#[cfg(test)]
-mod execution_info_tests {
-    use super::same_execution;
-    use spark_connect::session::ExecutionInfo;
-    use spark_connect_proto::execute_plan_response::{Metrics, ObservedMetrics};
-    use spark_connect_proto::expression::literal::LiteralType;
-    use spark_connect_proto::expression::Literal;
-
-    fn info(operation_id: &str, value: f64) -> ExecutionInfo {
-        ExecutionInfo {
-            metrics: Some(Metrics::default()),
-            observed_metrics: vec![ObservedMetrics {
-                name: "metric".to_string(),
-                values: vec![Literal {
-                    literal_type: Some(LiteralType::Double(value)),
-                    ..Default::default()
-                }],
-                keys: vec!["value".to_string()],
-                ..Default::default()
-            }],
-            operation_id: Some(operation_id.to_string()),
-        }
-    }
-
-    #[test]
-    fn the_information_of_one_execution_is_the_same_with_a_nan_observed_too() {
-        assert!(same_execution(&info("a", 1.0), &info("a", 1.0)));
-        assert!(same_execution(&info("a", f64::NAN), &info("a", f64::NAN)));
-    }
-
-    #[test]
-    fn another_operation_or_other_metrics_are_of_another_execution() {
-        assert!(!same_execution(&info("a", 1.0), &info("b", 1.0)));
-        assert!(!same_execution(&info("a", 1.0), &info("a", 2.0)));
-        assert!(!same_execution(&info("a", 1.0), &ExecutionInfo::default()));
-        let mut without_metrics = info("a", 1.0);
-        without_metrics.metrics = None;
-        assert!(!same_execution(&info("a", 1.0), &without_metrics));
-    }
 }
