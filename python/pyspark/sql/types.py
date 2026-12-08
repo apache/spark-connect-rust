@@ -301,13 +301,44 @@ def _parse_datatype_string(s):
     return SparkSession.active()._parse_ddl(s)
 
 
+#: The type objects of the JSON texts of the names of ``_MAPPABLE_TYPE_NAMES`` whose parse is one
+#: object each time, the singletons of PySpark's, as ``'"long"'`` of ``LongType()``: the pickle of
+#: such a type is a call of ``_parse_datatype_json_string`` of its text, which each load of a pickled
+#: schema makes, as ``DataFrame.schema`` does at each read.
+_SINGLETONS_OF_TEXTS = {}
+
+#: The JSON texts of the names of ``_MAPPABLE_TYPE_NAMES`` whose parse is a new object each time.
+_TEXTS_OF_NEW_TYPES = set()
+
+
 def _parse_datatype_json_string(json_string):
     """Reconstruct a DataType from its Spark JSON (client-side; UDF workers use the
     official pyspark function of the same name). Handles the full recursive grammar:
-    atomic + parameterized string forms and the nested struct/array/map object forms."""
+    atomic + parameterized string forms and the nested struct/array/map object forms.
+
+    The text of the name of a singleton type, as ``'"long"'``, gives the type kept of its first
+    parse, of no parse again."""
+    exact = type(json_string) is str
+    if exact:
+        kept = _SINGLETONS_OF_TEXTS.get(json_string)
+        if kept is not None:
+            return kept
     import json as _json
 
-    return _parse_datatype_json_value(_json.loads(json_string))
+    value = _json.loads(json_string)
+    parsed = _parse_datatype_json_value(value)
+    if (
+        exact
+        and type(value) is str
+        and value in _MAPPABLE_TYPE_NAMES
+        and json_string == '"' + value + '"'
+        and json_string not in _TEXTS_OF_NEW_TYPES
+    ):
+        if _parse_datatype_json_value(value) is parsed:
+            _SINGLETONS_OF_TEXTS[json_string] = parsed
+        else:
+            _TEXTS_OF_NEW_TYPES.add(json_string)
+    return parsed
 
 
 #: The key of the metadata of a struct field of the collations of its strings, as PySpark's.
