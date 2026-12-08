@@ -7073,6 +7073,50 @@ pub(crate) fn literal_text(
     text().unwrap_or_else(|_| format!("{literal:?}"))
 }
 
+/// `isinstance(instance, cls)` of the public DataFrame base `cls` of `pyspark.sql.dataframe`, an
+/// ABC of which the native DataFrame is a registered virtual subclass, with ABCMeta's answer,
+/// while no other class is registered with the base, no subclass of it is defined, and its
+/// subclass hook is the default one: that module installs another check once one is. The type of
+/// `instance` decides then, as it does for ABCMeta's check, without the Python-level
+/// `ABCMeta.__instancecheck__`, unless the `__class__` of `instance` is not its type, as of a
+/// `Mock(spec=DataFrame)`, which ABCMeta's check decides.
+#[pyfunction]
+pub(crate) fn _dataframe_instancecheck(
+    cls: &Bound<'_, pyo3::types::PyType>,
+    instance: &Bound<'_, PyAny>,
+) -> PyResult<bool> {
+    static ABC_INSTANCECHECK: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
+    let py = cls.py();
+    // An object of the native DataFrame, or of a subclass of it, by the MRO of its type, as
+    // `PyObject_TypeCheck`: a subclass of a registered class is an instance for ABCMeta too.
+    if instance.is_instance_of::<PyDataFrame>() {
+        return Ok(true);
+    }
+    // An object of the base itself, made by `object.__new__`, by the MRO of its type alone:
+    // `PyObject_IsSubclass` of the base would run ABCMeta's check.
+    let ty = instance.get_type();
+    // SAFETY: both are type objects, which the references of this call keep alive.
+    if unsafe { pyo3::ffi::PyType_IsSubtype(ty.as_type_ptr(), cls.as_type_ptr()) } != 0 {
+        return Ok(true);
+    }
+    // Of no other registered class and no subclass of the base, nothing else is an instance of
+    // the base by its type.
+    if instance
+        .getattr(pyo3::intern!(py, "__class__"))?
+        .is(ty.as_any())
+    {
+        return Ok(false);
+    }
+    let check = ABC_INSTANCECHECK.get_or_try_init(py, || -> PyResult<Py<PyAny>> {
+        Ok(py
+            .import("abc")?
+            .getattr("ABCMeta")?
+            .getattr("__instancecheck__")?
+            .unbind())
+    })?;
+    check.bind(py).call1((cls, instance))?.is_truthy()
+}
+
 #[cfg(test)]
 mod execution_info_tests {
     use super::same_execution;
