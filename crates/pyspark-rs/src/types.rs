@@ -302,7 +302,7 @@ fn subclass_reduce<'py>(
             pyo3::types::PyTuple::new(py, [attributes, slots.into_any()])?.into_any()
         }
     };
-    let newobj = py.import("copyreg")?.getattr("__newobj__")?;
+    let newobj = crate::reduce::newobj(py)?;
     Ok((newobj, (obj.get_type(),), state, py.None(), py.None())
         .into_pyobject(py)?
         .into_any()
@@ -936,20 +936,27 @@ fn type_reduce_ex<'py>(obj: &Bound<'py, PyAny>, protocol: i32) -> PyResult<Bound
     let py = obj.py();
     let cls = obj.get_type();
     let natives = type_class_hierarchy(py);
+    // The first native class of the MRO: of a type of a native class itself, the class, whose
+    // `__reduce__` and `__getstate__` are its own.
+    let own = natives.iter().any(|known| cls.is(known));
     let mut native = py.get_type::<PyDataType>();
-    for class in cls.mro().iter() {
-        let class = class.cast_into::<pyo3::types::PyType>()?;
-        if natives.iter().any(|known| class.is(known)) {
-            native = class;
-            break;
+    if own {
+        native = cls.clone();
+    } else {
+        for class in cls.mro().iter() {
+            let class = class.cast_into::<pyo3::types::PyType>()?;
+            if natives.iter().any(|known| class.is(known)) {
+                native = class;
+                break;
+            }
         }
     }
     let reduce = pyo3::intern!(py, "__reduce__");
-    if !cls.getattr(reduce)?.is(native.getattr(reduce)?) {
+    if !own && !cls.getattr(reduce)?.is(native.getattr(reduce)?) {
         return obj.call_method0(reduce);
     }
     let getstate = pyo3::intern!(py, "__getstate__");
-    if protocol < 2 && cls.getattr(getstate)?.is(native.getattr(getstate)?) {
+    if protocol < 2 && (own || cls.getattr(getstate)?.is(native.getattr(getstate)?)) {
         let slots = obj.getattr_opt(pyo3::intern!(py, "__slots__"))?;
         if slots.map(|slots| slots.is_truthy()).transpose()? == Some(true) {
             return Err(pyo3::exceptions::PyTypeError::new_err(
@@ -961,7 +968,7 @@ fn type_reduce_ex<'py>(obj: &Bound<'py, PyAny>, protocol: i32) -> PyResult<Bound
         return obj.call_method0(reduce);
     }
     // As `object.__reduce_ex__` gives it, of five items, of no list or dict items.
-    let newobj = py.import("copyreg")?.getattr("__newobj__")?;
+    let newobj = crate::reduce::newobj(py)?;
     let args = pyo3::types::PyTuple::new(py, [cls.into_any()])?.into_any();
     let state = obj.call_method0(getstate)?;
     let none = py.None().into_bound(py);
@@ -3418,7 +3425,7 @@ impl PyDataType {
             } else {
                 py.None().into_bound(py)
             };
-            let newobj = py.import("copyreg")?.getattr("__newobj__")?;
+            let newobj = crate::reduce::newobj(py)?;
             return Ok((newobj, (slf.get_type(),), state, py.None(), py.None())
                 .into_pyobject(py)?
                 .into_any()

@@ -349,6 +349,50 @@ def test_calendar_interval_type_pickles_of_its_json_name():
     assert pickle.loads(pickle.dumps(t)) == t
 
 
+class _SlottedField(T.StructField):
+    """A Python subclass of a field of `__slots__`, which pickles by its module's name."""
+
+    __slots__ = ("tag",)
+
+
+def test_schemas_reduce_as_pysparks_plain_objects_of_copyreg_at_each_call(monkeypatch):
+    # As `object.__reduce_ex__` of PySpark's plain classes, of `copyreg.__newobj__` as the module
+    # holds it at each call, the class and the `__dict__`: of a field, an array, a map, a struct
+    # and a type of parameters, of their own classes and of Python subclasses, of the slots that
+    # are set of a subclass of `__slots__`, whose names `copyreg._slotnames` keeps in the class.
+    Slotted = _SlottedField
+    slotted = Slotted("s", T.LongType())
+    slotted.tag = 7
+    assert "__slotnames__" not in vars(Slotted)
+    for t in [
+        T.StructField("a", T.LongType()),
+        T.ArrayType(T.LongType()),
+        T.MapType(T.StringType(), T.LongType()),
+        T.StructType([T.StructField("a", T.LongType())]),
+        T.DecimalType(12, 3),
+        slotted,
+    ]:
+        for protocol in (2, 4, 5):
+            reduced = t.__reduce_ex__(protocol)
+            assert reduced[:2] == (copyreg.__newobj__, (type(t),)), t
+            assert reduced[3:] == (None, None), t
+            copied = pickle.loads(pickle.dumps(t, protocol))
+            assert type(copied) is type(t) and vars(copied) == vars(t) and copied == t
+    assert slotted.__reduce_ex__(4)[2] == (vars(slotted), {"tag": 7})
+    assert vars(Slotted)["__slotnames__"] == ["tag"]
+    assert slotted.__reduce_ex__(4)[2] == (vars(slotted), {"tag": 7})
+    assert pickle.loads(pickle.dumps(slotted)).tag == 7
+
+    # A function of the name of copyreg's, of which pickle writes the NEWOBJ of the class.
+    def __newobj__(cls, *args):
+        return cls.__new__(cls, *args)
+
+    monkeypatch.setattr(copyreg, "__newobj__", __newobj__)
+    assert T.StructField("a", T.LongType()).__reduce_ex__(4)[0] is __newobj__
+    wide = T.StructType([T.StructField(f"c{i}", T.LongType()) for i in range(64)])
+    assert pickle.loads(pickle.dumps(wide)) == wide
+
+
 # Of a parameter that is set: the type, the parameter and its value, official PySpark's repr and
 # JSON of the type after `setattr(t, name, value)`, and the constructor's type of the parameters.
 SET_PARAMETERS = [
