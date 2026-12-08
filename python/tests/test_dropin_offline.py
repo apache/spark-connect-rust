@@ -37284,7 +37284,7 @@ def test_an_exception_of_a_read_after_a_finalizer_interrupts_the_wait_of_its_cal
     # call after a finalizer that ran during it, which no call of the finalizer raises, is raised
     # by the wait of the call at its next poll, as the exception of a signal handler: a
     # KeyboardInterrupt interrupts the execution that the call waits for, and is raised once the
-    # server cancelled it, rather than once the execution ended.
+    # server answered the interrupt, rather than once the execution ended.
     import gc
 
     import pyspark.sql.connect.proto as pb2
@@ -37368,20 +37368,22 @@ def test_a_signal_pending_at_the_end_of_a_call_during_a_call_raises_from_it_as_p
     service.block_result_complete = True
     service.block_config = True
     seen = []
+    threads = []
 
     def interrupt_then_answer():
         # The signal arrives after the first poll of the wait of the call, which ends before its
-        # next one, 200 ms later.
-        time.sleep(0.02)
+        # next one, 25 ms later.
+        time.sleep(0.005)
         os.kill(os.getpid(), signal.SIGINT)
-        time.sleep(0.08)
+        time.sleep(0.005)
         service.release_response()
 
     def handler(**kwargs):
         if seen or kwargs["done"]:
             return
         seen.append("handler")
-        threading.Thread(target=interrupt_then_answer).start()
+        threads.append(threading.Thread(target=interrupt_then_answer))
+        threads[-1].start()
         try:
             spark.conf.get("spark.sql.shuffle.partitions", "1")
         except KeyboardInterrupt:
@@ -37398,6 +37400,9 @@ def test_a_signal_pending_at_the_end_of_a_call_during_a_call_raises_from_it_as_p
         # A KeyboardInterrupt, which pytest.raises does not take, fails the test as any other.
         raised = error
     finally:
+        # The answer of the thread is of this test, not of the next one.
+        for thread in threads:
+            thread.join()
         spark.removeProgressHandler(handler)
         service.block_result_complete = False
         service.block_config = False
@@ -41167,6 +41172,50 @@ def test_sigint_during_collect_raises_keyboard_interrupt_and_interrupts_the_oper
     fields = parse_message(interrupt)
     assert fields[4] == [3]
     assert fields[6] == [operation_id]
+
+
+def test_sigint_raises_once_the_interrupt_is_answered_as_pyspark(mock_connect):
+    # As PySpark's `except KeyboardInterrupt` of an execution, which raises once its
+    # `interrupt_operation` returns: the KeyboardInterrupt of a streaming execution does not wait
+    # for the server to end the execution, which this server takes 30 s to do. Nothing is asked
+    # of the server for the end of it, and the execution is released.
+    import signal
+    import threading
+
+    spark, service = mock_connect
+    _progress_of_one_stage(service)
+    service.block_result_complete = True
+    service.slow_cancel = True
+    configs = len(service.config_requests)
+    timer = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGINT))
+    started = time.monotonic()
+    timer.start()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            spark.range(3).collect()
+        elapsed = time.monotonic() - started
+    finally:
+        timer.cancel()
+        service.block_result_complete = False
+        service.slow_cancel = False
+        service.release_response()
+        service.execute_payload = b""
+    assert elapsed < 3, elapsed
+    # ExecutePlanRequest.operation_id=6; InterruptRequest.operation_id=6.
+    operation_id = parse_message(service.execute_requests[-1]).get(6, [b""])[0]
+    [interrupt] = service.interrupt_requests
+    assert parse_message(interrupt)[6] == [operation_id]
+    assert service.fetch_error_details_requests == []
+    assert len(service.config_requests) == configs
+    # ReleaseExecuteRequest.operation_id=3, release_all=5, sent in the background.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        released = [parse_message(request) for request in service.release_execute_requests]
+        if any(fields.get(3) == [operation_id] and 5 in fields for fields in released):
+            break
+        time.sleep(0.01)
+    else:
+        raise AssertionError(f"the execution was not released: {released}")
 
 
 @pytest.mark.parametrize("hold", ["execute", "next"])

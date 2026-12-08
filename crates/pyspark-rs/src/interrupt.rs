@@ -5,8 +5,10 @@
 //! other callbacks of the execution run there too. The wait polls the signals of the process,
 //! which only the main thread of Python runs the handlers of. A handler that raises a
 //! KeyboardInterrupt, as the default handler of SIGINT does, interrupts the execution in flight of
-//! the calling thread on the server; the wait then ends with the server's cancellation, and the
-//! exception of the handler is raised. The exception of another handler ends the wait at once, as
+//! the calling thread on the server; once the server answers the interrupt, the wait ends and the
+//! exception of the handler is raised, as PySpark's `except KeyboardInterrupt` raises once its
+//! `interrupt_operation` returns, without waiting for the server to end the execution. The
+//! exception of another handler ends the wait at once, as
 //! PySpark's execution interrupts the operation of a KeyboardInterrupt only, unless the part of
 //! the call that waits catches it, as PySpark's lookup of the plan compression settings catches an
 //! `Exception` (see `spark_connect_core::runtime::catching`).
@@ -120,6 +122,8 @@ struct SignalWatch {
     /// once it has ended, in place of the KeyboardInterrupt of the signal, as PySpark's
     /// `interrupt_operation` raises out of the `except KeyboardInterrupt` of an execution.
     interrupt_failure: Arc<Mutex<Option<SparkError>>>,
+    /// Whether the server has answered the interrupt of the execution, which ends the wait.
+    interrupt_answered: Arc<AtomicBool>,
     /// The error of the build of the request of the interrupt, of a value of the attributes of
     /// the client that protobuf refuses or of a read of them that raised, which the wait raises in
     /// place of the KeyboardInterrupt, as the error of `interrupt_failure`, and with which no
@@ -219,9 +223,13 @@ impl SignalWatch {
                 // to its end, and interrupts nothing.
                 return Watch::Abort;
             } else if self.interrupted.load(Ordering::SeqCst) {
-                // A failed interrupt ends the wait at once, as PySpark raises the error of the
-                // interrupt without waiting for the server to end the execution.
-                if self.interrupt_failure_is_set() {
+                // The answer of the server to the interrupt ends the wait at once, and so does a
+                // failed interrupt, as PySpark raises the KeyboardInterrupt, or the error of the
+                // interrupt, once `interrupt_operation` returns, without waiting for the server
+                // to end the execution. The read of its responses then ends, and the execution is
+                // released in the background, as when a second signal ends the wait.
+                if self.interrupt_failure_is_set() || self.interrupt_answered.load(Ordering::SeqCst)
+                {
                     return Watch::Abort;
                 }
                 // After the interrupt, a second signal ends the wait, as PySpark's wait does, and
@@ -269,9 +277,13 @@ impl SignalWatch {
                 self.interrupted.store(true, Ordering::SeqCst);
                 let session = self.session.clone();
                 let failure = Arc::clone(&self.interrupt_failure);
+                let answered = Arc::clone(&self.interrupt_answered);
                 Watch::Interrupt(Box::pin(async move {
-                    if let Err(error) = session.interrupt_operation_async(&operation_id).await {
-                        *failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
+                    match session.interrupt_operation_async(&operation_id).await {
+                        Ok(_) => answered.store(true, Ordering::SeqCst),
+                        Err(error) => {
+                            *failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(error)
+                        }
                     }
                 }))
             }
@@ -292,8 +304,10 @@ impl SignalWatch {
 /// that a signal ends at once, as PySpark's do (a retry sleep, or a call that the server does not
 /// answer): the retries and the RPCs of `f` that are not answered when the first signal arrives
 /// during an execution, and all of them when no execution is in flight, or after a second
-/// signal. A streaming execution is still read after the first one, until the server cancels it.
-/// A wait of `block_on_abortable` ends at once as well: the release of `stop()`, the wait of a
+/// signal. A streaming execution is still read after the first one, until the server answers its
+/// interrupt: the wait then ends, as PySpark's raises once `interrupt_operation` returns, and the
+/// execution is released. A wait of `block_on_abortable` ends at once as well: the release of
+/// `stop()`, the wait of a
 /// `stop()` for that of another thread, and the waits of the listener bus for the deliveries and
 /// the lifecycle operations of other threads, as a signal interrupts the acquire of PySpark's
 /// locks.
@@ -1775,6 +1789,7 @@ fn wait_interruptible<T: Send, E: Send + Into<Box<SparkError>>>(
         interrupted: AtomicBool::new(false),
         error: Mutex::new(None),
         interrupt_failure: Arc::new(Mutex::new(None)),
+        interrupt_answered: Arc::new(AtomicBool::new(false)),
         interrupt_unbuilt: Mutex::new(None),
         converting: Mutex::new(None),
     });
