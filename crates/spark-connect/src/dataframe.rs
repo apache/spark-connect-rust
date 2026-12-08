@@ -1278,11 +1278,48 @@ impl DataFrame {
         &self,
         check: impl Fn(&DataType) -> Result<()>,
     ) -> Result<(Vec<Row>, Option<DataType>)> {
+        let mut rows = vec![];
+        let schema =
+            self.collect_batches_with_schema_checked(check, decode_arrow_batch_of, |batch_rows| {
+                rows.extend(batch_rows)
+            })?;
+        Ok((rows, schema))
+    }
+
+    /// As [`DataFrame::collect_with_schema_checked`], with the rows of the result kept in their
+    /// Arrow record batches, which [`RowBatch::rows`] reads one row at a time, in place of a
+    /// [`Row`] of each: a native row holds each of its values on its own, several times the size
+    /// of the Arrow data of a result of many small values. The stream, its schema check, its
+    /// errors and the field names of the rows are those of
+    /// [`DataFrame::collect_with_schema_checked`]; an error of a value, which that method returns
+    /// as the batch of the value arrives, is the error of the read of its row. Not a stable API.
+    #[doc(hidden)]
+    pub fn collect_row_batches_with_schema_checked(
+        &self,
+        check: impl Fn(&DataType) -> Result<()>,
+    ) -> Result<(Vec<RowBatch>, Option<DataType>)> {
+        let mut batches = vec![];
+        let schema =
+            self.collect_batches_with_schema_checked(check, row_batches_of, |of_batch| {
+                batches.extend(of_batch)
+            })?;
+        Ok((batches, schema))
+    }
+
+    /// The execution of this DataFrame as [`DataFrame::collect_with_schema_checked`] runs it, of
+    /// each Arrow batch read by `decode`, of the schema of the result as far as it has arrived,
+    /// and given to `keep` unless the result already ends with an invalid string: the schema of
+    /// the result, once the stream ends.
+    fn collect_batches_with_schema_checked<T>(
+        &self,
+        check: impl Fn(&DataType) -> Result<()>,
+        decode: impl Fn(&proto::execute_plan_response::ArrowBatch, Option<&DataType>) -> Result<T>,
+        mut keep: impl FnMut(T),
+    ) -> Result<Option<DataType>> {
         let request = self.build_execute_request()?;
         let observations = self.plan.observations();
         let mut stream = self.session.execute_plan(request, ExecutionLog::ToTable)?;
 
-        let mut rows = vec![];
         let mut schema = None;
         let mut info = ExecutionInfo::default();
         let mut invalid_utf8: Option<SparkError> = None;
@@ -1301,8 +1338,11 @@ impl DataFrame {
             if let Some(proto::execute_plan_response::ResponseType::ArrowBatch(batch)) =
                 resp.response_type
             {
-                match decode_arrow_batch_of(&batch, schema.as_ref()) {
-                    Ok(batch_rows) => rows.extend(batch_rows),
+                match decode(&batch, schema.as_ref()) {
+                    // The rows after an invalid string are not kept, as the result ends with the
+                    // error of that string.
+                    Ok(decoded) if invalid_utf8.is_none() => keep(decoded),
+                    Ok(_) => {}
                     // PySpark converts the result column by column, so the error is that of the
                     // first column with an invalid string: the rest of the stream is read for it.
                     Err(error) if error.utf8_column().is_some() => {
@@ -1322,7 +1362,7 @@ impl DataFrame {
         }
         self.record_execution(info);
 
-        Ok((rows, schema))
+        Ok(schema)
     }
 
     /// Return an iterator that lazily streams rows from the server.
@@ -4188,28 +4228,13 @@ fn decode_arrow_batch_counted(
     let mut rows = vec![];
 
     for record_batch in record_batches {
-        let schema = record_batch.schema();
         let num_rows = record_batch.num_rows();
         if num_rows == 0 {
             continue;
         }
         let fields = spark_fields(spark_schema, record_batch.num_columns());
-        let field_names = match fields {
-            Some(fields) => fields.iter().map(|field| field.name.clone()).collect(),
-            None => schema
-                .fields()
-                .iter()
-                .map(|field| field.name().clone())
-                .collect::<Arc<[String]>>(),
-        };
-        let layouts = record_batch
-            .columns()
-            .iter()
-            .enumerate()
-            .map(|(i, column)| {
-                ArrowValueLayout::of(column.as_ref(), fields.map(|fields| &fields[i].data_type))
-            })
-            .collect::<Vec<_>>();
+        let field_names = row_field_names(&record_batch, fields);
+        let layouts = column_layouts(&record_batch, |i| fields.map(|fields| &fields[i].data_type));
 
         for row_idx in 0..num_rows {
             let mut values = Vec::with_capacity(record_batch.num_columns());
@@ -4223,6 +4248,127 @@ fn decode_arrow_batch_counted(
     }
 
     Ok((rows, has_record_batch))
+}
+
+/// The field names of the rows of `record_batch`: those of `fields`, the fields of the schema of
+/// the result for its columns (see [`spark_fields`]), else those of its Arrow schema.
+fn row_field_names(
+    record_batch: &arrow::record_batch::RecordBatch,
+    fields: Option<&[crate::types::StructField]>,
+) -> Arc<[String]> {
+    match fields {
+        Some(fields) => fields.iter().map(|field| field.name.clone()).collect(),
+        None => record_batch
+            .schema()
+            .fields()
+            .iter()
+            .map(|field| field.name().clone())
+            .collect(),
+    }
+}
+
+/// The layouts that read the values of the columns of `record_batch`, of the Spark type of each
+/// column that `data_type` gives, if any.
+fn column_layouts<'a, 'b>(
+    record_batch: &'a arrow::record_batch::RecordBatch,
+    data_type: impl Fn(usize) -> Option<&'b DataType>,
+) -> Vec<ArrowValueLayout<'a>> {
+    record_batch
+        .columns()
+        .iter()
+        .enumerate()
+        .map(|(i, column)| ArrowValueLayout::of(column.as_ref(), data_type(i)))
+        .collect()
+}
+
+/// The [`RowBatch`]es of `batch`, of the names and the types of `spark_schema`, the schema of the
+/// result as far as it has arrived, as [`decode_arrow_batch_of`] decodes its rows: a record batch
+/// without rows gives none.
+fn row_batches_of(
+    batch: &proto::execute_plan_response::ArrowBatch,
+    spark_schema: Option<&DataType>,
+) -> Result<Vec<RowBatch>> {
+    let (record_batches, _) = read_record_batches(&batch.data, decode_error)?;
+    Ok(record_batches
+        .into_iter()
+        .filter(|record_batch| record_batch.num_rows() > 0)
+        .map(|record_batch| {
+            let fields = spark_fields(spark_schema, record_batch.num_columns());
+            RowBatch {
+                names: row_field_names(&record_batch, fields),
+                types: fields.map(|fields| fields.iter().map(|f| f.data_type.clone()).collect()),
+                record_batch,
+            }
+        })
+        .collect())
+}
+
+/// The rows of one Arrow record batch of a result, which
+/// [`DataFrame::collect_row_batches_with_schema_checked`] keeps: [`RowBatch::rows`] reads them
+/// one at a time, with the values and the field names that [`DataFrame::collect_with_schema_checked`]
+/// gives the rows of the batch, so that a caller that converts each row as it reads it holds no
+/// native row of the result. Not a stable API.
+#[doc(hidden)]
+pub struct RowBatch {
+    record_batch: arrow::record_batch::RecordBatch,
+    /// The field names of every row of the batch.
+    names: Arc<[String]>,
+    /// The Spark types of the columns, of the schema of the result when it has a field for each.
+    types: Option<Vec<DataType>>,
+}
+
+impl RowBatch {
+    /// The field names of every row of the batch, one list that they share.
+    pub fn names(&self) -> &Arc<[String]> {
+        &self.names
+    }
+
+    /// The number of rows of the batch.
+    pub fn len(&self) -> usize {
+        self.record_batch.num_rows()
+    }
+
+    /// Whether the batch has no rows.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The rows of the batch, in order.
+    pub fn rows(&self) -> RowBatchValues<'_> {
+        let types = self.types.as_deref();
+        RowBatchValues {
+            layouts: column_layouts(&self.record_batch, |i| types.map(|types| &types[i])),
+            rows: self.len(),
+            next: 0,
+            values: Vec::new(),
+        }
+    }
+}
+
+/// The rows of a [`RowBatch`], each read into the same buffer of values: reading them allocates
+/// no row, nor a vector of the values of each. Not a stable API.
+#[doc(hidden)]
+pub struct RowBatchValues<'a> {
+    layouts: Vec<ArrowValueLayout<'a>>,
+    rows: usize,
+    next: usize,
+    values: Vec<Value>,
+}
+
+impl RowBatchValues<'_> {
+    /// The values of the next row, in the order of the columns, until the batch ends: the error
+    /// of a value that cannot be read, as [`decode_arrow_batch_of`] returns it.
+    pub fn next_values(&mut self) -> Result<Option<&[Value]>> {
+        if self.next == self.rows {
+            return Ok(None);
+        }
+        self.values.clear();
+        for layout in &self.layouts {
+            self.values.push(layout.value_at(self.next)?);
+        }
+        self.next += 1;
+        Ok(Some(&self.values))
+    }
 }
 
 /// The record batches of the Arrow IPC stream `data`, and the schema of them when they are read
@@ -5298,6 +5444,80 @@ mod nested_decode_tests {
             let rows = decode_arrow_batch_of(&batch, schema).unwrap();
             assert_eq!(as_struct(rows[0].get(0).unwrap()).fields(), &["a_0", "a_1"]);
         }
+    }
+
+    #[test]
+    fn row_batches_read_the_rows_that_decode_gives_one_row_at_a_time() {
+        // The rows that `collect_row_batches_with_schema_checked` keeps in their record batches
+        // read back as the rows of `decode_arrow_batch_of`, of the same values and field names:
+        // of the schema of the result, nested too, or of the Arrow data without it. A record
+        // batch without rows keeps nothing.
+        use crate::types::{DataType as Spark, StructField as SparkField};
+        let field = |name: &str, data_type: Spark| SparkField {
+            name: name.to_string(),
+            data_type,
+            nullable: true,
+            metadata: Default::default(),
+        };
+        let pair = StructArray::from(vec![
+            (
+                Arc::new(Field::new("a_0", DataType::Int64, true)),
+                Arc::new(Int64Array::from(vec![Some(1), None, Some(3)])) as ArrayRef,
+            ),
+            (
+                Arc::new(Field::new("a_1", DataType::Utf8, true)),
+                Arc::new(StringArray::from(vec![Some("x"), Some("é"), None])) as ArrayRef,
+            ),
+        ]);
+        let batch = encoded_batches(
+            vec![
+                (
+                    "id",
+                    Arc::new(Int64Array::from(vec![Some(7), None, Some(-1)])),
+                ),
+                ("v", Arc::new(pair)),
+            ],
+            2,
+            true,
+        );
+        let text = Spark::String {
+            collation: "UTF8_BINARY".to_string(),
+        };
+        let schema = Spark::Struct {
+            fields: vec![
+                field("id", Spark::Long),
+                field(
+                    "v",
+                    Spark::Struct {
+                        fields: vec![field("a", Spark::Long), field("a", text)],
+                    },
+                ),
+            ],
+        };
+        for schema in [Some(&schema), None] {
+            let expected = decode_arrow_batch_of(&batch, schema).unwrap();
+            let batches = row_batches_of(&batch, schema).unwrap();
+            assert_eq!(
+                batches.iter().map(RowBatch::len).collect::<Vec<_>>(),
+                [3, 3]
+            );
+            let mut read = vec![];
+            for row_batch in &batches {
+                assert!(!row_batch.is_empty());
+                let mut rows = row_batch.rows();
+                while let Some(values) = rows.next_values().unwrap() {
+                    read.push(Row::with_shared_fields(
+                        Arc::clone(row_batch.names()),
+                        values.to_vec(),
+                    ));
+                }
+                assert!(rows.next_values().unwrap().is_none());
+            }
+            // Of the field names too, of the rows and of their nested structs.
+            assert_eq!(read, expected);
+        }
+        let empty = encoded_batches(vec![("id", Arc::new(Int64Array::from(vec![1])))], 0, true);
+        assert!(row_batches_of(&empty, None).unwrap().is_empty());
     }
 
     #[test]

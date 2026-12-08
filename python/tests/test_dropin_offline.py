@@ -10470,6 +10470,58 @@ def test_collected_payloads_survive_native_row_release(mock_connect, method, siz
         assert pickle.loads(pickle.dumps(row)) == row
 
 
+@pytest.mark.parametrize("method", ["collect", "head_n", "take", "tail"])
+def test_collected_rows_are_read_from_their_arrow_batches_as_pyspark(mock_connect, method):
+    import pyarrow as pa
+    from _mock_connect_server import data_type_proto
+
+    # The rows of a result of several responses, each of several Arrow record batches (and one
+    # without rows), are read from the Arrow data batch by batch: they keep their values, nested
+    # ones too, and every row of the result shares one list of top-level names, as PySpark's rows
+    # of one collection do.
+    ids = [None if i % 4 == 1 else i * 1000003 for i in range(5)]
+    maps = [None if i == 3 else {f"k{j}": i + j for j in range(i)} for i in range(5)]
+    lists = [[i, None, -i] for i in range(5)]
+    children = [None if i == 2 else {"a": i, "b": str(i) * 3} for i in range(5)]
+    table = pa.table({
+        "id": pa.array(ids, pa.int64()),
+        "m": pa.array([None if m is None else list(m.items()) for m in maps],
+                      pa.map_(pa.string(), pa.int64())),
+        "l": pa.array(lists, pa.list_(pa.int64())),
+        "child": pa.array(children, pa.struct([("a", pa.int64()), ("b", pa.string())])),
+    })
+    schema = T.StructType([
+        T.StructField("id", T.LongType()),
+        T.StructField("m", T.MapType(T.StringType(), T.LongType())),
+        T.StructField("l", T.ArrayType(T.LongType())),
+        T.StructField("child", T.StructType([
+            T.StructField("a", T.LongType()), T.StructField("b", T.StringType())])),
+    ])
+    sink = pa.BufferOutputStream()
+    with pa.ipc.new_stream(sink, table.schema) as writer:
+        writer.write_table(table.slice(0, 0))
+        writer.write_table(table, max_chunksize=2)
+    payload = message_field(7, data_type_proto(schema.jsonValue())) + message_field(
+        2, varint_field(1, len(ids)) + message_field(2, sink.getvalue().to_pybytes()))
+    spark, service = mock_connect
+    service.execute_payloads = [payload, payload]
+    frame = spark.range(10)
+    if method == "collect":
+        rows = frame.collect()
+    elif method == "head_n":
+        rows = frame.head(10)
+    else:
+        rows = getattr(frame, method)(10)
+    assert len(rows) == 2 * len(ids)
+    for i, row in enumerate(rows):
+        n = i % len(ids)
+        assert type(row) is Row
+        assert row.__fields__ is rows[0].__fields__ == ["id", "m", "l", "child"]
+        assert row.id == ids[n] and row.m == maps[n] and row.l == lists[n]
+        assert row.child == (None if children[n] is None else Row(a=n, b=str(n) * 3))
+        assert pickle.loads(pickle.dumps(row)) == row
+
+
 @pytest.mark.parametrize("method", ["collect", "iterator", "prefetch"])
 def test_collected_rows_preserve_public_tuple_behavior(mock_connect, method):
     import pyarrow as pa
