@@ -1,6 +1,7 @@
 //! `pyspark.storagelevel.StorageLevel` — Rust-backed flags for DataFrame/RDD storage.
 
 use pyo3::basic::CompareOp;
+use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyDict, PyString, PyTuple};
 
@@ -38,17 +39,23 @@ impl<'a, 'py> FromPyObject<'a, 'py> for Replication {
     }
 }
 
+/// The names of the attributes of a StorageLevel, in the order of the constructor: `useDisk`,
+/// `useMemory`, `useOffHeap`, `deserialized` and `replication`. Interned, as the names of the
+/// attributes of PySpark's class are, so that a read or a write of one makes no new string.
+fn attribute_names(py: Python<'_>) -> [&Bound<'_, PyString>; 5] {
+    [
+        intern!(py, "useDisk"),
+        intern!(py, "useMemory"),
+        intern!(py, "useOffHeap"),
+        intern!(py, "deserialized"),
+        intern!(py, "replication"),
+    ]
+}
+
 /// Set the attributes of a StorageLevel to `values`, in the order of the constructor, as
 /// PySpark's `__init__` assigns them.
 fn set_attributes<'py>(level: &Bound<'py, PyAny>, values: [Bound<'py, PyAny>; 5]) -> PyResult<()> {
-    let names = [
-        "useDisk",
-        "useMemory",
-        "useOffHeap",
-        "deserialized",
-        "replication",
-    ];
-    for (name, value) in names.into_iter().zip(values) {
+    for (name, value) in attribute_names(level.py()).into_iter().zip(values) {
         level.setattr(name, value)?;
     }
     Ok(())
@@ -101,11 +108,12 @@ pub(crate) fn storage_level_proto(
     if !level.is_instance_of::<PyStorageLevel>() {
         return Err(pyo3::exceptions::PyAssertionError::new_err(()));
     }
-    let use_disk = level.getattr("useDisk")?;
-    let use_memory = level.getattr("useMemory")?;
-    let use_off_heap = level.getattr("useOffHeap")?;
-    let deserialized = level.getattr("deserialized")?;
-    let replication = level.getattr("replication")?;
+    let [disk, memory, off_heap, deserialized, replication] = attribute_names(level.py());
+    let use_disk = level.getattr(disk)?;
+    let use_memory = level.getattr(memory)?;
+    let use_off_heap = level.getattr(off_heap)?;
+    let deserialized = level.getattr(deserialized)?;
+    let replication = level.getattr(replication)?;
     Ok(spark_connect_proto::StorageLevel {
         use_disk: flag_field(&use_disk)?,
         use_memory: flag_field(&use_memory)?,
@@ -193,39 +201,37 @@ impl PyStorageLevel {
     /// As PySpark's `"StorageLevel(%s, %s, %s, %s, %s)" % (...)` of the five attributes.
     fn __repr__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         let py = slf.py();
+        let [disk, memory, off_heap, deserialized, replication] = attribute_names(py);
         let values = PyTuple::new(
             py,
             [
-                slf.getattr("useDisk")?,
-                slf.getattr("useMemory")?,
-                slf.getattr("useOffHeap")?,
-                slf.getattr("deserialized")?,
-                slf.getattr("replication")?,
+                slf.getattr(disk)?,
+                slf.getattr(memory)?,
+                slf.getattr(off_heap)?,
+                slf.getattr(deserialized)?,
+                slf.getattr(replication)?,
             ],
         )?;
-        PyString::new(py, "StorageLevel(%s, %s, %s, %s, %s)").rem(values)
+        intern!(py, "StorageLevel(%s, %s, %s, %s, %s)").rem(values)
     }
 
     /// As PySpark's: the names of the flags that are true, and `"%sx Replicated" %` the
     /// replication.
     fn __str__<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
         let py = slf.py();
+        let [disk, memory, off_heap, deserialized, replication] = attribute_names(py);
         let mut result = String::new();
-        for (name, shown) in [
-            ("useDisk", "Disk "),
-            ("useMemory", "Memory "),
-            ("useOffHeap", "OffHeap "),
-        ] {
+        for (name, shown) in [(disk, "Disk "), (memory, "Memory "), (off_heap, "OffHeap ")] {
             if slf.getattr(name)?.is_truthy()? {
                 result.push_str(shown);
             }
         }
-        result.push_str(if slf.getattr("deserialized")?.is_truthy()? {
+        result.push_str(if slf.getattr(deserialized)?.is_truthy()? {
             "Deserialized "
         } else {
             "Serialized "
         });
-        let replicated = PyString::new(py, "%sx Replicated").rem(slf.getattr("replication")?)?;
+        let replicated = intern!(py, "%sx Replicated").rem(slf.getattr(replication)?)?;
         PyString::new(py, &result).add(replicated)
     }
 
@@ -239,17 +245,18 @@ impl PyStorageLevel {
         if !other.is_instance_of::<PyStorageLevel>() {
             return Ok(PyBool::new(slf.py(), false).to_owned().into_any());
         }
-        let compare = |name: &str| {
+        let [disk, memory, off_heap, deserialized, replication] = attribute_names(slf.py());
+        let compare = |name: &Bound<'py, PyString>| {
             slf.getattr(name)?
                 .rich_compare(other.getattr(name)?, CompareOp::Eq)
         };
-        for name in ["useMemory", "useDisk", "useOffHeap", "deserialized"] {
+        for name in [memory, disk, off_heap, deserialized] {
             let equal = compare(name)?;
             if !equal.is_truthy()? {
                 return Ok(equal);
             }
         }
-        compare("replication")
+        compare(replication)
     }
 
     /// The arguments of `copyreg.__newobj__`, none, so that an instance pickles and copies as
