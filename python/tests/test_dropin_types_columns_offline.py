@@ -621,6 +621,64 @@ def test_type_parameters_take_any_value_as_pysparks():
     assert geometry.srid == "ANY" and geometry.simpleString() == "geometry(ANY)"
 
 
+def test_constructors_set_their_parameters_of_interned_names_in_pysparks_order():
+    # As PySpark's `__init__`, of `self.<name> = value`: the keys of the `__dict__` are the
+    # interned strs of the names, in the order of PySpark's assignments, for each type of
+    # parameters, and an attribute of the same name reads the value that was given.
+    import sys
+
+    made = [
+        (T.StructField("a", T.LongType()), ["name", "dataType", "nullable", "metadata"]),
+        (T.ArrayType(T.LongType()), ["elementType", "containsNull"]),
+        (T.MapType(T.StringType(), T.LongType()), ["keyType", "valueType", "valueContainsNull"]),
+        (T.StructType(), ["fields", "names", "_needConversion", "_needSerializeAnyField"]),
+        (T.DecimalType(12, 3), ["precision", "scale", "hasPrecisionInfo"]),
+        (T.StringType("UTF8_LCASE"), ["collation"]),
+        (T.CharType(3), ["length"]),
+        (T.VarcharType(4), ["length"]),
+        (T.TimeType(3), ["precision"]),
+        (T.DayTimeIntervalType(0, 3), ["startField", "endField"]),
+        (T.YearMonthIntervalType(0, 1), ["startField", "endField"]),
+        (T.GeometryType(4326), ["srid", "_crs"]),
+        (T.GeographyType(4326), ["srid", "_crs", "_alg"]),
+    ]
+    for t, names in made:
+        assert list(vars(t)) == names, t
+        assert all(sys.intern(key) is key for key in vars(t)), t
+    field = made[0][0]
+    assert (field.name, field.nullable, field.metadata) == ("a", True, {})
+    assert vars(T.DecimalType(12, 3)) == {"precision": 12, "scale": 3, "hasPrecisionInfo": True}
+
+
+def test_constructors_assert_the_data_type_global_of_the_module_as_pysparks(monkeypatch):
+    # PySpark's constructors of an array, a map and a field assert `isinstance(t, DataType)` of
+    # the global `DataType` of `pyspark.sql.types` as it is at each call, of its message, and
+    # `StructType.add` of a str parses it of the module's `_parse_datatype_json_value`.
+    class Other:
+        pass
+
+    monkeypatch.setattr(T, "DataType", Other)
+    for make, name in [
+        (lambda: T.ArrayType(T.LongType()), "elementType"),
+        (lambda: T.MapType(T.LongType(), T.LongType()), "keyType"),
+        (lambda: T.StructField("a", T.LongType()), "dataType"),
+    ]:
+        with pytest.raises(AssertionError) as e:
+            make()
+        assert str(e.value) == f"{name} LongType() should be an instance of {Other}"
+    monkeypatch.undo()
+    assert T.ArrayType(T.LongType()).elementType == T.LongType()
+    seen = []
+
+    def parse(value):
+        seen.append(value)
+        return T.IntegerType()
+
+    monkeypatch.setattr(T, "_parse_datatype_json_value", parse)
+    assert T.StructType().add("a", "long").fields[0].dataType == T.IntegerType()
+    assert seen == ["long"]
+
+
 @pytest.mark.parametrize("name, stem", ABSTRACT_TYPES, ids=[name for name, _ in ABSTRACT_TYPES])
 def test_the_abstract_types_are_types_of_their_classes_as_pysparks(name, stem):
     # As PySpark's plain classes, of the methods of its base DataType: the repr and str of the
