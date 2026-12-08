@@ -44957,6 +44957,30 @@ def test_the_catalog_of_a_session_is_one_object_as_pyspark(mock_connect):
     assert freed() is None
 
 
+def test_the_registrations_and_profile_of_a_session_are_of_its_classes_at_each_read_as_pyspark(
+        mock_connect):
+    # As PySpark Connect's `udf`, `udtf`, `tvf`, `dataSource` and `profile`, properties that import
+    # the class of the object and make one of the session at each read: every read gives a new
+    # object of PySpark Connect's class, of the session, also after the first read.
+    from pyspark.sql.connect.datasource import DataSourceRegistration
+    from pyspark.sql.connect.tvf import TableValuedFunction
+    from pyspark.sql.connect.udf import UDFRegistration
+    from pyspark.sql.connect.udtf import UDTFRegistration
+    from pyspark.sql.profiler import Profile
+
+    spark, _ = mock_connect
+    for _ in range(3):
+        assert type(spark.udf) is UDFRegistration and spark.udf.sparkSession is spark
+        assert type(spark.udtf) is UDTFRegistration and spark.udtf.sparkSession is spark
+        assert type(spark.tvf) is TableValuedFunction and spark.tvf._sparkSession is spark
+        registration = spark.dataSource
+        assert type(registration) is DataSourceRegistration
+        assert registration.sparkSession is spark
+        profile = spark.profile
+        assert type(profile) is Profile
+        assert profile.profiler_collector is spark._profiler_collector
+
+
 def test_catalog_creates_tables_eagerly_as_pyspark(mock_connect):
     import warnings
 

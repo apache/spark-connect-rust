@@ -4405,8 +4405,14 @@ impl PySparkSession {
     #[pyo3(name = "tvf")]
     #[doc = connect_doc!(SparkSession.tvf)]
     fn tvf<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, crate::tvf::PyTableValuedFunction>> {
-        // Of the module of its class imported, as PySpark's property imports it (see `catalog`).
-        slf.py().import("pyspark.sql.connect.tvf")?;
+        // Of the module of its class imported, as PySpark's property imports it (see `catalog`):
+        // at the first read, after which it is in `sys.modules`.
+        static MODULE: pyo3::sync::PyOnceLock<Py<pyo3::types::PyModule>> =
+            pyo3::sync::PyOnceLock::new();
+        let py = slf.py();
+        MODULE.get_or_try_init(py, || {
+            py.import("pyspark.sql.connect.tvf").map(Bound::unbind)
+        })?;
         crate::tvf::PyTableValuedFunction::of_session(slf.as_any())
     }
 
@@ -4701,10 +4707,12 @@ impl PySparkSession {
     #[getter(udf)]
     #[doc = connect_doc!(SparkSession.udf)]
     fn get_udf<'a>(slf: &Bound<'a, Self>, py: Python<'a>) -> PyResult<Bound<'a, PyAny>> {
-        let cls = py
-            .import("pyspark.sql.connect.udf")?
-            .getattr("UDFRegistration")?;
-        cls.call1((slf,))
+        // Of the class imported once, as `read` imports its own, not at each read.
+        static REGISTRATION: pyo3::sync::PyOnceLock<Py<pyo3::types::PyType>> =
+            pyo3::sync::PyOnceLock::new();
+        REGISTRATION
+            .import(py, "pyspark.sql.connect.udf", "UDFRegistration")?
+            .call1((slf,))
     }
 
     /// Register a Java UDF/UDAF by class name (used by
@@ -5373,9 +5381,11 @@ impl PySparkSession {
     #[getter]
     #[doc = connect_doc!(SparkSession.udtf)]
     fn udtf<'a>(slf: &Bound<'a, Self>) -> PyResult<Bound<'a, PyAny>> {
-        slf.py()
-            .import("pyspark.sql.connect.udtf")?
-            .getattr("UDTFRegistration")?
+        // Of the class imported once, as `udf`.
+        static REGISTRATION: pyo3::sync::PyOnceLock<Py<pyo3::types::PyType>> =
+            pyo3::sync::PyOnceLock::new();
+        REGISTRATION
+            .import(slf.py(), "pyspark.sql.connect.udtf", "UDTFRegistration")?
             .call1((slf,))
     }
 
@@ -5519,13 +5529,14 @@ impl PySparkSession {
     #[getter]
     #[doc = connect_doc!(SparkSession.profile)]
     fn profile(slf: &Bound<'_, Self>) -> PyResult<Py<PyAny>> {
-        // As PySpark's `Profile(self._client._profiler_collector)`.
+        // As PySpark's `Profile(self._client._profiler_collector)`, of the class imported once.
+        static PROFILE: pyo3::sync::PyOnceLock<Py<pyo3::types::PyType>> =
+            pyo3::sync::PyOnceLock::new();
         let py = slf.py();
         let collector = crate::state::attr(slf.as_any(), pyo3::intern!(py, "client"))?
             .getattr(pyo3::intern!(py, "_profiler_collector"))?;
-        Ok(py
-            .import("pyspark.sql.profiler")?
-            .getattr("Profile")?
+        Ok(PROFILE
+            .import(py, "pyspark.sql.profiler", "Profile")?
             .call1((collector,))?
             .unbind())
     }
@@ -5549,8 +5560,15 @@ impl PySparkSession {
     #[doc = connect_doc!(SparkSession.dataSource)]
     fn dataSource<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyDataSourceRegistration>> {
         // A new one at each access, as PySpark's `DataSourceRegistration(self)`, of the module of
-        // its class imported, as PySpark's property imports it (see `catalog`).
-        slf.py().import("pyspark.sql.connect.datasource")?;
+        // its class imported, as PySpark's property imports it (see `catalog`): at the first read,
+        // after which it is in `sys.modules`.
+        static MODULE: pyo3::sync::PyOnceLock<Py<pyo3::types::PyModule>> =
+            pyo3::sync::PyOnceLock::new();
+        let py = slf.py();
+        MODULE.get_or_try_init(py, || {
+            py.import("pyspark.sql.connect.datasource")
+                .map(Bound::unbind)
+        })?;
         PyDataSourceRegistration::of_session(slf.as_any())
     }
 
