@@ -12615,6 +12615,28 @@ def test_the_properties_of_a_plan_that_fails_read_the_column_of_its_schema_as_py
     assert service.analyze_requests == [] and service.execute_requests == []
 
 
+def test_dtypes_reads_the_fields_of_the_cached_schema_at_each_call_as_pyspark(mock_connect):
+    # As PySpark's `dtypes`, `[(str(f.name), f.dataType.simpleString()) for f in
+    # self._schema.fields]`: each call reads the attributes of the fields of the cached schema, so
+    # an edit of a field in place, or a type of its own `simpleString`, shows in the next call.
+    import pyspark.sql.types as T
+
+    class Named(T.StringType):
+        def simpleString(self):
+            return "named"
+
+    spark, service = mock_connect
+    schema = T.StructType([T.StructField("a", T.LongType()), T.StructField("b", T.StringType())])
+    df = spark.range(1).to(schema)
+    assert df.dtypes == [("a", "bigint"), ("b", "string")]
+    df._cached_schema.fields[0].name = "renamed"
+    df._cached_schema.fields[1].dataType = T.ArrayType(T.IntegerType())
+    assert df.dtypes == [("renamed", "bigint"), ("b", "array<int>")]
+    df._cached_schema.fields[1].dataType = Named()
+    assert df.dtypes == [("renamed", "bigint"), ("b", "named")]
+    assert service.analyze_requests == []
+
+
 def test_to_keeps_a_schema_that_is_not_a_datatype_as_pyspark_reads_it(mock_connect):
     # As PySpark's `to`, which keeps the schema as it is given: columns and dtypes read the fields
     # of the object, and printSchema its treeString, so an object that lacks them raises what
