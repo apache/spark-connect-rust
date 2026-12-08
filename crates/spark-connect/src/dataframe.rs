@@ -78,8 +78,11 @@ impl Clone for DataFrame {
     }
 }
 
-/// Where a DataFrame keeps the information of its last execution.
-pub(crate) type ExecutionSlot = Arc<Mutex<Option<ExecutionInfo>>>;
+/// Where a DataFrame keeps the information of its last execution. Each execution is kept in an
+/// `Arc` of its own, so that a binding can tell a later execution from the one that it already
+/// converted by `Arc::ptr_eq`, without a copy or a comparison of the metrics
+/// ([`DataFrameCaches::last_execution`]).
+pub(crate) type ExecutionSlot = Arc<Mutex<Option<Arc<ExecutionInfo>>>>;
 
 /// The caches of a DataFrame that are its own and not of its plan: of its schema, of the answer
 /// of `is_local_on_server` and of the information of its last execution, as PySpark keeps the
@@ -108,8 +111,9 @@ impl DataFrameCaches {
 
 impl DataFrameCaches {
     /// The information of the last execution that these caches keep, if any, as
-    /// [`DataFrame::execution_info`] of a DataFrame of them.
-    pub fn execution_info(&self) -> Option<ExecutionInfo> {
+    /// [`DataFrame::execution_info`] of a DataFrame of them, without a copy: each execution is
+    /// kept in a new `Arc`, so the same `Arc` (by `Arc::ptr_eq`) is the same execution.
+    pub fn last_execution(&self) -> Option<Arc<ExecutionInfo>> {
         self.execution.lock().unwrap().clone()
     }
 
@@ -608,7 +612,7 @@ impl DataFrame {
     /// Keep `info`, the information of an execution of this DataFrame, and record it as
     /// the session's most recent one.
     pub(crate) fn record_execution(&self, info: ExecutionInfo) {
-        *self.execution.lock().unwrap() = Some(info.clone());
+        *self.execution.lock().unwrap() = Some(Arc::new(info.clone()));
         self.session.record_execution(info);
     }
 
@@ -1394,7 +1398,8 @@ impl DataFrame {
     /// before one. An action that runs a derived DataFrame, such as `count` or `show`, sets
     /// that one's, as in PySpark.
     pub fn execution_info(&self) -> Result<ExecutionInfo> {
-        self.execution.lock().unwrap().clone().ok_or_else(|| {
+        let info = self.execution.lock().unwrap().clone();
+        info.map(|info| ExecutionInfo::clone(&info)).ok_or_else(|| {
             SparkError::connect_msg("no execution info available; run an action first")
         })
     }
@@ -1496,7 +1501,7 @@ impl DataFrame {
     /// [`PreparedExecution::collect_record_batches_and_info`]. Not a stable API.
     #[doc(hidden)]
     pub fn keep_execution_info(&self, info: ExecutionInfo) {
-        *self.execution.lock().unwrap() = Some(info);
+        *self.execution.lock().unwrap() = Some(Arc::new(info));
     }
 
     /// Get the count of rows.
@@ -6684,6 +6689,37 @@ mod plan_construction_tests {
             .remote("sc://localhost:15002")
             .get_or_create()
             .expect("failed to build session")
+    }
+
+    #[test]
+    fn each_kept_execution_is_a_new_last_execution_that_reads_share() {
+        // A binding tells the execution that it converted from a later one by the `Arc` of
+        // `last_execution`: the reads between two executions give the same one, and each kept
+        // execution is a new one, also of the same information.
+        let df = session().range(1).unwrap();
+        let caches = df.caches();
+        assert!(caches.last_execution().is_none());
+        let info = ExecutionInfo {
+            operation_id: Some("op".to_string()),
+            ..Default::default()
+        };
+        df.keep_execution_info(info.clone());
+        let first = caches.last_execution().expect("the kept execution");
+        assert!(Arc::ptr_eq(&first, &caches.last_execution().unwrap()));
+        assert_eq!(
+            df.execution_info().unwrap().operation_id.as_deref(),
+            Some("op")
+        );
+        df.keep_execution_info(info);
+        let second = caches.last_execution().unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        assert_eq!(second.operation_id, first.operation_id);
+        // An exact clone of the DataFrame shares its last execution.
+        let clone = df.clone();
+        assert!(Arc::ptr_eq(
+            &clone.caches().last_execution().unwrap(),
+            &second
+        ));
     }
 
     #[test]
