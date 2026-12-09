@@ -3963,9 +3963,11 @@ impl PyByteType {
         }
         Ok("ByteType()".to_string())
     }
+    // An interned str, as PySpark's method returns its one literal: no str is made per call, and
+    // the object is not borrowed.
     #[pyo3(name = "simpleString")]
-    fn simple_string(&self) -> &'static str {
-        "tinyint"
+    fn simple_string<'py>(slf: &Bound<'py, Self>) -> Bound<'py, pyo3::types::PyString> {
+        pyo3::intern!(slf.py(), "tinyint").clone()
     }
 }
 
@@ -4045,9 +4047,11 @@ impl PyShortType {
         }
         Ok("ShortType()".to_string())
     }
+    // An interned str, as PySpark's method returns its one literal: no str is made per call, and
+    // the object is not borrowed.
     #[pyo3(name = "simpleString")]
-    fn simple_string(&self) -> &'static str {
-        "smallint"
+    fn simple_string<'py>(slf: &Bound<'py, Self>) -> Bound<'py, pyo3::types::PyString> {
+        pyo3::intern!(slf.py(), "smallint").clone()
     }
 }
 
@@ -4127,9 +4131,11 @@ impl PyIntegerType {
         }
         Ok("IntegerType()".to_string())
     }
+    // An interned str, as PySpark's method returns its one literal: no str is made per call, and
+    // the object is not borrowed.
     #[pyo3(name = "simpleString")]
-    fn simple_string(&self) -> &'static str {
-        "int"
+    fn simple_string<'py>(slf: &Bound<'py, Self>) -> Bound<'py, pyo3::types::PyString> {
+        pyo3::intern!(slf.py(), "int").clone()
     }
 }
 
@@ -4209,9 +4215,11 @@ impl PyLongType {
         }
         Ok("LongType()".to_string())
     }
+    // An interned str, as PySpark's method returns its one literal: no str is made per call, and
+    // the object is not borrowed.
     #[pyo3(name = "simpleString")]
-    fn simple_string(&self) -> &'static str {
-        "bigint"
+    fn simple_string<'py>(slf: &Bound<'py, Self>) -> Bound<'py, pyo3::types::PyString> {
+        pyo3::intern!(slf.py(), "bigint").clone()
     }
 }
 
@@ -4603,7 +4611,7 @@ impl PyStringType {
     fn simple_string<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, pyo3::types::PyString>> {
         let py = slf.py();
         if Self::of_binary_collation(slf)? {
-            return Ok(pyo3::types::PyString::new(py, "string"));
+            return Ok(pyo3::intern!(py, "string").clone());
         }
         let collation = parameter(slf.as_any(), pyo3::intern!(slf.as_any().py(), "collation"))?;
         Ok(pyo3::types::PyString::new(py, "string collate {}")
@@ -4629,8 +4637,9 @@ impl PyStringType {
     // As PySpark's `StringType.isUTF8BinaryCollation`, `self.collation == "UTF8_BINARY"`.
     #[pyo3(name = "isUTF8BinaryCollation")]
     fn is_utf8_binary_collation<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
-        parameter(slf.as_any(), pyo3::intern!(slf.as_any().py(), "collation"))?
-            .rich_compare("UTF8_BINARY", pyo3::basic::CompareOp::Eq)
+        let py = slf.py();
+        parameter(slf.as_any(), pyo3::intern!(py, "collation"))?
+            .rich_compare(pyo3::intern!(py, "UTF8_BINARY"), pyo3::basic::CompareOp::Eq)
     }
 }
 
@@ -4641,7 +4650,12 @@ impl PyStringType {
     fn of_binary_collation(slf: &Bound<'_, Self>) -> PyResult<bool> {
         let py = slf.py();
         if is_native(slf) && native_attribute(&py.get_type::<Self>(), "isUTF8BinaryCollation")? {
-            return Self::is_utf8_binary_collation(slf)?.is_truthy();
+            // The native method's `self.collation == "UTF8_BINARY"` of an object of the class
+            // itself, whose `collation` is the entry of its `__dict__` (see `parameter`).
+            return slf
+                .as_any()
+                .getattr(pyo3::intern!(py, "collation"))?
+                .eq(pyo3::intern!(py, "UTF8_BINARY"));
         }
         slf.call_method0(pyo3::intern!(py, "isUTF8BinaryCollation"))?
             .is_truthy()

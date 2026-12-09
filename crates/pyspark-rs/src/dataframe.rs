@@ -5951,13 +5951,32 @@ fn schema_pickle_warning(py: Python<'_>, operation: &str, err: &PyErr) -> PyResu
 /// looked its name up through the classes of the field.
 fn object_dtypes<'py>(py: Python<'py>, schema: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {
     let pairs = PyList::empty(py);
-    for field in schema.getattr(pyo3::intern!(py, "fields"))?.try_iter()? {
-        let field = field?;
-        let name = field.getattr(pyo3::intern!(py, "name"))?.str()?;
+    let pair = |field: Bound<'py, PyAny>| -> PyResult<()> {
+        let name = field.getattr(pyo3::intern!(py, "name"))?;
+        // `str()` of an exact str is that str.
+        let name = match name.cast_exact::<pyo3::types::PyString>() {
+            Ok(text) => text.clone(),
+            Err(_) => name.str()?,
+        };
         let simple = field
             .getattr(pyo3::intern!(py, "dataType"))?
             .call_method0(pyo3::intern!(py, "simpleString"))?;
-        pairs.append((name, simple))?;
+        pairs.append((name, simple))
+    };
+    let fields = schema.getattr(pyo3::intern!(py, "fields"))?;
+    if let Ok(list) = fields.cast_exact::<PyList>() {
+        // As Python's iterator of a list, of no iterator object: by index, to its current length
+        // at each step.
+        let mut index = 0;
+        while index < list.len() {
+            let field = list.get_item(index)?;
+            index += 1;
+            pair(field)?;
+        }
+    } else {
+        for field in fields.try_iter()? {
+            pair(field?)?;
+        }
     }
     Ok(pairs)
 }
