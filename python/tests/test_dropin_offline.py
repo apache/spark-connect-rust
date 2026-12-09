@@ -26860,6 +26860,34 @@ def test_schema_cache_one_analysis_shared_by_metadata_accessors(mock_connect, fi
     assert service.calls == 1
 
 
+def test_dtypes_reads_the_simple_strings_of_the_type_objects_as_pyspark(mock_connect, monkeypatch):
+    # As PySpark's `[(str(f.name), f.dataType.simpleString()) for f in self._schema.fields]`: of
+    # each native type, of a collation, of a Python subclass's own method and of a patch of the
+    # class, in a new list at each read. `to` keeps the schema object, so no request is made.
+    spark, service = mock_connect
+
+    class Renamed(T.LongType):
+        def simpleString(self):
+            return "renamed"
+
+    schema = T.StructType([
+        T.StructField("b", T.ByteType()), T.StructField("s", T.ShortType()),
+        T.StructField("i", T.IntegerType()), T.StructField("l", T.LongType()),
+        T.StructField("str", T.StringType()), T.StructField("lcase", T.StringType("UTF8_LCASE")),
+        T.StructField("sub", Renamed()),
+    ])
+    df = spark.range(1).to(schema)
+    first = df.dtypes
+    assert first == [("b", "tinyint"), ("s", "smallint"), ("i", "int"), ("l", "bigint"),
+                     ("str", "string"), ("lcase", "string collate UTF8_LCASE"), ("sub", "renamed")]
+    assert df.dtypes == first and df.dtypes is not first
+    monkeypatch.setattr(T.StringType, "isUTF8BinaryCollation", lambda self: False)
+    assert df.dtypes[4] == ("str", "string collate UTF8_BINARY")
+    monkeypatch.setattr(T.LongType, "simpleString", lambda self: "patched")
+    assert df.dtypes[3] == ("l", "patched") and df.dtypes[6] == ("sub", "renamed")
+    assert service.calls == 0
+
+
 def test_schema_cache_returned_schema_and_lists_are_independent(mock_connect):
     spark, service = mock_connect
     df = spark.range(10)
