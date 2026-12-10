@@ -39,6 +39,27 @@ pub(crate) fn new_of_class<'py, T: pyo3::PyClass>(
     }
 }
 
+/// The module `copyreg`, as CPython's `object.__reduce_ex__` and `object.__getstate__` take it: the
+/// module of `sys.modules`, of no call of the import machinery, which a pickle of many objects
+/// would make for each one, or else the module that `import copyreg` makes.
+pub(crate) fn copyreg_module(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    // SAFETY: the GIL is held (`py`); `PyImport_GetModuleDict` returns a borrowed reference to the
+    // dict of the modules of the interpreter, which is taken as a new reference here.
+    let modules = unsafe { Bound::from_borrowed_ptr(py, pyo3::ffi::PyImport_GetModuleDict()) };
+    if let Ok(modules) = modules.cast_into::<PyDict>() {
+        if let Some(module) = modules.get_item(pyo3::intern!(py, "copyreg"))? {
+            return Ok(module);
+        }
+    }
+    Ok(py.import("copyreg")?.into_any())
+}
+
+/// `copyreg.__newobj__`, which the reduce of a plain object names, as `object.__reduce_ex__`
+/// reads it of the module at each call (see [`copyreg_module`]).
+pub(crate) fn newobj(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    copyreg_module(py)?.getattr(pyo3::intern!(py, "__newobj__"))
+}
+
 /// The state of `object` that a pickle of a plain Python object keeps, which
 /// `object.__getstate__` gives from the protocol 2: its `__dict__`, or None when that is empty,
 /// paired with the values of the `__slots__` of its class that are set, when there are some
@@ -66,9 +87,21 @@ pub(crate) fn plain_object_state<'py>(
 pub(crate) fn slot_values<'py>(object: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyDict>> {
     let py = object.py();
     let slots = PyDict::new(py);
-    let names = py
-        .import("copyreg")?
-        .call_method1("_slotnames", (object.get_type(),))?;
+    let class = object.get_type();
+    // As `copyreg._slotnames(cls)`, which returns the names kept in the class's own `__dict__`
+    // (`__slotnames__`) when they are there, as CPython's `object.__getstate__` reads them first,
+    // and else finds them and keeps them there: of no call of it once they are kept.
+    let namespace = class.getattr(pyo3::intern!(py, "__dict__"))?;
+    let kept = pyo3::intern!(py, "__slotnames__");
+    let names = match namespace.contains(kept)? {
+        true => namespace.get_item(kept)?,
+        false => py.None().into_bound(py),
+    };
+    let names = if names.is_none() {
+        copyreg_module(py)?.call_method1(pyo3::intern!(py, "_slotnames"), (class,))?
+    } else {
+        names
+    };
     for name in names.try_iter()? {
         let name = name?.cast_into::<PyString>()?;
         if let Some(value) = object.getattr_opt(&name)? {
@@ -85,7 +118,7 @@ pub(crate) fn slot_values<'py>(object: &Bound<'py, PyAny>) -> PyResult<Bound<'py
 /// of a native base fails, as copyreg's does.
 pub(crate) fn plain_reduce<'py>(object: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyTuple>> {
     let py = object.py();
-    let newobj = py.import("copyreg")?.getattr("__newobj__")?;
+    let newobj = newobj(py)?;
     let args = PyTuple::new(py, [object.get_type()])?.into_any();
     match plain_object_state(object)? {
         Some(state) => PyTuple::new(py, [newobj, args, state]),
@@ -127,4 +160,60 @@ pub(crate) fn column_list<'py>(
         .map(|column| crate::column::column_object(py, column.clone()))
         .collect::<PyResult<Vec<_>>>()?;
     PyList::new(py, items)
+}
+
+#[cfg(test)]
+mod copyreg_tests {
+    use super::*;
+
+    #[test]
+    fn copyreg_is_the_module_of_sys_modules_and_newobj_its_attribute() {
+        Python::initialize();
+        Python::attach(|py| {
+            let module = py.import("copyreg").unwrap();
+            assert!(copyreg_module(py).unwrap().is(&module));
+            let function = module.getattr("__newobj__").unwrap();
+            assert!(newobj(py).unwrap().is(&function));
+        });
+    }
+
+    #[test]
+    fn the_slot_values_are_of_the_slot_names_that_copyreg_keeps_in_the_class() {
+        Python::initialize();
+        Python::attach(|py| {
+            let globals = PyDict::new(py);
+            py.run(
+                c"class Slotted:\n    __slots__ = ('a', 'b')\nobject = Slotted()\nobject.a = 1\n",
+                Some(&globals),
+                None,
+            )
+            .unwrap();
+            let object = globals.get_item("object").unwrap().unwrap();
+            let class = object.get_type();
+            assert!(class
+                .getattr("__dict__")
+                .unwrap()
+                .get_item("__slotnames__")
+                .is_err());
+            for _ in 0..2 {
+                let slots = slot_values(&object).unwrap();
+                assert_eq!(slots.len(), 1);
+                assert_eq!(
+                    slots
+                        .get_item("a")
+                        .unwrap()
+                        .unwrap()
+                        .extract::<i64>()
+                        .unwrap(),
+                    1
+                );
+            }
+            let kept = class
+                .getattr("__dict__")
+                .unwrap()
+                .get_item("__slotnames__")
+                .unwrap();
+            assert_eq!(kept.extract::<Vec<String>>().unwrap(), ["a", "b"]);
+        });
+    }
 }
