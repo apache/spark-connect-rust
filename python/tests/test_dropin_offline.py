@@ -1731,6 +1731,127 @@ def test_datatypes_usable_in_sets_and_dicts():
     assert len({fa, fa2, fb}) == 2
 
 
+def test_isinstance_of_dataframe_answers_as_abcmeta_in_each_state():
+    # isinstance(obj, DataFrame) is checked natively from the type of the object while the native
+    # class is the only one registered with the public base, no subclass of it is defined and its
+    # subclass hook is the default one, and by ABCMeta's own check once one of these changes. Each
+    # answer is ABCMeta's, also of a mock whose __class__ is not its type. The check only moves to
+    # ABCMeta's, so each state starts in a new process.
+    import subprocess
+    import sys
+    import textwrap
+
+    script = textwrap.dedent("""
+        import sys
+        from abc import ABCMeta
+        from unittest import mock
+
+        from pyspark.sql import Column, DataFrame, Row, SparkSession
+        from pyspark.sql.connect.dataframe import DataFrame as ConnectDataFrame
+        from pyspark.sql.functions import col
+
+        def check(objects, expected):
+            assert len(objects) == len(expected)
+            for obj, want in zip(objects, expected):
+                assert isinstance(obj, DataFrame) is want, (obj, want)
+                assert isinstance(obj, DataFrame) is ABCMeta.__instancecheck__(DataFrame, obj)
+
+        def by_abcmeta():
+            return type(DataFrame).__instancecheck__ is ABCMeta.__instancecheck__
+
+        spark = SparkSession.builder.remote(sys.argv[1]).create()
+        df = spark.range(1)
+        objects = [df, df.select("id"), "text", None, 1, Row(a=1), col("id"), DataFrame,
+                   ConnectDataFrame, mock.Mock(), mock.Mock(spec=DataFrame)]
+        assert not by_abcmeta()
+        check(objects, [True, True] + [False] * 8 + [True])
+        assert isinstance(df, (Column, DataFrame)) and not isinstance(df, Column)
+        DataFrame.register(ConnectDataFrame)
+        assert not by_abcmeta()
+
+        class Registered:
+            pass
+
+        DataFrame.register(Registered)
+        assert by_abcmeta()
+        objects.append(Registered())
+        check(objects, [True, True] + [False] * 8 + [True, True])
+
+        class MemoryFrame(DataFrame):
+            def __new__(cls):
+                return object.__new__(cls)
+
+        class Virtual:
+            pass
+
+        MemoryFrame.register(Virtual)
+        objects += [MemoryFrame(), Virtual()]
+        check(objects, [True, True] + [False] * 8 + [True] * 4)
+        assert not isinstance(df, MemoryFrame) and isinstance(MemoryFrame(), MemoryFrame)
+
+        # A metaclass derived from the base's checks its own classes as ABCMeta does.
+        class Meta(type(DataFrame)):
+            pass
+
+        class Framed(DataFrame, metaclass=Meta):
+            def __new__(cls):
+                return object.__new__(cls)
+
+        assert Meta.__instancecheck__ is ABCMeta.__instancecheck__
+        assert not isinstance(df, Framed) and not isinstance("text", Framed)
+        assert isinstance(Framed(), Framed) and isinstance(Framed(), DataFrame)
+
+        class Text:
+            pass
+
+        DataFrame.__subclasshook__ = classmethod(
+            lambda cls, C: True if C is Text else NotImplemented)
+        assert isinstance(Text(), DataFrame) and not isinstance("text", Framed)
+        check(objects, [True, True] + [False] * 8 + [True] * 4)
+    """)
+    # Each way out of the native check, in a process of its own: a subclass defined, or the subclass
+    # hook replaced, before any other class is registered.
+    subclass = textwrap.dedent("""
+        import sys
+        from abc import ABCMeta
+
+        from pyspark.sql import DataFrame, SparkSession
+
+        spark = SparkSession.builder.remote(sys.argv[1]).create()
+        df = spark.range(1)
+
+        class Virtual:
+            pass
+
+        class MemoryFrame(DataFrame):
+            pass
+
+        MemoryFrame.register(Virtual)
+        assert type(DataFrame).__instancecheck__ is ABCMeta.__instancecheck__
+        assert isinstance(Virtual(), DataFrame) and isinstance(df, DataFrame)
+        assert not isinstance("text", DataFrame)
+    """)
+    hook = textwrap.dedent("""
+        import sys
+        from abc import ABCMeta
+
+        from pyspark.sql import DataFrame, SparkSession
+
+        spark = SparkSession.builder.remote(sys.argv[1]).create()
+        df = spark.range(1)
+        DataFrame.__subclasshook__ = classmethod(
+            lambda cls, C: True if C is str else NotImplemented)
+        assert type(DataFrame).__instancecheck__ is ABCMeta.__instancecheck__
+        assert isinstance("text", DataFrame) and isinstance(df, DataFrame)
+        assert not isinstance(1, DataFrame)
+    """)
+    with mock_connect_session() as (_, service):
+        for code in (script, subclass, hook):
+            result = subprocess.run([sys.executable, "-c", code, service.remote],
+                                    capture_output=True, text=True, timeout=120)
+            assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_sql_functions_is_an_attribute_once_pyspark_sql_is_imported():
     # As PySpark's, whose modules import pyspark.sql.functions, `functions` is an attribute of
     # pyspark.sql after `import pyspark.sql` alone, and of pyspark.sql through pyspark. A new

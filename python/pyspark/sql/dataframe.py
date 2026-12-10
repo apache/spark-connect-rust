@@ -30,6 +30,7 @@ from types import (
     FunctionType,
     GetSetDescriptorType,
     MethodDescriptorType,
+    MethodType,
     WrapperDescriptorType,
 )
 from typing import TYPE_CHECKING, Any, Dict, List, NamedTuple, Optional, Tuple, Union, overload
@@ -39,6 +40,7 @@ from pyspark._globals import _NoValueType
 from pyspark._pyspark import (
     DataFrame as _NativeDataFrame,
 )
+from pyspark._pyspark import _dataframe_instancecheck
 from pyspark.sql._classic_bases import _ClassicMeta
 
 # PySpark's docstrings of the members of its classic DataFrame that differ from those of the native
@@ -186,8 +188,28 @@ def _is_data_descriptor(value):
     return hasattr(kind, "__set__") or hasattr(kind, "__delete__")
 
 
+def _check_instances_by_abc():
+    """Check isinstance(obj, DataFrame) of the public base by ABCMeta's own check from now on:
+    once a class other than the native one is registered with the base, a subclass of the base is
+    defined, or the subclass hook of the base is replaced, the type of an object no longer decides
+    whether it is an instance (see `_dataframe_instancecheck`, installed below)."""
+    if _public_dataframe is not None:
+        _DataFrameMeta.__instancecheck__ = ABCMeta.__instancecheck__
+
+
 class _DataFrameMeta(ABCMeta):
+    def __init_subclass__(mcls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        # The isinstance check of this metaclass, set below, is that of the public base: a
+        # metaclass derived from it checks its own classes as ABCMeta does, unless it defines a
+        # check of its own.
+        if "__instancecheck__" not in vars(mcls):
+            mcls.__instancecheck__ = ABCMeta.__instancecheck__
+
     def __init__(cls, name, bases, namespace, **kwargs):
+        # An object of a subclass of the public base, or of a class registered with a subclass, is
+        # an instance of the base, which ABCMeta's check decides.
+        _check_instances_by_abc()
         super().__init__(name, bases, namespace, **kwargs)
         if _public_dataframe is not None and type(cls) is _DataFrameMeta:
             # A by-value cloudpickled user subclass must name a metaclass that
@@ -196,7 +218,15 @@ class _DataFrameMeta(ABCMeta):
             # user metaclass subclasses, which own their construction semantics.
             type.__setattr__(cls, "__class__", ABCMeta)
 
+    def register(cls, subclass):
+        if cls is _public_dataframe and subclass is not _NativeDataFrame:
+            _check_instances_by_abc()
+        return super().register(subclass)
+
     def __setattr__(cls, name, value):
+        if cls is _public_dataframe and name == "__subclasshook__":
+            # A subclass hook of the public base can answer for any object.
+            _check_instances_by_abc()
         if cls is not _public_dataframe or name in _local_class_attributes:
             return super().__setattr__(name, value)
 
@@ -448,6 +478,12 @@ for _name, _attribute in vars(_NativeDataFrame).items():
 # ordinary Python layout required by object.__new__.
 DataFrame.register(_NativeDataFrame)
 _public_dataframe = DataFrame
+# ABCMeta's own check, `ABCMeta.__instancecheck__`, runs in Python, which made
+# isinstance(df, DataFrame) many times slower than PySpark's check of a subclass. While the native
+# class is the only class registered with the base, no subclass of it is defined and its subclass
+# hook is the default one, the type of an object decides whether it is an instance, which the
+# native check reads (see `_check_instances_by_abc`).
+_DataFrameMeta.__instancecheck__ = MethodType(_dataframe_instancecheck, DataFrame)
 
 del _name, _attribute, _public_attribute
 

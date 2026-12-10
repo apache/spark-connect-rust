@@ -183,6 +183,8 @@ fn _pyspark(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
             .setattr("__qualname__", format!("SparkSession.{name}"))?;
     }
     m.add_class::<PyDataFrame>()?;
+    // The `isinstance` check of the public DataFrame base of `pyspark.sql.dataframe`.
+    m.add_function(wrap_pyfunction!(dataframe::_dataframe_instancecheck, m)?)?;
     m.add_class::<dataframe::PyNativePlan>()?;
     m.add_class::<PyDataFrameNaFunctions>()?;
     m.add_class::<PyColumn>()?;
