@@ -2246,7 +2246,8 @@ Operations implemented by the vendored Python ML code build their `spark.connect
 (`pyspark.sql.connect.proto._rust`) in place of the generated modules of Apache Spark, whether or
 not `protobuf` is installed, so `protobuf` is not a dependency of `pyspark-client-rust`. The runtime
 has the classes, containers, descriptors and descriptor pool of upb, the implementation of a
-`protobuf` install, with their bytes, text, errors and presence (of protobuf 7.37, where earlier releases differ), the methods of protobuf's `Any` and `Timestamp` (a Timestamp field takes a `datetime`), and
+`protobuf` install, with their bytes, text, errors and presence (of protobuf 7, where protobuf 6's
+differ), the methods of protobuf's `Any` and `Timestamp` (a Timestamp field takes a `datetime`), and
 the modules of the protos with the names of the generated modules
 (`pyspark.sql.connect.proto.base_pb2`, ..., and `example_plugins_pb2`, of Spark's example plugin),
 whose files in the package are the source that type checkers find next to their stubs. Where
@@ -2283,13 +2284,15 @@ that follow it, and of zeros past the end of the data, and set before the parse 
 undeclared value of a closed enum of a field that is not packed read past the end of its message,
 which is not kept; an undeclared value of a closed enum is kept in the unknown fields of the bytes
 of its field as they are (of a packed field, of a tag of its own and the 64 bits of the value), a
-length of more than five bytes and field number 0 are corrupt, including in groups and messages
-with no fields. An unknown group past the depth limit is corrupt (`Wire format was corrupt`).
-A failed parse of a string or bytes member of a oneof preserves the previous member.
-`ByteSize()` measures the partial serialization even when required fields are missing.
-`SerializeToString()` continues to reject missing required fields. Repeated message `add()` and
-`append()` insert a message after its initialization or merge succeeds. Parsing or merging a
-message invalidates iterators of its present maps, including those in singular message fields. `protobuf`'s `json_format` and `text_format` print and parse
+length of more than five bytes is corrupt, a field (of a group too) of the number 0 is an unknown
+field of a message type of no fields (`google.protobuf.Empty`), and an unknown group past the limit
+is corrupt (`Wire format was corrupt`), as upb's. A string or bytes member of a oneof whose bytes
+fail to parse after a member that holds a message is empty, where upb reads the memory of that
+message as the string, of the length of a string that the oneof held before, which no program can
+rely on: upb's `SerializeToString` writes that memory, a disclosure of the memory of the process,
+or ends the process (SIGSEGV) where the string is longer than the memory that follows the message
+(see "A parse cut short in a string of a oneof that held a message" of
+`dev/parity/known-differences.md`). `protobuf`'s `json_format` and `text_format` print and parse
 its messages, and
 `unknown_fields.UnknownFieldSet` reads their unknown fields, which `text_format` prints with
 `print_unknown_fields=True` (see below). Without `protobuf` (which PySpark does not run without),

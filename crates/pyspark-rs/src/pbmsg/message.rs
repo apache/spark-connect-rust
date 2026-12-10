@@ -1243,7 +1243,9 @@ fn check_serialize_arguments(
     for key in kwargs.iter().flat_map(|k| k.keys()) {
         let key = key.str()?.to_string();
         if key != "deterministic" {
-            return Err(super::invalid_keyword(args.py(), &key));
+            return Err(PyTypeError::new_err(format!(
+                "'{key}' is an invalid keyword argument for this function"
+            )));
         }
     }
     Ok(())
@@ -1464,11 +1466,7 @@ impl Snapshot {
         budget: &ConversionBudget,
     ) -> PyResult<()> {
         match self {
-            Snapshot::Native(source) => {
-                let merged = merge_native(py, target, NRef::new(source), budget);
-                PyMessage::invalidate_map_iterators(target)?;
-                merged
-            }
+            Snapshot::Native(source) => merge_native(py, target, NRef::new(source), budget),
             Snapshot::Bytes(bytes) => codec::merge_in(py, target, &bytes, budget),
         }
     }
@@ -2067,29 +2065,6 @@ impl PyMessage {
         drop(m);
         let full = ConversionBudget::full();
         merge_native(py, message, NRef::new(parsed), budget.unwrap_or(&full))
-    }
-
-    /// Invalidate iterators of present maps after a parse or message merge, as upb's
-    /// `SyncPresentSubobjs` does, including maps in singular message fields.
-    pub(crate) fn invalidate_map_iterators(message: &Bound<'_, Self>) -> PyResult<()> {
-        let py = message.py();
-        let mut pending = vec![message.clone()];
-        while let Some(message) = pending.pop() {
-            let message = message.try_borrow()?;
-            for (_, slot) in message.slots.iter() {
-                match slot {
-                    Slot::Map(map) => {
-                        let mut map = map.bind(py).try_borrow_mut()?;
-                        if !map.entries.is_empty() {
-                            map.new_version();
-                        }
-                    }
-                    Slot::Message(child) => pending.push(child.bind(py).clone()),
-                    _ => {}
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Move the native values of `message`, and of the messages below it (of its objects and of
@@ -2723,9 +2698,7 @@ impl PyMessage {
                         return Ok(());
                     };
                     let into = Self::child_for_merge_of(message, index)?;
-                    let merged = merge_native(py, &into, copy, budget);
-                    Self::invalidate_map_iterators(&into)?;
-                    merged
+                    merge_native(py, &into, copy, budget)
                 }
                 bytes => {
                     let into = Self::child_for_merge_of(message, index)?;
@@ -3593,10 +3566,19 @@ impl PyMessage {
         Ok(PyBytes::new(py, &bytes))
     }
 
-    /// The length of the partial serialization, including messages that lack required fields.
+    /// The length of the bytes of the message, as upb's: of upb's `EncodeError` of a message that
+    /// lacks a required field.
     #[pyo3(name = "ByteSize")]
     fn byte_size(slf: &Bound<'_, Self>) -> PyResult<usize> {
-        codec::encoded_len(slf.py(), &slf.borrow())
+        let py = slf.py();
+        {
+            let m = slf.borrow();
+            if !may_lack_required(m.desc) {
+                return codec::encoded_len(py, &m);
+            }
+        }
+        check_initialized(slf)?;
+        codec::encoded_len(py, &slf.borrow())
     }
 
     /// As upb's: `Clear()`, then `MergeFromString`, so that a value that is not bytes leaves the

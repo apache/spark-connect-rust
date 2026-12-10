@@ -414,7 +414,10 @@ fn get_arguments<'py>(
             .extract::<String>()
             .is_ok_and(|k| NAMES.contains(&k.as_str()))
         {
-            return Err(super::invalid_keyword(args.py(), &key.str()?.to_string()));
+            return Err(PyTypeError::new_err(format!(
+                "'{}' is an invalid keyword argument for this function",
+                key.str()?
+            )));
         }
     }
     let [key, default] = values;
@@ -587,7 +590,11 @@ fn array_dtype_argument<'py>(
         let position = match key.as_str() {
             "dtype" => 1,
             "copy" => 2,
-            _ => return Err(super::invalid_keyword(args.py(), &key)),
+            _ => {
+                return Err(PyTypeError::new_err(format!(
+                    "'{key}' is an invalid keyword argument for this function"
+                )))
+            }
         };
         if args.len() >= position {
             return Err(PyTypeError::new_err(format!(
@@ -1421,8 +1428,8 @@ impl RepeatedComposite {
         verify_message(value)?;
         let class = slf.borrow().class.clone_ref(py);
         let child = class.new_message(py)?;
-        PyMessage::merge_from_with(&child, value, budget)?;
         slf.borrow_mut().items.push(child.clone().unbind());
+        PyMessage::merge_from_with(&child, value, budget)?;
         Ok(child)
     }
 
@@ -1458,8 +1465,10 @@ impl RepeatedComposite {
 /// upb's errors.
 #[pymethods]
 impl RepeatedComposite {
-    /// Initialize a new message with `kwargs`, then append and return it as upb does.
-    /// A positional argument is the error of a constructor's.
+    /// As upb's: a new message appended, then given the fields of `kwargs` (see
+    /// `PyMessage::init_fields`), so that a value that holds the container reads it with the new
+    /// message in it; a failure removes the last message, as upb's does. A positional argument is
+    /// the error of a constructor's.
     #[pyo3(signature = (*args, **kwargs))]
     fn add<'py>(
         slf: &Bound<'py, Self>,
@@ -1473,14 +1482,21 @@ impl RepeatedComposite {
         Self::reify(slf)?;
         let class = slf.borrow().class.clone_ref(py);
         let child = class.new_message(py)?;
-        if let Some(kwargs) = kwargs {
-            PyMessage::init_fields(&child, kwargs.as_any(), &ConversionBudget::full())?;
-        }
         slf.borrow_mut().items.push(child.clone().unbind());
+        if let Some(kwargs) = kwargs {
+            if let Err(err) =
+                PyMessage::init_fields(&child, kwargs.as_any(), &ConversionBudget::full())
+            {
+                // The message removed is dropped once the container is no longer borrowed.
+                let _removed = slf.borrow_mut().items.pop();
+                return Err(err);
+            }
+        }
         Ok(child)
     }
 
-    /// Merge `value` into a new message, append it on success, and return it as upb does.
+    /// As upb's: a new message, appended, then merged with `value` and returned, so that a message
+    /// of another type leaves the new message (empty) in the container.
     #[pyo3(signature = (*args, **kwargs))]
     fn append<'py>(
         slf: &Bound<'py, Self>,

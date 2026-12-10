@@ -28,15 +28,6 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyType;
 
-/// CPython's error for an unknown keyword in `PyArg_ParseTupleAndKeywords`.
-pub(crate) fn invalid_keyword(py: Python<'_>, key: &str) -> PyErr {
-    PyTypeError::new_err(if py.version_info() >= (3, 13) {
-        format!("this function got an unexpected keyword argument '{key}'")
-    } else {
-        format!("'{key}' is an invalid keyword argument for this function")
-    })
-}
-
 pyo3::create_exception!(
     pyspark.sql.connect.proto,
     DecodeError,
