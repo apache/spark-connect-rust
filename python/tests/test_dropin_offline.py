@@ -26855,6 +26855,31 @@ def test_schema_cache_returned_schema_and_lists_are_independent(mock_connect):
     assert service.calls == 1
 
 
+def test_schema_cache_reads_load_the_pickle_of_the_schema_as_pyspark(mock_connect, monkeypatch):
+    # As PySpark's `schema`, each read is `CPickleSerializer().loads(self._cached_schema_serialized)`
+    # of the class that PySpark's DataFrame module imported: new objects of the bytes that the
+    # DataFrame holds, also of bytes that a user set, whose singleton types are the module's, of
+    # one request. A patch of `pyspark.serializers` after the class was read is not the class of
+    # the reads, as PySpark's global of its import is not.
+    import pyspark.serializers
+
+    spark, service = mock_connect
+    df = spark.range(10)
+    first, second = df.schema, df.schema
+    assert first == second and first is not second and first.fields[0] is not second.fields[0]
+    assert first.fields[0].dataType is T.LongType()
+    other = T.StructType([T.StructField("x", T.StringType()), T.StructField("y", T.LongType())])
+    df._cached_schema_serialized = pickle.dumps(other)
+    assert df.schema == other and df.schema.fields[1].dataType is T.LongType()
+
+    class Failing:
+        pass
+
+    monkeypatch.setattr(pyspark.serializers, "CPickleSerializer", Failing)
+    assert df.schema == other
+    assert service.calls == 1
+
+
 def test_schema_cache_derived_and_new_plans_resolve_independently(mock_connect):
     spark, service = mock_connect
     df = spark.range(10)

@@ -173,6 +173,29 @@ def test_types_that_pyspark_pickled_below_protocol_2_do_not_load(protocol):
         _pysparks_pickle("pickles", protocol)
 
 
+def test_json_type_texts_parse_to_the_types_of_their_values_at_each_call():
+    # `_parse_datatype_json_string`, of which a singleton type pickles (`LongType()` as
+    # `_parse_datatype_json_string('"long"')`), gives the type of the JSON value of its text at
+    # each call: the one object of a singleton type, and a new one of a type of parameters.
+    for name in sorted(T._MAPPABLE_TYPE_NAMES):
+        text = json.dumps(name)
+        first, second = T._parse_datatype_json_string(text), T._parse_datatype_json_string(text)
+        native = T._parse_datatype_json_value(name)
+        assert first == second == native, name
+        assert type(first) is type(native) and vars(first) == vars(native), name
+        assert (first is second) == (native is T._parse_datatype_json_value(name)), name
+    assert T._parse_datatype_json_string(' "long" ') is T.LongType()
+    assert T._parse_datatype_json_string('"string"') is not T._parse_datatype_json_string('"string"')
+    assert T._parse_datatype_json_string('"decimal(10,2)"') == T.DecimalType(10, 2)
+    assert T.LongType().__reduce__() == (T._parse_datatype_json_string, ('"long"',))
+    assert pickle.loads(pickle.dumps(T.LongType())) is T.LongType()
+    nested = T.StructType([T.StructField("a", T.ArrayType(T.LongType()))])
+    assert T._parse_datatype_json_string(nested.json()) == nested
+    assert T._parse_datatype_json_string(nested.json()) is not T._parse_datatype_json_string(
+        nested.json()
+    )
+
+
 @pytest.mark.parametrize("protocol", [2, 3, 4, 5])
 def test_types_that_pyspark_pickled_after_an_edit_load_as_they_were(protocol):
     # The attributes as they were set, which no constructor makes: a `hasPrecisionInfo` of

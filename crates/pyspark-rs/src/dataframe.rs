@@ -1048,6 +1048,21 @@ impl<'py> PlanFrame<'py> {
     }
 }
 
+/// PySpark's `CPickleSerializer` of `pyspark.serializers`, which PySpark's
+/// `pyspark.sql.connect.dataframe` imports once, as a global of its module, of which its `schema`
+/// and `_schema` pickle the schema: the class as the module held it at the first read, so that a
+/// read of a cached schema makes no call of the import machinery.
+fn cpickle_serializer(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
+    static CLASS: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
+    CLASS
+        .get_or_try_init(py, || {
+            py.import(pyo3::intern!(py, "pyspark.serializers"))?
+                .getattr(pyo3::intern!(py, "CPickleSerializer"))
+                .map(Bound::unbind)
+        })
+        .map(|class| class.bind(py).clone())
+}
+
 /// PySpark's `_schema` of `slf`: its `_cached_schema`, as it is; of none, the schema of a request
 /// of the plan, of the server ([`Frame::requested_schema`]), as PySpark's client converts it, of
 /// the errors of that conversion (see `check_python_schema`), which it sets as its
@@ -1070,8 +1085,7 @@ fn schema_entry<'py>(slf: &Bound<'py, PyDataFrame>) -> PyResult<Bound<'py, PyAny
     // Of many levels of a schema of many levels, on a stack with room for them, of a thread of a
     // small stack too.
     let dumped = crate::on_grown_stack(|| {
-        py.import(pyo3::intern!(py, "pyspark.serializers"))?
-            .getattr(pyo3::intern!(py, "CPickleSerializer"))?
+        cpickle_serializer(py)?
             .call0()?
             .call_method1(pyo3::intern!(py, "dumps"), (schema,))
     });
@@ -1102,8 +1116,7 @@ fn schema_property<'py>(
     let serialized = crate::state::attr(slf, pyo3::intern!(py, "_cached_schema_serialized"))?;
     if !serialized.is_none() {
         let loaded = crate::on_grown_stack(|| {
-            py.import(pyo3::intern!(py, "pyspark.serializers"))?
-                .getattr(pyo3::intern!(py, "CPickleSerializer"))?
+            cpickle_serializer(py)?
                 .call0()?
                 .call_method1(pyo3::intern!(py, "loads"), (&serialized,))
         });
