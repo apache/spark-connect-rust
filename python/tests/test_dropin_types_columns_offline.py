@@ -95,6 +95,72 @@ def test_json_type_values_that_are_not_strings_raise_the_type_error_of_pyspark(v
     assert str(error.value) == message
 
 
+def test_json_type_names_parse_as_the_core_parses_their_json():
+    # Each name of a type parses as the core parses its JSON text, at every call: one object each
+    # time of a singleton type, which the parse of the name keeps, and a new object each time of
+    # a type of parameters, of its `__dict__`. A str of a subclass of the name parses as its text.
+    from pyspark._pyspark import parse_datatype_json
+
+    class Name(str):
+        pass
+
+    for name in sorted(T._MAPPABLE_TYPE_NAMES):
+        native = parse_datatype_json(json.dumps(name))
+        first, second = T._parse_datatype_json_value(name), T._parse_datatype_json_value(name)
+        assert type(first) is type(native) and vars(first) == vars(native), name
+        assert (first is second) == (native is parse_datatype_json(json.dumps(name))), name
+        assert first == second == native, name
+        assert T._parse_datatype_json_value(Name(name)) == native, name
+    assert T._parse_datatype_json_value("long") is T.LongType()
+    assert T._parse_datatype_json_value("string") is not T._parse_datatype_json_value("string")
+    # Of a field's collations, a string of its collation, as before.
+    t = T.StructType([T.StructField("s", T.StringType("UTF8_LCASE"))])
+    assert T.StructType.fromJson(json.loads(t.json())) == t
+
+
+def _nested_type(depth):
+    """A type of `depth` levels of structs, arrays and maps in turn, over a long."""
+    t = T.LongType()
+    for i in range(depth):
+        if i % 3 == 0:
+            t = T.StructType([T.StructField(f"f{i}", t), T.StructField(f"g{i}", T.StringType())])
+        elif i % 3 == 1:
+            t = T.ArrayType(t)
+        else:
+            t = T.MapType(T.StringType(), t)
+    return T.StructType([T.StructField("root", t)])
+
+
+def test_json_of_types_is_the_json_dumps_of_their_json_value_as_pysparks():
+    # PySpark's `json()` is `json.dumps(self.jsonValue(), separators=(",", ":"),
+    # sort_keys=True)`: so is the drop-in's, of the types of bool flags, str names and empty
+    # metadata, which the core writes, and of the types whose JSON is of their objects: a flag
+    # that is not a bool, metadata, a field as a type and a type of a Python subclass.
+    class MyLong(T.LongType):
+        pass
+
+    kinds = [T.LongType(), T.StringType(), T.DoubleType(), T.DecimalType(10, 2)]
+    wide = T.StructType([T.StructField(f"c{i}", kinds[i % 4], i % 2 == 0) for i in range(64)])
+    made = [
+        wide,
+        _nested_type(32),
+        T.ArrayType(T.MapType(T.StringType("UTF8_LCASE"), T.TimestampType(), False)),
+        T.MapType(T.StringType(), T.ArrayType(T.LongType(), 1)),
+        T.StructType([T.StructField("a", T.LongType(), 0)]),
+        T.StructType([T.StructField("a", T.LongType(), True, {"k": [1, 2]})]),
+        T.StructType([T.StructField("a", T.ArrayType(T.StructField("b", T.LongType())))]),
+        T.StructType([T.StructField("a", MyLong())]),
+        T.ArrayType(T.DataType()),
+    ]
+    for t in made:
+        expected = json.dumps(t.jsonValue(), separators=(",", ":"), sort_keys=True)
+        assert t.json() == expected, repr(t)
+    for t in made[:4]:
+        assert T._parse_datatype_json_string(t.json()) == t
+    assert _nested_type(32).json() == _nested_type(32).json()
+    assert len(_nested_type(64).json()) > len(_nested_type(32).json())
+
+
 # Official PySpark 4.3.0's pickles of its types, at the protocols 0 to 5, with its repr, JSON,
 # simpleString and attributes of each type, of scripts/capture_type_pickles_golden.py.
 PYSPARK_PICKLES = json.loads(
