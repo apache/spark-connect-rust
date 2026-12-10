@@ -109,10 +109,12 @@ pub enum Watch {
     /// Keep waiting for the server.
     Continue,
     /// Interrupt the execution that the wait is for, by this future, which the wait drives to its
-    /// end. The wait then ends with the server's cancellation of the execution. The future runs
-    /// on the threads of the runtime, as the calls of the thread that waits ([`calling_thread_id`]
-    /// is that thread while it is polled), so that its requests carry the state that the client
-    /// keeps for that thread, as PySpark's interrupt is sent from the thread of the execution.
+    /// end. The wait then ends with the server's cancellation of the execution, unless a later
+    /// [`Watch::Abort`] ends it first, as once the server has answered the interrupt. The future
+    /// runs on the threads of the runtime, as the calls of the thread that waits
+    /// ([`calling_thread_id`] is that thread while it is polled), so that its requests carry the
+    /// state that the client keeps for that thread, as PySpark's interrupt is sent from the thread
+    /// of the execution.
     Interrupt(Pin<Box<dyn Future<Output = ()> + Send>>),
     /// Stop waiting, when no execution is in flight to interrupt. A wait of
     /// [`block_on_abortable`] ends at once, without the output of its future; any other wait
@@ -275,8 +277,10 @@ pub fn with_wait_watch<R>(watch: Arc<WaitWatch>, f: impl FnOnce() -> R) -> R {
     on_wait_stack(f)
 }
 
-/// How often a wait for the server polls its [`WaitWatch`].
-pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
+/// How often a wait for the server polls its [`WaitWatch`]: how late a wait that nothing else
+/// wakes, such as that of a long query, sees a signal of the process, which PySpark's waits raise
+/// the KeyboardInterrupt of at once. A poll takes the GIL only for the check of the signals.
+pub const POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
 
 /// As [`block_on`], but the wait ends at once, with `None`, when the [`WaitWatch`] of the thread
 /// returns [`Watch::Abort`] while the future runs: the future is dropped, unfinished. If the
@@ -380,7 +384,8 @@ fn drive<F: Future>(f: F, watch: Option<Arc<WaitWatch>>) -> F::Output {
 /// is awaited with it, so that the cleanup of `f` runs as the server ends the execution. A wait
 /// that `watch` aborts reaches [`ABORT_ALL`], which ends the waits of `f` that [`until_abort`]
 /// covers, and the interrupt that is still running. The polls go on after an interrupt, so that
-/// a second signal aborts the wait.
+/// a second signal aborts the wait, and `watch` is polled as soon as the interrupt ends too, so
+/// that a watch that aborts the wait once the server has answered the interrupt aborts it then.
 async fn watched<F: Future>(
     f: F,
     watch: Arc<WaitWatch>,
@@ -389,6 +394,8 @@ async fn watched<F: Future>(
     tokio::pin!(f);
     let mut ticks = tokio::time::interval(POLL_INTERVAL);
     let mut interrupt: Option<tokio::task::JoinHandle<()>> = None;
+    // Whether the interrupt was started: only the first one is, also once it has ended.
+    let mut interrupted = false;
     // Whether `watch` aborted the wait, which a second signal after an interrupt does.
     let mut aborted = false;
     loop {
@@ -418,11 +425,20 @@ async fn watched<F: Future>(
                 }
                 return output;
             }
+            // The interrupt has ended, so nothing of it is left to await.
+            _ = async { interrupt.as_mut().expect("spawned").await }, if interrupt.is_some() => {
+                interrupt = None;
+                if let Watch::Abort = watch() {
+                    abort.send_replace(ABORT_ALL);
+                    aborted = true;
+                }
+            }
             _ = ticks.tick() => match watch() {
                 Watch::Continue => {}
                 Watch::Interrupt(sent) => {
                     abort.send_replace(ABORT_RETRIES);
-                    if interrupt.is_none() {
+                    if !interrupted {
+                        interrupted = true;
                         interrupt = Some(tokio::spawn(acting_for(calling_thread_id(), sent)));
                     }
                 }
@@ -732,6 +748,44 @@ mod tests {
         });
         assert_eq!(output, 9);
         assert!(interrupted.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn test_the_watch_is_polled_as_soon_as_the_interrupt_ends() {
+        // A watch that aborts the wait once its interrupt is answered aborts it then, rather
+        // than at the next poll of the signals, a POLL_INTERVAL later.
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Mutex;
+        let answered: Arc<Mutex<Option<std::time::Instant>>> = Arc::default();
+        let sent = Arc::new(AtomicUsize::new(0));
+        let (at, interrupts) = (Arc::clone(&answered), Arc::clone(&sent));
+        let watch: Arc<WaitWatch> = Arc::new(move || match *at.lock().unwrap() {
+            Some(_) => Watch::Abort,
+            None => {
+                let (at, interrupts) = (Arc::clone(&at), Arc::clone(&interrupts));
+                Watch::Interrupt(Box::pin(async move {
+                    interrupts.fetch_add(1, Ordering::SeqCst);
+                    *at.lock().unwrap() = Some(std::time::Instant::now());
+                }))
+            }
+        });
+        let output = with_wait_watch(watch, || {
+            block_on(until_abort(ABORT_ALL, std::future::pending::<u8>()))
+        });
+        let ended = std::time::Instant::now();
+        assert_eq!(output, None);
+        assert_eq!(sent.load(Ordering::SeqCst), 1);
+        let answered = answered
+            .lock()
+            .unwrap()
+            .expect("the interrupt was answered");
+        // Of the poll at the end of the interrupt: the next poll of the signals would be about a
+        // POLL_INTERVAL after the first one, which sent the interrupt at once.
+        assert!(
+            ended - answered < POLL_INTERVAL / 2,
+            "the wait ended {:?} after the answer",
+            ended - answered
+        );
     }
 
     #[test]

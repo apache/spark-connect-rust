@@ -336,6 +336,9 @@ def serve(connection):
         # Hold r2 after the first Arrow batch so cleanup tests cannot confuse an
         # execution released by close with one released by normal completion.
         block_result_complete = False
+        # With `slow_cancel` set, an Interrupt does not end the execution that waits for the
+        # gate, as a server that takes long to cancel it: the timeout of the wait ends it.
+        slow_cancel = False
         result_complete_operations = []
         # With `block_add_artifacts` set, AddArtifacts holds its answer until the gate is released.
         block_add_artifacts = False
@@ -385,6 +388,7 @@ def serve(connection):
             self.block_response = False
             self.block_execute = False
             self.block_result_complete = False
+            self.slow_cancel = False
             self.result_complete_operations = []
             self.analyze_requests = []
             self.recorded_order = []
@@ -1000,7 +1004,7 @@ def serve(connection):
             # arrives, which ends the execution as the server cancels it.
             deadline = time.monotonic() + timeout
             while not gate.wait(0.01):
-                if operation_id in self.interrupted_operations:
+                if operation_id in self.interrupted_operations and not self.slow_cancel:
                     return "interrupted"
                 if time.monotonic() > deadline:
                     return False
