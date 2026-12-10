@@ -699,6 +699,40 @@ def test_the_abstract_types_are_equal_of_their_classes_and_attributes_as_pyspark
     assert hash(tagged) == hash(T.AtomicType())
 
 
+def test_fields_and_structs_are_equal_of_their_dicts_as_pysparks():
+    # As PySpark's `isinstance(other, self.__class__) and self.__dict__ == other.__dict__`: of the
+    # entries as the fields hold them now, of the attributes that a user set, of a field whose
+    # `__init__` never ran, of Python subclasses, which are equal to the fields of their classes
+    # only, in either order, and of a struct of many fields, of their names, types, flags and
+    # metadata.
+    class MyField(T.StructField):
+        pass
+
+    def wide(metadata=None):
+        return T.StructType(
+            [T.StructField(f"c{i}", T.LongType(), True, metadata) for i in range(64)]
+        )
+
+    a, b = T.StructField("a", T.LongType()), T.StructField("a", T.LongType())
+    assert a == b and not a != b
+    b.tag = 1
+    assert a != b
+    a.tag = 1
+    assert a == b
+    assert T.StructField("a", T.LongType(), 1) == T.StructField("a", T.LongType(), True)
+    assert T.StructField("a", T.LongType(), True, {"k": 1}) != T.StructField("a", T.LongType())
+    empty = T.StructField.__new__(T.StructField)
+    assert empty == T.StructField.__new__(T.StructField) and empty != a
+    mine = MyField("a", T.LongType())
+    assert mine == MyField("a", T.LongType()) and mine != T.StructField("a", T.LongType())
+    # Python calls the `__eq__` of the subclass first, which is false of a field of the base.
+    assert not T.StructField("a", T.LongType()) == mine
+    assert wide() == wide() and wide() != wide({"k": 1})
+    renamed = wide()
+    renamed.fields[63].name = "other"
+    assert renamed != wide() and wide() != renamed
+
+
 def test_types_of_the_abstract_types_are_pysparks():
     # A struct, array or map of a type of its class only names it by its typeName, in its
     # simpleString, JSON and tree string, as PySpark's, and converts no values of it.
