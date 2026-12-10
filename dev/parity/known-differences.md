@@ -1568,8 +1568,8 @@ requests of the unpickled object pickle as it is then. This case still differs:
   protos of Spark Connect have none) and the `MergeFrom` of such a map into a map below it. A
   repeated field of messages extended, or merged, by itself
   (`p.project.expressions.extend(p.project.expressions)`) takes the messages that it has first, as
-  a list's `extend` of itself does, where upb's iteration of the field as it grows ends the process
-  (the drop-in's grew until its memory ran out before SPARK-62270). The merges and the constructors
+  a list's `extend` of itself does. Upb keeps reading the growing field and can crash or raise
+  `MemoryError` under a process memory limit. The runtime takes a bounded copy. The merges and the constructors
   of a value that holds the message are upb's since SPARK-62270 (the drop-in's before, in
   parentheses):
   - `MergeFrom` into a message below its argument (`r = proto.Relation(); r.limit.limit = 1;
@@ -1586,9 +1586,8 @@ requests of the unpickled object pickle as it is then. This case still differs:
     before it are set (`limit = r.limit; limit.__init__(input=r)`: a `PanicException`, "Already
     mutably borrowed"), and raises upb's `ValueError` of a name of no field, of the value None too
     (it was ignored);
-  - `add(**kwargs)` appends its message first, so a value that holds the container reads it with
-    the new message (`f.data_type.struct.fields.add(name="b", data_type=f.data_type)` holds upb's
-    inner `fields { name: "b" }`; the value was read without it);
+  - `add(**kwargs)` initializes the message before appending it, as protobuf 7.37 does, so a
+    value that holds the container is read before the new message is inserted;
   - the Python code of a value of a constructor (an `__iter__`, a `__next__`, an `__index__`) that
     reaches the message under construction (of `gc.get_objects()`, which lists it, as upb's) reads
     and changes it as upb's (a `PanicException`);
@@ -1649,21 +1648,6 @@ requests of the unpickled object pickle as it is then. This case still differs:
   `with_columns_renamed` children of a `Relation`), and 5 of a pickle of an `Any` (175, 394, 408,
   410 and 475; see "A pickle of the runtime's `Any` or `Timestamp`" above).
 
-- **A parse cut short in a string of a oneof that held a message** (intentional; upb reads the
-  memory of the message as the string, and can end its process). A `MergeFromString` whose bytes of
-  a string or bytes member of a oneof end before the string does fails (`DecodeError`), and leaves
-  the oneof holding that member, as upb's parse leaves it. Into a message whose oneof held a message
-  member, upb's string is then the memory of that message, of the length of the string that the
-  oneof held before the message. Of `literal = Expression.Literal(string="x" * n)` and
-  `literal.decimal.value = "1"`, a `MergeFromString` of the bytes of
-  `Expression.Literal(string="y" * 50)` less their last 10 bytes leaves upb's `literal.string` the
-  n bytes of the memory of the `Decimal` and of what follows it, which `SerializeToString()` writes
-  (102 bytes of n of 100, 10,003 of 10,000 and 1,000,004 of 1,000,000): a disclosure of the memory
-  of the process, which a request may send, until a string longer than the memory that follows ends
-  the process (SIGSEGV in `SerializeToString`, of n of 100,000,000). The drop-in's string is empty
-  (`SerializeToString()` is 2 bytes), and no program can rely on upb's. The parse lockstep of
-  SPARK-62266's tests ended upb's process so (of its seed 55, of merges of data cut short at random,
-  which the test no longer cuts).
 - **The time of a parse** (inherent; the runtime's messages are native values of their own). Of the
   plan of 2,835 messages of SPARK-62266's benchmarks (20 projections of 10 expressions, 9,913
   bytes), `Plan.FromString` takes 275 µs, upb's 49 µs (`ParseFromString`, 274 µs and 98 µs; the

@@ -675,6 +675,9 @@ impl<'a> Reader<'a> {
             if byte & 0x80 == 0 {
                 let tag =
                     u32::try_from(value).map_err(|_| decode_error("tag of more than 32 bits"))?;
+                if tag >> 3 == 0 {
+                    return Err(decode_error("invalid field number 0"));
+                }
                 return Ok((tag >> 3, (tag & 7) as u8));
             }
         }
@@ -792,7 +795,7 @@ impl<'a> Reader<'a> {
     /// Skip the value of an unknown field of `wire_type`, as upb skips one: a varint, a fixed
     /// value or the bytes of a length (past the end of the message too, which the next read
     /// tells), or a group up to its end, a level of `depth`, whose fields it reads as tags are
-    /// read, but for which a field number of 0 is not corrupt.
+    /// read, including rejection of field number 0.
     fn skip(&mut self, wire_type: u8, number: u32, depth: Depth) -> PyResult<()> {
         match wire_type {
             0 => {
@@ -1073,6 +1076,7 @@ fn merge_with(
         unmark_all();
         parsed
     };
+    PyMessage::invalidate_map_iterators(message)?;
     parsed.map_err(|err| {
         if !err.is_instance_of::<DecodeError>(py) {
             return err;
@@ -1211,11 +1215,6 @@ fn merge_inner(
         let field = field_of_number(desc, number);
         if field.is_some() {
             keep_unknown_run(message, reader, unknown_from.take(), start);
-        } else if number == 0 && !(desc.fields.is_empty() && matches!(wire_type, 0..=3 | 5)) {
-            // As upb's: a field of the number 0 is corrupt, but in a message type of no fields
-            // (`google.protobuf.Empty`, `ResultComplete`), of which a field of the number 0 of a
-            // varint, a fixed value, a length or a group is an unknown field.
-            return Err(decode_error("invalid field number 0"));
         }
         match field {
             Some(field) if reads_wire_type(field, wire_type) => merge_field(
@@ -1266,8 +1265,8 @@ fn keep_unknown(message: &Bound<'_, PyMessage>, bytes: &[u8]) {
 /// Merge the value of `field` that `reader` is at, of `wire_type`, which the field reads, into
 /// `message`. As upb's, the message of a message field is set (or appended) before its bytes are
 /// read, so a failure in them leaves it set, of the fields read before the failure, and so is a
-/// member of a oneof or an `optional` string or bytes field whose bytes fail, of the value that
-/// [`failed_string_value`] gives.
+/// member of a oneof containing a message. String and bytes members of oneofs are committed
+/// after their length and UTF-8 have been checked.
 #[allow(clippy::too_many_arguments)]
 fn merge_field(
     py: Python<'_>,
@@ -1377,20 +1376,20 @@ fn merge_field(
     }
     if matches!(field.kind, Kind::String | Kind::Bytes) {
         let len = reader.size()?;
-        let read = reader
+        let value = reader
             .bytes(len)
             .and_then(|bytes| string_of(field.kind, bytes, field.validate_utf8));
-        return match read {
+        return match value {
             Ok(value) => {
                 message.borrow_mut().set_scalar(py, index, value);
                 Ok(())
             }
-            Err(err) => {
-                if field.has_presence() {
-                    let value = failed_string_value(&message.borrow(), field);
+            Err(error) => {
+                if field.has_presence() && (field.oneof.is_none() || field.proto3_optional) {
+                    let value = failed_optional_string(&message.borrow(), field);
                     message.borrow_mut().set_scalar(py, index, value);
                 }
-                Err(err)
+                Err(error)
             }
         };
     }
@@ -1402,26 +1401,12 @@ fn merge_field(
     Ok(())
 }
 
-/// The value that a string or bytes field of presence `field` of `message` takes of a read of its
-/// bytes that fails, which upb sets before it reads them, of the memory of the field: the value
-/// that the field holds, if it is set; the value of the member of its oneof that holds a string or
-/// bytes, which upb's oneof reads of the same memory (as a string, if it is UTF-8); else an empty
-/// value (where upb reads the memory of another member as a string, which only an empty one is
-/// safely, or the zeros of an unset field rather than its default).
-fn failed_string_value(m: &Fields, field: &FieldDesc) -> Scalar {
-    let empty = Scalar::default_of(field.kind);
-    let held_by = |member: usize| match m.slots.get(member) {
-        Some(Slot::Scalar(Scalar::Str(text))) => Some(text.as_bytes().to_vec()),
-        Some(Slot::Scalar(Scalar::Bytes(bytes))) => Some(bytes.clone()),
-        _ => None,
-    };
-    let held = match field.oneof {
-        Some(oneof) => m.desc.oneofs[oneof].fields.iter().find_map(|&i| held_by(i)),
-        None => held_by(field.index),
-    };
-    match held {
-        Some(bytes) => string_of(field.kind, &bytes, field.validate_utf8).unwrap_or(empty),
-        None => empty,
+/// A failed optional string keeps its old value or sets an empty value, as upb does.
+/// Oneof members are committed only after their bytes have been validated.
+fn failed_optional_string(message: &Fields, field: &FieldDesc) -> Scalar {
+    match message.slots.get(field.index) {
+        Some(Slot::Scalar(value)) => value.clone(),
+        _ => Scalar::default_of(field.kind),
     }
 }
 
@@ -1624,8 +1609,6 @@ impl NativeParse<'_, '_> {
             let field = field_of_number(desc, number);
             if field.is_some() {
                 keep_run(fields, reader, unknown_from.take(), start);
-            } else if number == 0 && !(desc.fields.is_empty() && matches!(wire_type, 0..=3 | 5)) {
-                return Err(decode_error("invalid field number 0"));
             }
             match field {
                 Some(field) if reads_wire_type(field, wire_type) => {
@@ -1766,20 +1749,20 @@ impl NativeParse<'_, '_> {
         }
         if matches!(field.kind, Kind::String | Kind::Bytes) {
             let len = reader.size()?;
-            let read = reader
+            let value = reader
                 .bytes(len)
                 .and_then(|bytes| string_of(field.kind, bytes, field.validate_utf8));
-            return match read {
+            return match value {
                 Ok(value) => {
                     set_native_scalar(fields, index, value);
                     Ok(())
                 }
-                Err(err) => {
-                    if field.has_presence() {
-                        let value = failed_string_value(fields, field);
+                Err(error) => {
+                    if field.has_presence() && (field.oneof.is_none() || field.proto3_optional) {
+                        let value = failed_optional_string(fields, field);
                         set_native_scalar(fields, index, value);
                     }
-                    Err(err)
+                    Err(error)
                 }
             };
         }

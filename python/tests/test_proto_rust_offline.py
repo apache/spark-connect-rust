@@ -25,7 +25,7 @@ where ``protobuf`` cannot be imported, as the drop-in runs without it.
 The comparisons need protobuf of upb installed, and are skipped otherwise. upb's messages are of
 the files of the protos that ``pyspark.sql.connect.proto`` adds to protobuf's default pool, which
 are the bytes of the files that Apache Spark's generated modules add. The runtime follows the
-errors of protobuf 7, which a few of protobuf 6 differ from.
+behavior of protobuf 7.37, including its errors and failed-parse state.
 """
 
 import collections
@@ -351,7 +351,7 @@ def test_tags_of_more_than_32_bits_or_five_bytes_are_corrupt_as_upbs(upb):
     # upb reads a tag as a varint of at most five bytes that holds 32 bits, so a field number of
     # 2^29 or more is corrupt, rather than cut to its bits (2^32 + 1 as field 1) or kept as an
     # unknown field: of a field, of a group and its fields, and of the fields of a map entry. A
-    # field number of 0 is corrupt, but among the fields of a group. A failure in a message that
+    # field number of 0 is corrupt inside a group too. A failure in a message that
     # the message holds is the error of the message parsed, which names its type.
     group, end = _tag(5, 3), _tag(5, 4)
     fields = [
@@ -1938,9 +1938,7 @@ def test_maps_changed_during_their_iteration_fail_it_as_upbs(upb):
             args={"k0": {"integer": 0}, "k1": {"integer": 1}, "k2": {"integer": 2}}
         )
 
-    # An iteration of a map whose message adds a key goes on: upb's reads the new key or not, of
-    # the order of its hash table, where the runtime's reads it, as the last.
-    adding = {"MergeFrom of the message", "a parse into the message"}
+    # Parsing or merging a message invalidates the iterators of its present maps.
     for label, (container, operation) in operations.items():
         results = []
         for new in (upb, ours):
@@ -1948,9 +1946,19 @@ def test_maps_changed_during_their_iteration_fail_it_as_upbs(upb):
             done, rest = _iterate_while(container(message), lambda: operation(message))
             # The keys of upb's iteration are of the order of its hash table: their number.
             if rest[0] == "ok":
-                rest = ("ok",) if label in adding else ("ok", len(rest[1]))
+                rest = ("ok", len(rest[1]))
             results.append((done[0], rest))
         assert results[0] == results[1], label
+
+    # A constructor also merges a message field into the message it already holds.
+    for new in (upb, ours):
+        message = new("spark.connect.Read")(data_source={"options": {"a": "1", "b": "2"}})
+        iterator = iter(message.data_source.options)
+        next(iterator)
+        message.__init__(data_source=new("spark.connect.Read.DataSource")(options={"c": "3"}))
+        assert _outcome(lambda: next(iterator)) == (
+            "raise", "RuntimeError", "Map modified during iteration."
+        )
 
     # items() and values() of a loop that removes a key that it has not read yet stop at the next
     # step, and the message keeps no entry of the key.
@@ -5169,7 +5177,7 @@ def test_messages_of_more_than_100_levels_fail_where_upb_parses_their_bytes(upb)
     # error, keeping what it read: of FromString, of a pickle, of Unpack, and of the operations
     # that upb makes of a parse of the bytes of the message, MergeFrom, copy.copy, a constructor
     # given a message for a field or a repeated field, and append, extend and insert (whose
-    # messages upb appends before the parse, so that a failed one stays, but of insert). CopyFrom,
+    # messages, which upb appends only after their merge succeeds). CopyFrom,
     # deepcopy, the value of a map and the mappings of add copy any depth. The drop-in's own parse
     # of a message that PySpark builds in Python takes any depth.
     real_cases = _depth_cases(upb)
@@ -5710,12 +5718,37 @@ def _parse_outcome(cls, data):
     )
 
 
+@pytest.mark.parametrize(
+    "full_name,field,initial",
+    [
+        ("spark.connect.MlCommandResult", "summary", {}),
+        ("spark.connect.Expression.Literal", "string", {"integer": 3}),
+        ("spark.connect.Expression.Literal", "string", {"string": "kept"}),
+        ("spark.connect.DataType.UDT", "jvm_class", {}),
+        ("spark.connect.DataType.UDT", "jvm_class", {"jvm_class": "kept"}),
+    ],
+)
+@pytest.mark.parametrize("payload,size", [(b"x", 2), (b"\xff", 1)])
+def test_failed_strings_keep_optional_and_oneof_presence_as_upbs(
+    upb, full_name, field, initial, payload, size
+):
+    number = upb(full_name).DESCRIPTOR.fields_by_name[field].number
+    data = _tag(number, 2) + _varint(size) + payload
+
+    def state(cls):
+        message = cls(**initial)
+        outcome = _outcome(lambda: message.MergeFromString(data))
+        return outcome, message.SerializePartialToString(deterministic=True)
+
+    assert state(ours(full_name)) == state(upb(full_name))
+
+
 def test_the_decoder_keeps_and_refuses_what_upbs_does(kinds):
     # As upb's decoder: a value of a closed enum that it does not declare is kept in the unknown
     # fields of the bytes of its field as they are (of a packed field, of a tag of its own and the
     # 64 bits of the value), and not kept when it is read past the end of its message; a length of
-    # more than five bytes is corrupt, even of a small value; a field of the number 0 is an unknown
-    # field of a message type of no fields; a string field that is not UTF-8 prints its UTF-8
+    # more than five bytes is corrupt, even of a small value; a field number of 0 is corrupt,
+    # including in messages of no fields; a string field that is not UTF-8 prints its UTF-8
     # characters and the escapes of the other bytes; a group past the limit of the levels is
     # corrupt ("Wire format was corrupt").
     legacy_pb2, editions_pb2, _, upb = kinds
@@ -5744,7 +5777,7 @@ def test_the_decoder_keeps_and_refuses_what_upbs_does(kinds):
         ("spark.connect.ExecutePlanResponse.ResultComplete", b"\x00\x00"),
         ("spark.connect.ExecutePlanResponse.ResultComplete", b"\x05\x01\x02\x03\x04\x02\x01\x00"),
         ("spark.connect.ExecutePlanResponse.ResultComplete", b"\x03\x00"),
-        # Groups of the number 0 in a message type of no fields, which are unknown fields.
+        # Field number 0 is corrupt even in a group of a message type of no fields.
         ("spark.connect.ExecutePlanResponse.ResultComplete", b"\x03\x04"),
         ("spark.connect.ExecutePlanResponse.ResultComplete", bytes.fromhex("03080104")),
         ("spark.connect.ExecutePlanResponse.ResultComplete", bytes.fromhex("03030404")),
@@ -8082,7 +8115,7 @@ def test_merges_into_a_message_that_the_value_holds_are_upbs(upb):
     # read the value as the merge changed it, of a recursion without bound of a message below it.
     # A second `__init__` sets an unset child in its parent first and merges the values of its
     # message fields into the messages that the fields have, in the order of the keywords; `add`
-    # appends the message first. Each runtime runs in a process of its own, of 4 GB.
+    # initializes the message before appending it. Each runtime runs in a process of its own, of 4 GB.
     names = list(_alias_cases())
     code, mine, err = _alias_process("ours", names)
     assert code == 0 and mine is not None, err
@@ -8100,7 +8133,8 @@ def test_copies_into_a_message_that_the_value_holds_copy_the_value_first(upb):
     # by itself, which upb reads as it grows), the runtime copies the value first: the copy of the
     # value as it was, as a CopyFrom of a copy taken before gives, and a repeated field extended by
     # itself takes the messages that it has first, as a list. upb runs each case in a process of its
-    # own, which upb's crash ends (another result of upb's must be the runtime's).
+    # own. A crash or MemoryError under its memory cap reflects upb's unbounded growth;
+    # the runtime must give the bounded copy asserted above.
     cases, expected = _alias_crash_cases()
     names = list(cases)
     code, mine, err = _alias_process("ours", names, crash=True)
@@ -8108,7 +8142,10 @@ def test_copies_into_a_message_that_the_value_holds_copy_the_value_first(upb):
     assert mine == {name: ["ok", value] for name, value in expected(_alias_classes("ours")).items()}
     for name in names:
         code, theirs, err = _alias_process("upb", [name], crash=True)
-        assert code < 0 or (theirs is not None and theirs[name] == mine[name]), (name, code, theirs, err)
+        assert code < 0 or (
+            theirs is not None
+            and theirs[name] in (mine[name], ["raise", "MemoryError", ""])
+        ), (name, code, theirs, err)
 
 
 def _reaching_cases(C):
