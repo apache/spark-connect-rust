@@ -31,9 +31,9 @@ import re
 import subprocess
 import sys
 import traceback
-from urllib.request import urlopen
-from urllib.request import Request
+from http.client import HTTPException
 from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from spark_jira_utils import unreleased_connect_rust_versions
 
@@ -57,14 +57,14 @@ JIRA_PASSWORD = os.environ.get("JIRA_PASSWORD", "")
 # Go to https://issues.apache.org/jira/secure/ViewProfile.jspa -> Personal Access Tokens for
 # your own token management.
 JIRA_ACCESS_TOKEN = os.environ.get("JIRA_ACCESS_TOKEN")
-# OAuth key used for issuing requests against the GitHub API. If this is not defined, then requests
-# will be unauthenticated. You should only need to configure this if you find yourself regularly
-# exceeding your IP's unauthenticated request rate limit. You can create an OAuth key at
-# https://github.com/settings/tokens. This script only requires the "public_repo" scope.
+# OAuth key for authenticated reads and posting the merge summary on the PR.
+# Without it, reads are unauthenticated and the summary is printed locally.
+# A classic token from https://github.com/settings/tokens needs the "public_repo" scope.
 GITHUB_OAUTH_KEY = os.environ.get("GITHUB_OAUTH_KEY")
 
 
 GITHUB_BASE = "https://github.com/apache/spark-connect-rust/pull"
+GITHUB_COMMIT_BASE = "https://github.com/apache/spark-connect-rust/commit"
 GITHUB_API_BASE = "https://api.github.com/repos/apache/spark-connect-rust"
 JIRA_BASE = "https://issues.apache.org/jira/browse"
 JIRA_API_BASE = "https://issues.apache.org/jira"
@@ -102,6 +102,54 @@ def get_json(url):
         else:
             print_error("Unable to fetch URL, exiting: %s" % url)
         sys.exit(-1)
+
+
+def post_merge_comment(pr_num, merged_commits):
+    """Print the pushed branches and post the same summary on the PR.
+
+    >>> from contextlib import redirect_stdout
+    >>> from io import StringIO
+    >>> from unittest.mock import MagicMock, patch
+    >>> send = MagicMock()
+    >>> with patch.dict(post_merge_comment.__globals__, GITHUB_OAUTH_KEY="test", urlopen=send):
+    ...     with redirect_stdout(StringIO()) as output:
+    ...         post_merge_comment(42, [])
+    ...         post_merge_comment(42, [("master", "abc"), ("branch-4.2", "def")])
+    >>> send.call_count
+    1
+    >>> request = send.call_args.args[0]
+    >>> request.method, request.full_url
+    ('POST', 'https://api.github.com/repos/apache/spark-connect-rust/issues/42/comments')
+    >>> body = json.loads(request.data)["body"]
+    >>> output.getvalue().splitlines() == body.splitlines()
+    True
+    >>> print(body)
+    **Merge Summary:**
+    - merged into master https://github.com/apache/spark-connect-rust/commit/abc
+    - merged into branch-4.2 https://github.com/apache/spark-connect-rust/commit/def
+    <BLANKLINE>
+    *Posted by `merge_connect_rust_pr.py`*
+    """
+    if not merged_commits:
+        return
+    lines = [f"- merged into {ref} {GITHUB_COMMIT_BASE}/{sha}" for ref, sha in merged_commits]
+    body = "\n".join(["**Merge Summary:**", *lines, "", "*Posted by `merge_connect_rust_pr.py`*"])
+    print(body)
+    if not GITHUB_OAUTH_KEY:
+        print_error(f"Skipping the comment on PR #{pr_num} because GITHUB_OAUTH_KEY is not set.")
+        return
+
+    request = Request(
+        f"{GITHUB_API_BASE}/issues/{pr_num}/comments",
+        method="POST",
+        data=json.dumps({"body": body}).encode("utf-8"),
+        headers={"Authorization": f"token {GITHUB_OAUTH_KEY}", "Content-Type": "application/json"},
+    )
+    try:
+        with urlopen(request, timeout=15):
+            pass
+    except (OSError, HTTPException) as e:
+        print_error(f"Failed to post the merge summary on PR #{pr_num}: {e}")
 
 
 def fail(msg):
@@ -212,16 +260,14 @@ def merge_pr(pr_num, target_ref, title, body, pr_repo_desc):
         "Merge complete (local ref %s). Push to %s?" % (target_branch_name, PUSH_REMOTE_NAME)
     )
 
+    merge_hash = run_cmd("git rev-parse %s" % target_branch_name).strip()
     try:
         run_cmd("git push %s %s:%s" % (PUSH_REMOTE_NAME, target_branch_name, target_ref))
     except Exception as e:
-        clean_up()
-        print_error("Exception while pushing: %s" % e)
+        fail("Exception while pushing: %s" % e)
 
-    merge_hash = run_cmd("git rev-parse %s" % target_branch_name)[:8]
-    clean_up()
     print("Pull request #%s merged!" % pr_num)
-    print("Merge hash: %s" % merge_hash)
+    print("Merge hash: %s" % merge_hash[:8])
     return merge_hash
 
 
@@ -247,18 +293,15 @@ def cherry_pick(pr_num, merge_hash, default_branch):
         "Pick complete (local ref %s). Push to %s?" % (pick_branch_name, PUSH_REMOTE_NAME)
     )
 
+    pick_hash = run_cmd("git rev-parse %s" % pick_branch_name).strip()
     try:
         run_cmd("git push %s %s:%s" % (PUSH_REMOTE_NAME, pick_branch_name, pick_ref))
     except Exception as e:
-        clean_up()
         fail("Exception while pushing: %s" % e)
 
-    pick_hash = run_cmd("git rev-parse %s" % pick_branch_name)[:8]
-    clean_up()
-
     print("Pull request #%s picked into %s!" % (pr_num, pick_ref))
-    print("Pick hash: %s" % pick_hash)
-    return pick_ref
+    print("Pick hash: %s" % pick_hash[:8])
+    return pick_ref, pick_hash
 
 
 def print_jira_issue_summary(issue):
@@ -689,7 +732,9 @@ def main():
             fail("Couldn't find any merge commit for #%s, you may need to update HEAD." % pr_num)
 
         print("Found commit %s:\n%s" % (merge_hash, message))
-        cherry_pick(pr_num, merge_hash, next(branch_iter, default_pick_branch))
+        picked = cherry_pick(pr_num, merge_hash, next(branch_iter, default_pick_branch))
+        post_merge_comment(pr_num, [picked])
+        clean_up()
         sys.exit(0)
 
     if not bool(pr["mergeable"]):
@@ -711,15 +756,18 @@ def main():
     print("title\t%s\nsource\t%s\ntarget\t%s\nurl\t%s" % (title, pr_repo_desc, target_ref, url))
     continue_maybe("Proceed with merging pull request #%s?" % pr_num)
 
-    merged_refs = [target_ref]
-
     merge_hash = merge_pr(pr_num, target_ref, title, body, pr_repo_desc)
-
-    pick_prompt = "Would you like to pick %s into another branch?" % merge_hash
-    while bold_input("\n%s (y/N): " % pick_prompt).lower() == "y":
-        merged_refs = merged_refs + [
-            cherry_pick(pr_num, merge_hash, next(branch_iter, default_pick_branch))
-        ]
+    merged_commits = [(target_ref, merge_hash)]
+    pick_prompt = "Would you like to pick %s into another branch?" % merge_hash[:8]
+    try:
+        clean_up()
+        while bold_input("\n%s (y/N): " % pick_prompt).lower() == "y":
+            picked = cherry_pick(pr_num, merge_hash, next(branch_iter, default_pick_branch))
+            merged_commits.append(picked)
+            clean_up()
+    finally:
+        # Report every completed push even if cleanup or a later backport fails.
+        post_merge_comment(pr_num, merged_commits)
 
     if asf_jira is not None:
         continue_maybe("Would you like to update an associated JIRA?")
@@ -728,7 +776,7 @@ def main():
             GITHUB_BASE,
             pr_num,
         )
-        resolve_jira_issues(title, merged_refs, jira_comment)
+        resolve_jira_issues(title, [ref for ref, _ in merged_commits], jira_comment)
     else:
         print("Exiting without trying to close the associated JIRA.")
 
