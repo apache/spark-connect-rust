@@ -4698,7 +4698,7 @@ impl PyStringType {
     fn simple_string<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, pyo3::types::PyString>> {
         let py = slf.py();
         if Self::of_binary_collation(slf)? {
-            return Ok(pyo3::types::PyString::new(py, "string"));
+            return Ok(pyo3::intern!(py, "string").clone());
         }
         let collation = parameter(slf.as_any(), pyo3::intern!(slf.as_any().py(), "collation"))?;
         Ok(pyo3::types::PyString::new(py, "string collate {}")
@@ -4724,8 +4724,9 @@ impl PyStringType {
     // As PySpark's `StringType.isUTF8BinaryCollation`, `self.collation == "UTF8_BINARY"`.
     #[pyo3(name = "isUTF8BinaryCollation")]
     fn is_utf8_binary_collation<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, PyAny>> {
-        parameter(slf.as_any(), pyo3::intern!(slf.as_any().py(), "collation"))?
-            .rich_compare("UTF8_BINARY", pyo3::basic::CompareOp::Eq)
+        let py = slf.py();
+        parameter(slf.as_any(), pyo3::intern!(py, "collation"))?
+            .rich_compare(pyo3::intern!(py, "UTF8_BINARY"), pyo3::basic::CompareOp::Eq)
     }
 }
 
@@ -5215,10 +5216,10 @@ impl PyArrayType {
     }
     // As PySpark's, `"array<%s>" % self.elementType.simpleString()` (see `child_simple_string`).
     #[pyo3(name = "simpleString")]
-    fn simple_string(slf: &Bound<'_, Self>) -> PyResult<String> {
+    fn simple_string<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, pyo3::types::PyString>> {
         let py = slf.py();
         let element = parameter(slf.as_any(), pyo3::intern!(py, "elementType"))?;
-        Ok(format!("array<{}>", child_simple_string(py, &element)?))
+        percent(py, "array<%s>", (child_simple_string(py, &element)?,))
     }
 
     // A copy with all nullability fields set true (recursively), as PySpark's
@@ -5357,13 +5358,13 @@ impl PyMapType {
     // As PySpark's, `"map<%s,%s>" % (self.keyType.simpleString(),
     // self.valueType.simpleString())` (see `child_simple_string`).
     #[pyo3(name = "simpleString")]
-    fn simple_string(slf: &Bound<'_, Self>) -> PyResult<String> {
+    fn simple_string<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, pyo3::types::PyString>> {
         let py = slf.py();
         let obj = slf.as_any();
         let key = parameter(obj, pyo3::intern!(py, "keyType"))?;
         let value = parameter(obj, pyo3::intern!(py, "valueType"))?;
         let key = child_simple_string(py, &key)?;
-        Ok(format!("map<{},{}>", key, child_simple_string(py, &value)?))
+        percent(py, "map<%s,%s>", (key, child_simple_string(py, &value)?))
     }
 
     // A copy with all nullability fields set true (recursively), as PySpark's
@@ -5530,6 +5531,24 @@ fn native_field_dict<'py>(
     }
 }
 
+/// The entry `name` of the `__dict__` of the field `field` of the native class, of the slot of its
+/// object (see `native_field_dict`), of one lookup of the dict, of no read of the attribute: None
+/// of no dict yet, or of no such entry, which a read of the attribute takes.
+fn native_field_entry<'py>(
+    field: &Bound<'py, PyStructField>,
+    name: &Bound<'py, pyo3::types::PyString>,
+) -> Option<Bound<'py, PyAny>> {
+    let dict = native_field_dict(field)?;
+    // SAFETY: `dict` is a valid dict of the GIL; `PyDict_GetItem` gives a borrowed reference, or
+    // null, of no error of a str key, which is taken as a new reference at once.
+    unsafe {
+        Bound::from_borrowed_ptr_or_opt(
+            field.py(),
+            pyo3::ffi::PyDict_GetItem(dict.as_ptr(), name.as_ptr()),
+        )
+    }
+}
+
 /// The entries of the `__dict__` `dict` of a field of the native class, `name`, `dataType`,
 /// `nullable` and `metadata`, when it holds those four alone, in that order, as the field's
 /// `__init__` makes it: of one walk of the dict, of the keys by the identity of the interned names
@@ -5676,13 +5695,15 @@ impl PyStructField {
     // As PySpark's `"%s:%s" % (self.name, self.dataType.simpleString())` (see
     // `child_simple_string`).
     #[pyo3(name = "simpleString")]
-    fn __sf_simple_string(slf: &Bound<'_, Self>) -> PyResult<String> {
+    fn __sf_simple_string<'py>(
+        slf: &Bound<'py, Self>,
+    ) -> PyResult<Bound<'py, pyo3::types::PyString>> {
         let py = slf.py();
         let obj = slf.as_any();
         let name = parameter(obj, pyo3::intern!(py, "name"))?;
         let data_type = parameter(obj, pyo3::intern!(py, "dataType"))?;
         let simple = child_simple_string(py, &data_type)?;
-        Ok(format!("{}:{simple}", name.str()?.to_cow()?))
+        percent(py, "%s:%s", (name, simple))
     }
     // As PySpark's, `StructField.typeName` raises `INVALID_TYPENAME_CALL`: a field has no type
     // name, but its `dataType` has.
@@ -6215,16 +6236,70 @@ impl PyStructType {
         let py = slf.py();
         let obj = slf.as_any();
         if key.is_instance_of::<pyo3::types::PyString>() {
-            for item in struct_iter(obj)? {
-                let item = item?;
-                // As PySpark's `field.name == key`, of the `AttributeError` of none (see
-                // `parameter`).
-                let found = match item.cast::<PyStructField>() {
-                    Ok(field) => parameter(field, pyo3::intern!(py, "name"))?.eq(key)?,
-                    Err(_) => item.getattr(pyo3::intern!(py, "name"))?.eq(key)?,
+            // As PySpark's `field.name == key`, of the `AttributeError` of none (see
+            // `parameter`).
+            let name = pyo3::intern!(py, "name");
+            // `name == key`, of the comparison of the bool of no object of it when the name is an
+            // exact str, whose `==` of itself is true, as `PyObject_RichCompareBool` takes it.
+            let equal = |name: &Bound<'_, PyAny>| -> PyResult<bool> {
+                if !name.is_exact_instance_of::<pyo3::types::PyString>() {
+                    return name.eq(key);
+                }
+                // SAFETY: both objects are valid and held for the call, of the GIL (`py`).
+                match unsafe {
+                    pyo3::ffi::PyObject_RichCompareBool(
+                        name.as_ptr(),
+                        key.as_ptr(),
+                        pyo3::ffi::Py_EQ,
+                    )
+                } {
+                    -1 => Err(PyErr::fetch(py)),
+                    equal => Ok(equal == 1),
+                }
+            };
+            let found = |item: &Bound<'_, PyAny>| -> PyResult<bool> {
+                match item.cast::<PyStructField>() {
+                    Ok(field) => equal(&parameter(field, name)?),
+                    Err(_) => equal(&item.getattr(name)?),
+                }
+            };
+            // Of the native iteration of a list of fields, of its elements by their index, of
+            // the length of the list at each step, as its iterator reads them, and of the name in
+            // the `__dict__` of a field of the native class, which its attribute reads while the
+            // class has no attribute over it (see `fields_read_their_dicts`).
+            let fields = if reads_own(obj, "__iter__", &py.get_type::<PyStructType>())? {
+                None
+            } else {
+                Some(struct_fields(obj)?)
+            };
+            if let Some(list) = fields.as_ref().and_then(|f| f.cast_exact::<PyList>().ok()) {
+                let of_dicts = fields_read_their_dicts(py)?;
+                let mut index = 0;
+                while index < list.len() {
+                    let item = list.get_item(index)?;
+                    index += 1;
+                    let kept = match item.cast_exact::<PyStructField>() {
+                        Ok(field) if of_dicts => native_field_entry(field, name),
+                        _ => None,
+                    };
+                    let is_key = match kept {
+                        Some(kept) => equal(&kept)?,
+                        None => found(&item)?,
+                    };
+                    if is_key {
+                        return Ok(item.unbind());
+                    }
+                }
+            } else {
+                let items = match &fields {
+                    Some(fields) => fields.try_iter()?,
+                    None => obj.try_iter()?,
                 };
-                if found {
-                    return Ok(item.unbind());
+                for item in items {
+                    let item = item?;
+                    if found(&item)? {
+                        return Ok(item.unbind());
+                    }
                 }
             }
             return Err(raise_pyspark(
@@ -6268,47 +6343,79 @@ impl PyStructType {
 
     // As PySpark's `"struct<%s>" % (",".join(f.simpleString() for f in self))`: of the
     // `simpleString()` of each element as the struct iterates them, of a field of the native class
-    // of its own simple string (see `child_simple_string`), and of Python's `",".join` of a text
-    // that is not a str, of its `TypeError`.
+    // of its own simple string, `"%s:%s" % (self.name, self.dataType.simpleString())` (see
+    // `child_simple_string`), and of Python's `",".join` of a text that is not a str, of its
+    // `TypeError`, once every element gave its own.
     #[pyo3(name = "simpleString")]
-    fn simple_string(slf: &Bound<'_, Self>) -> PyResult<String> {
+    fn simple_string<'py>(slf: &Bound<'py, Self>) -> PyResult<Bound<'py, pyo3::types::PyString>> {
+        use pyo3::intern;
+        use pyo3::types::PyString;
+        /// The text of an element: of a field of the native class, the str of its name and the
+        /// simple string of its type, which its text joins with ":"; of another, its own.
+        enum Text<'py> {
+            Field(Bound<'py, PyString>, Bound<'py, PyString>),
+            Own(Bound<'py, PyAny>),
+        }
         let py = slf.py();
-        let mut texts: Vec<String> = Vec::new();
-        let mut joined: Option<Bound<'_, PyList>> = None;
+        let mut texts = Vec::new();
+        let mut all_strs = true;
         for item in struct_iter(slf.as_any())? {
             let item = item?;
             match item.cast::<PyStructField>() {
                 Ok(field) if !is_subclass_object(&item) => {
-                    let text = PyStructField::__sf_simple_string(field)?;
-                    match &joined {
-                        Some(parts) => parts.append(text)?,
-                        None => texts.push(text),
-                    }
+                    // As `PyStructField::__sf_simple_string`, in its order: the name, the type,
+                    // the type's simple string, and the str of the name, as `%s` formats it.
+                    let name = parameter(field, intern!(py, "name"))?;
+                    let data_type = parameter(field, intern!(py, "dataType"))?;
+                    let simple = child_simple_string(py, &data_type)?;
+                    texts.push(Text::Field(name.str()?, simple));
                 }
-                // Of the element's own method, of its `AttributeError` of none: of a text that
-                // is not a str, the texts are joined as PySpark's are, after every element gave
-                // its own.
+                // Of the element's own method, of its `AttributeError` of none.
                 _ => {
-                    let text = item.call_method0(pyo3::intern!(py, "simpleString"))?;
-                    match (&joined, text.cast::<pyo3::types::PyString>()) {
-                        (None, Ok(text)) => texts.push(text.to_cow()?.into_owned()),
-                        (Some(parts), _) => parts.append(text)?,
-                        (None, Err(_)) => {
-                            let parts = PyList::new(py, &texts)?;
-                            parts.append(text)?;
-                            joined = Some(parts);
-                        }
-                    }
+                    let text = item.call_method0(intern!(py, "simpleString"))?;
+                    all_strs &= text.is_instance_of::<PyString>();
+                    texts.push(Text::Own(text));
                 }
             }
         }
-        match joined {
-            Some(parts) => {
-                let text = pyo3::types::PyString::new(py, ",").call_method1("join", (parts,))?;
-                Ok(format!("struct<{}>", text.extract::<String>()?))
+        // Of strs, the texts as parts of one join, of no str made of each field.
+        let (colon, comma) = (intern!(py, ":"), intern!(py, ","));
+        let empty = intern!(py, "");
+        if all_strs {
+            let parts = PyList::empty(py);
+            parts.append(intern!(py, "struct<"))?;
+            for (index, text) in texts.into_iter().enumerate() {
+                if index > 0 {
+                    parts.append(comma)?;
+                }
+                match text {
+                    Text::Field(name, simple) => {
+                        parts.append(name)?;
+                        parts.append(colon)?;
+                        parts.append(simple)?;
+                    }
+                    Text::Own(text) => parts.append(text)?,
+                }
             }
-            None => Ok(format!("struct<{}>", texts.join(","))),
+            parts.append(intern!(py, ">"))?;
+            return Ok(empty
+                .call_method1(intern!(py, "join"), (parts,))?
+                .cast_into::<PyString>()?);
         }
+        // Else as PySpark's `",".join` of the texts, which raises the `TypeError` of the first that
+        // is not a str.
+        let joined = PyList::empty(py);
+        for text in texts {
+            match text {
+                Text::Field(name, simple) => joined.append(empty.call_method1(
+                    intern!(py, "join"),
+                    ([name.into_any(), colon.clone().into_any(), simple.into_any()],),
+                )?)?,
+                Text::Own(text) => joined.append(text)?,
+            }
+        }
+        let joined = comma.call_method1(intern!(py, "join"), (joined,))?;
+        percent(py, "struct<%s>", (joined,))
     }
 
     // As PySpark's `list(self.names)`.
@@ -7966,14 +8073,20 @@ fn holds_metadata(py: Python<'_>, obj: &Bound<'_, PyAny>) -> PyResult<bool> {
 /// more levels than the recursion limit raises its own `RecursionError`, of PySpark's text, rather
 /// than the one of the calls of Python, of " while calling a Python object"; of another type, of
 /// its own `simpleString()`, of the str of what it returns, as PySpark's `%s` formats it.
-fn child_simple_string(py: Python<'_>, child: &Bound<'_, PyAny>) -> PyResult<String> {
+fn child_simple_string<'py>(
+    py: Python<'py>,
+    child: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, pyo3::types::PyString>> {
     // A level of the objects of a type of many levels, such as the schema of a response, on a
     // stack with room.
     type_level(py, || child_simple_string_level(py, child))
 }
 
 /// [`child_simple_string`] of one level.
-fn child_simple_string_level(py: Python<'_>, object: &Bound<'_, PyAny>) -> PyResult<String> {
+fn child_simple_string_level<'py>(
+    py: Python<'py>,
+    object: &Bound<'py, PyAny>,
+) -> PyResult<Bound<'py, pyo3::types::PyString>> {
     let class = object.get_type();
     if class.is(py.get_type::<PyStructType>()) {
         return PyStructType::simple_string(object.cast::<PyStructType>()?);
@@ -7987,11 +8100,9 @@ fn child_simple_string_level(py: Python<'_>, object: &Bound<'_, PyAny>) -> PyRes
     if class.is(py.get_type::<PyStructField>()) {
         return PyStructField::__sf_simple_string(object.cast::<PyStructField>()?);
     }
-    Ok(object
+    object
         .call_method0(pyo3::intern!(py, "simpleString"))?
-        .str()?
-        .to_cow()?
-        .into_owned())
+        .str()
 }
 
 /// As PySpark's constructors of an array, a map and a field, `assert isinstance(obj, DataType)`,
@@ -9142,6 +9253,28 @@ mod json_is_core_tests {
             let of_field = array(field(long(py), yes.clone(), empty()), yes.clone());
             assert!(!json_is_core(py, &of_field).unwrap());
             assert!(!json_is_core(py, &one).unwrap());
+        });
+    }
+}
+
+#[cfg(test)]
+mod field_entry_tests {
+    use super::*;
+
+    #[test]
+    fn the_entry_of_a_field_is_the_one_of_its_dict_or_none() {
+        Python::initialize();
+        Python::attach(|py| {
+            let name = pyo3::intern!(py, "name");
+            // A field of no `__dict__` yet, as `StructField.__new__(StructField)` makes it.
+            let bare = Bound::new(py, field_base()).unwrap();
+            assert!(native_field_entry(&bare, name).is_none());
+            let field = Bound::new(py, field_base()).unwrap();
+            let text = pyo3::types::PyString::new(py, "a");
+            field.setattr(name, &text).unwrap();
+            assert!(native_field_entry(&field, name).unwrap().is(&text));
+            field.delattr(name).unwrap();
+            assert!(native_field_entry(&field, name).is_none());
         });
     }
 }

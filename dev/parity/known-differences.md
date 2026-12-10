@@ -224,13 +224,12 @@ difference is intentional or tracked for a fix.
   (`\ud800`), where PySpark's shows the str as it is (see `docs/compatibility.md`).
 - **A `StructField` of a name or a metadata str that UTF-8 cannot encode** (intentional; the types
   of the core hold their names and metadata as UTF-8 and JSON). The field of such a str, of a lone
-  surrogate, is made, as PySpark's, and its `json()`, `jsonValue()`, `==`, pickles and
-  `treeString()` are PySpark's, and so are these uses of its DataFrames: `createDataFrame` of local
-  rows of such a name raises the `UnicodeEncodeError` at the call, a cast to it fails at the first
-  request, and the schema of `createDataFrame` of no rows is the server's of the JSON in which
-  `json.dumps` escapes the surrogate (`a?b`), whose rows fail on the server (`Unpaired surrogate at
-  index 1 of 3`). What differs:
-  - the `simpleString()` of such a name raises its `UnicodeEncodeError`, where PySpark's makes it;
+  surrogate, is made, as PySpark's, and its `json()`, `jsonValue()`, `simpleString()`, `==`,
+  pickles and `treeString()` are PySpark's, and so are these uses of its DataFrames:
+  `createDataFrame` of local rows of such a name raises the `UnicodeEncodeError` at the call, a
+  cast to it fails at the first request, and the schema of `createDataFrame` of no rows is the
+  server's of the JSON in which `json.dumps` escapes the surrogate (`a?b`), whose rows fail on the
+  server (`Unpaired surrogate at index 1 of 3`). What differs:
   - the schema of `DataFrame.to` of such a name is requested of the server, which its plan raises
     the error of, where PySpark's is its cached schema, of no request;
   - a plan of a cast to a type of such metadata raises the `UnicodeEncodeError`, where PySpark's

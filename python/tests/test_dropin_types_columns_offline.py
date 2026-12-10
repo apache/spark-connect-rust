@@ -1540,6 +1540,76 @@ def test_casts_show_the_simple_strings_of_their_type_objects_as_pysparks():
         assert service.analyze_requests == [] and service.execute_requests == []
 
 
+def test_struct_lookups_by_name_and_simple_strings_read_the_fields_as_pysparks(monkeypatch):
+    # As PySpark's `for field in self: if field.name == key: return field` of `st[name]`: of the
+    # name that each field holds now, of the property of a subclass or of a patch of the class, of
+    # an element that is not a field, of a subclass's `__iter__`, and of the AttributeError of a
+    # field of no name. And of PySpark's `"struct<%s>" % ",".join(f.simpleString() for f in
+    # self)` and `"%s:%s" % (self.name, self.dataType.simpleString())`, of the `TypeError` of
+    # `join` of a text that is not a str, after every element gave its own.
+    from types import SimpleNamespace
+
+    from pyspark.errors import PySparkKeyError
+
+    fields = [T.StructField(f"c{i}", T.LongType()) for i in range(8)]
+    st = T.StructType(fields)
+    assert st["c5"] is fields[5]
+    fields[5].name = "renamed"
+    assert st["renamed"] is fields[5]
+    with pytest.raises(PySparkKeyError):
+        st["c5"]
+
+    class Named(T.StructField):
+        @property
+        def name(self):
+            return "p" + vars(self)["name"]
+
+        @name.setter
+        def name(self, value):
+            vars(self)["name"] = value
+
+    fields.append(Named("x", T.LongType()))
+    fields.append(SimpleNamespace(name="other"))
+    assert st["px"] is fields[8] and st["other"] is fields[9]
+    monkeypatch.setattr(T.StructField, "name", property(lambda self: "patched"), raising=False)
+    assert st["patched"] is fields[0]
+    monkeypatch.undo()
+    del vars(fields[2])["name"]
+    assert st["c1"] is fields[1]
+    with pytest.raises(AttributeError, match="'StructField' object has no attribute 'name'"):
+        st["c3"]
+
+    class Reversed(T.StructType):
+        def __iter__(self):
+            return iter(self.fields[::-1])
+
+    both = Reversed([T.StructField("a", T.LongType()), T.StructField("a", T.StringType())])
+    assert both["a"].dataType == T.StringType()
+    assert both.simpleString() == "struct<a:string,a:bigint>"
+
+    class Shown(str):
+        def __str__(self):
+            return "shown"
+
+    class Odd(T.StructField):
+        def simpleString(self):
+            return 5
+
+    nested = T.StructType([
+        T.StructField(Shown("a"), T.LongType()),
+        T.StructField("b", T.ArrayType(T.MapType(
+            T.StringType("UTF8_LCASE"), T.StructType([T.StructField("c", T.DecimalType(10, 2))])
+        ))),
+    ])
+    assert nested["a"].name == "a"
+    assert nested.simpleString() == (
+        "struct<shown:bigint,b:array<map<string collate UTF8_LCASE,struct<c:decimal(10,2)>>>>"
+    )
+    odd = T.StructType([T.StructField("a", T.LongType()), Odd("b", T.LongType())])
+    with pytest.raises(TypeError, match=r"^sequence item 1: expected str instance, int found$"):
+        odd.simpleString()
+
+
 def test_python_subclasses_of_the_abstract_types_are_made_as_pysparks():
     # As PySpark's plain classes, whose `object.__new__` takes the arguments that the `__init__`
     # of a subclass takes, such as that of a UserDefinedType of parameters, and raises them
