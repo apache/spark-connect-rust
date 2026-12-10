@@ -30,8 +30,10 @@ mod recommendation;
 mod regression;
 mod stage_kinds;
 mod stat;
+mod summary;
 mod tree_api;
 mod tuning;
+mod value;
 
 #[cfg(test)]
 mod tests;
@@ -54,6 +56,7 @@ pub use pipeline::*;
 pub use recommendation::*;
 pub use regression::*;
 pub use stat::*;
+pub use summary::{MlSummary, TrainingSummary};
 pub use tree_api::*;
 pub use tuning::*;
 

@@ -12,16 +12,17 @@ mod golden_tests;
 use spark_connect_core::error::Result;
 
 use super::{
-    BinaryClassificationSummary, ClassificationModel, ClassificationSummary, MlSummary,
-    ProbabilisticClassificationModel, TrainingSummary,
+    BinaryClassificationSummary, ClassificationModel, ClassificationSummary,
+    ProbabilisticClassificationModel,
 };
 use crate::dataframe::DataFrame;
-use crate::ml::regression::summary_or_error;
-use crate::ml::tree_api::{as_f64s, fetch_value};
+use crate::ml::summary::summary_or_error;
+use crate::ml::value::{as_f64s, fetch_value};
 use crate::ml::{
     fetch, fit_via_command, java_string_hash, read_model, read_operator, CachedModel,
     DecisionTreeModel, DecisionTreeRegressionModel, Estimator, FetchArg, MlOperator, MlRef,
-    MlTarget, Model, OperatorType, Params, PredictionModel, Transformer, TreeEnsembleModel,
+    MlSummary, MlTarget, Model, OperatorType, Params, PredictionModel, TrainingSummary,
+    Transformer, TreeEnsembleModel,
 };
 use crate::SparkSession;
 use spark_connect_proto as proto;

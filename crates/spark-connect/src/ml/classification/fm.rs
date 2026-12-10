@@ -4,17 +4,17 @@
 //! The model has a training summary when a fit made it (`hasSummary`, client side, as PySpark's
 //! `HasTrainingSummary`). Both summaries are binary classification summaries, as PySpark's.
 
-use super::naive_bayes::as_matrix;
 use super::{
-    BinaryClassificationSummary, ClassificationModel, ClassificationSummary, MlSummary,
-    ProbabilisticClassificationModel, TrainingSummary,
+    BinaryClassificationSummary, ClassificationModel, ClassificationSummary,
+    ProbabilisticClassificationModel,
 };
 use crate::dataframe::DataFrame;
 use crate::ml::object::{fetch, read_model, read_operator, FetchArg, MlTarget};
-use crate::ml::tree_api::{as_f64, as_vector, fetch_value};
+use crate::ml::value::{as_f64, as_matrix, as_vector, fetch_value};
 use crate::ml::{
     fit_via_command, java_string_hash, CachedModel, Estimator, MlMatrix, MlOperator, MlRef,
-    MlVector, Model, OperatorType, Params, PredictionModel, Transformer,
+    MlSummary, MlVector, Model, OperatorType, Params, PredictionModel, TrainingSummary,
+    Transformer,
 };
 use crate::session::SparkSession;
 use spark_connect_core::error::{Result, SparkError};

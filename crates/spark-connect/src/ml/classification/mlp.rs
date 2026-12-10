@@ -4,16 +4,13 @@
 //! The model has a training summary when a fit made it (`hasSummary`, client side, as PySpark's
 //! `HasTrainingSummary`). Its evaluation summary is the summary that `evaluate` returns.
 
-use super::{
-    ClassificationModel, ClassificationSummary, MlSummary, ProbabilisticClassificationModel,
-    TrainingSummary,
-};
+use super::{ClassificationModel, ClassificationSummary, ProbabilisticClassificationModel};
 use crate::dataframe::DataFrame;
 use crate::ml::object::{fetch, read_model, read_operator, FetchArg, MlTarget};
-use crate::ml::tree_api::{as_vector, fetch_value};
+use crate::ml::value::{as_vector, fetch_value};
 use crate::ml::{
-    fit_via_command, java_string_hash, CachedModel, Estimator, MlOperator, MlRef, MlVector, Model,
-    OperatorType, Params, PredictionModel, Transformer,
+    fit_via_command, java_string_hash, CachedModel, Estimator, MlOperator, MlRef, MlSummary,
+    MlVector, Model, OperatorType, Params, PredictionModel, TrainingSummary, Transformer,
 };
 use crate::session::SparkSession;
 use spark_connect_core::error::{Result, SparkError};

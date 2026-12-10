@@ -6,7 +6,7 @@
 //! the training dataset itself, as `_summary_dataset` of PySpark returns it.
 
 use crate::dataframe::DataFrame;
-use crate::ml::tree_api::{as_f64, as_vector, fetch_value};
+use crate::ml::value::{as_f64, as_vector, fetch_value};
 use crate::ml::{
     fetch, read_model, read_operator, BinaryClassificationSummary, CachedModel,
     ClassificationModel, ClassificationSummary, Estimator, FetchArg, MlOperator, MlRef, MlSummary,

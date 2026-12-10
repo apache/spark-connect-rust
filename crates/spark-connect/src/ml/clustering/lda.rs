@@ -9,8 +9,7 @@
 
 use crate::dataframe::DataFrame;
 use crate::ml::object::{attribute_relation, fetch, FetchArg, MlValue};
-use crate::ml::regression::{as_matrix, unexpected};
-use crate::ml::tree_api::{as_f64, as_i32, as_vector, fetch_value};
+use crate::ml::value::{as_f64, as_i32, as_matrix, as_vector, fetch_value, unexpected};
 use crate::ml::{
     fit_via_command, java_string_hash, read_model, read_operator, CachedModel, Estimator, MlMatrix,
     MlOperator, MlRef, MlVector, Model, OperatorType, Params, Transformer,

@@ -16,7 +16,7 @@ use spark_connect_core::error::{Result, SparkError};
 use spark_connect_core::runtime::block_on;
 use spark_connect_proto as proto;
 
-use crate::ml::tree_api::{as_f64, as_f64s, as_i32, as_string, as_vector};
+use crate::ml::value::{as_f64, as_f64s, as_i32, as_string, as_vector};
 use crate::ml::{
     BinaryClassificationSummary, BinaryRandomForestClassificationSummary,
     BinaryRandomForestClassificationTrainingSummary, ClassificationModel, ClassificationSummary,

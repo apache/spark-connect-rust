@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Factorization machines regressor and fitted model.
 
-use super::as_matrix;
 use crate::dataframe::DataFrame;
-use crate::ml::tree_api::{as_f64, as_vector, fetch_value};
+use crate::ml::value::as_matrix;
+use crate::ml::value::{as_f64, as_vector, fetch_value};
 use crate::ml::{
     fit_via_command, java_string_hash, read_model, read_operator, CachedModel, Estimator, MlMatrix,
     MlOperator, MlRef, MlVector, Model, OperatorType, Params, PredictionModel, Transformer,
