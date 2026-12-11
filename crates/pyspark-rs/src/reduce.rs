@@ -39,19 +39,20 @@ pub(crate) fn new_of_class<'py, T: pyo3::PyClass>(
     }
 }
 
-/// The module `copyreg`, as CPython's `object.__reduce_ex__` and `object.__getstate__` take it: the
-/// module of `sys.modules`, of no call of the import machinery, which a pickle of many objects
-/// would make for each one, or else the module that `import copyreg` makes.
+/// Look up `copyreg` without re-importing it for each object in a pickle.
 pub(crate) fn copyreg_module(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    // SAFETY: the GIL is held (`py`); `PyImport_GetModuleDict` returns a borrowed reference to the
-    // dict of the modules of the interpreter, which is taken as a new reference here.
-    let modules = unsafe { Bound::from_borrowed_ptr(py, pyo3::ffi::PyImport_GetModuleDict()) };
-    if let Ok(modules) = modules.cast_into::<PyDict>() {
-        if let Some(module) = modules.get_item(pyo3::intern!(py, "copyreg"))? {
-            return Ok(module);
-        }
+    let name = pyo3::intern!(py, "copyreg");
+    // SAFETY: `name` is a live Python string. PyImport_GetModule waits for a concurrent
+    // import and returns an owned reference, or NULL on a cache miss or an error.
+    let cached =
+        unsafe { Bound::from_owned_ptr_or_opt(py, pyo3::ffi::PyImport_GetModule(name.as_ptr())) };
+    if let Some(module) = cached {
+        return Ok(module);
     }
-    Ok(py.import("copyreg")?.into_any())
+    match PyErr::take(py) {
+        Some(error) => Err(error),
+        None => Ok(py.import(name)?.into_any()),
+    }
 }
 
 /// `copyreg.__newobj__`, which the reduce of a plain object names, as `object.__reduce_ex__`

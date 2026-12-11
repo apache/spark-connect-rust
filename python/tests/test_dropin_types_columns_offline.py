@@ -482,6 +482,45 @@ def test_schemas_reduce_as_pysparks_plain_objects_of_copyreg_at_each_call(monkey
     assert pickle.loads(pickle.dumps(wide)) == wide
 
 
+def test_reduce_waits_for_copyreg_import(monkeypatch):
+    import importlib
+    import sys
+    from concurrent.futures import ThreadPoolExecutor
+    from importlib import _bootstrap
+    from importlib.machinery import SourceFileLoader
+    from threading import Event
+
+    field = T.StructField("id", T.LongType())
+    importing, reading = Event(), Event()
+    get_code = SourceFileLoader.get_code
+    get_lock = _bootstrap._get_module_lock
+
+    def pause_copyreg(loader, name):
+        if name == "copyreg":
+            importing.set()
+            assert reading.wait(timeout=10)
+        return get_code(loader, name)
+
+    def get_module_lock(name):
+        if name == "copyreg" and importing.is_set():
+            reading.set()
+        return get_lock(name)
+
+    # Pause the first import after Python publishes the module in sys.modules. Resume it
+    # when the reducer reaches the import lock, so it must wait for __newobj__ to be defined.
+    monkeypatch.setattr(SourceFileLoader, "get_code", pause_copyreg)
+    monkeypatch.setattr(_bootstrap, "_get_module_lock", get_module_lock)
+    monkeypatch.delitem(sys.modules, "copyreg")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        loaded = pool.submit(importlib.import_module, "copyreg")
+        try:
+            assert importing.wait(timeout=10)
+            reduced = field.__reduce_ex__(4)
+        finally:
+            reading.set()
+        assert reduced[0] is loaded.result().__newobj__
+
+
 # Of a parameter that is set: the type, the parameter and its value, official PySpark's repr and
 # JSON of the type after `setattr(t, name, value)`, and the constructor's type of the parameters.
 SET_PARAMETERS = [
