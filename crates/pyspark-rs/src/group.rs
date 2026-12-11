@@ -30,10 +30,7 @@ fn sent_schema(
             .call_method0(pyo3::intern!(py, "json"))?
             .extract()?));
     }
-    if let Some(error) = crate::dataframe::unbuildable_str_error(schema)? {
-        return Ok(Err(error));
-    }
-    Ok(Ok(crate::options::str_argument(schema)?))
+    crate::dataframe::sent_str(schema)
 }
 
 /// The bare `AssertionError` of an `assert` of PySpark's grouped data and of the plans that they
