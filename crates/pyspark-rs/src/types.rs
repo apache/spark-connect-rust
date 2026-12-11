@@ -582,9 +582,46 @@ fn assign_parameters<'py>(
 ) -> PyResult<()> {
     let py = obj.py();
     for (name, value) in entries {
-        obj.setattr(pyo3::types::PyString::intern(py, name), value)?;
+        obj.setattr(parameter_name(py, name), value)?;
     }
     Ok(())
+}
+
+/// The interned str of the parameter name `name`, which `setattr` keys the `__dict__` by: of the
+/// names of the parameters of the type classes, the str kept once, so that an assignment makes no
+/// new str and looks up no table of interned strs (`PyString::intern` does both at each call).
+fn parameter_name<'py>(py: Python<'py>, name: &str) -> Bound<'py, pyo3::types::PyString> {
+    macro_rules! kept {
+        ($($known:literal),* $(,)?) => {
+            match name {
+                $($known => pyo3::intern!(py, $known).clone(),)*
+                _ => pyo3::types::PyString::intern(py, name),
+            }
+        };
+    }
+    kept!(
+        "name",
+        "dataType",
+        "nullable",
+        "metadata",
+        "elementType",
+        "containsNull",
+        "keyType",
+        "valueType",
+        "valueContainsNull",
+        "fields",
+        "names",
+        "precision",
+        "scale",
+        "hasPrecisionInfo",
+        "collation",
+        "length",
+        "startField",
+        "endField",
+        "srid",
+        "_crs",
+        "_alg",
+    )
 }
 
 /// The parameters of a type of parameters, their names and values in the order of PySpark's
@@ -6170,10 +6207,11 @@ impl PyStructType {
             // As PySpark's: a name takes a data type, of which a str is the JSON value of one. A
             // name without one is an error, but any other field is a `StructField` of the None.
             let type_object = match data_type {
-                Some(data_type) if data_type.is_instance_of::<pyo3::types::PyString>() => py
-                    .import("pyspark.sql.types")?
-                    .getattr("_parse_datatype_json_value")?
-                    .call1((data_type,))?,
+                // Of the global of the module, as PySpark's method reads it, of no import.
+                Some(data_type) if data_type.is_instance_of::<pyo3::types::PyString>() => {
+                    types_module_global(py, pyo3::intern!(py, "_parse_datatype_json_value"))?
+                        .call1((data_type,))?
+                }
                 Some(data_type) => data_type.clone(),
                 None if field.is_instance_of::<pyo3::types::PyString>() => {
                     return Err(crate::column::raise_pyspark(
@@ -7995,9 +8033,11 @@ fn child_simple_string_level(py: Python<'_>, object: &Bound<'_, PyAny>) -> PyRes
 }
 
 /// As PySpark's constructors of an array, a map and a field, `assert isinstance(obj, DataType)`,
-/// of its message, of the parameter `name`.
+/// of its message, of the parameter `name`: of the global `DataType` of the module, as the
+/// function of PySpark's reads it at each call, of no import of the module.
 fn assert_data_type(obj: &Bound<'_, PyAny>, name: &str) -> PyResult<()> {
-    let data_type_class = obj.py().import("pyspark.sql.types")?.getattr("DataType")?;
+    let py = obj.py();
+    let data_type_class = types_module_global(py, pyo3::intern!(py, "DataType"))?;
     if !obj.is_instance(&data_type_class)? {
         return Err(pyo3::exceptions::PyAssertionError::new_err(format!(
             "{name} {} should be an instance of {}",
@@ -9142,6 +9182,37 @@ mod json_is_core_tests {
             let of_field = array(field(long(py), yes.clone(), empty()), yes.clone());
             assert!(!json_is_core(py, &of_field).unwrap());
             assert!(!json_is_core(py, &one).unwrap());
+        });
+    }
+}
+
+#[cfg(test)]
+mod parameter_name_tests {
+    use super::parameter_name;
+    use pyo3::prelude::*;
+
+    #[test]
+    fn the_names_of_the_parameters_are_interned_strs_kept_once() {
+        Python::initialize();
+        Python::attach(|py| {
+            for name in [
+                "name",
+                "dataType",
+                "elementType",
+                "precision",
+                "_alg",
+                "fields",
+            ] {
+                let first = parameter_name(py, name);
+                assert_eq!(first.to_cow().unwrap(), name);
+                // The same str at each call, the one that the interpreter interns.
+                assert!(first.is(parameter_name(py, name)));
+                assert!(first.is(pyo3::types::PyString::intern(py, name)));
+            }
+            // A name of no parameter of the type classes is interned too.
+            let other = parameter_name(py, "a name of none of them");
+            assert_eq!(other.to_cow().unwrap(), "a name of none of them");
+            assert!(other.is(pyo3::types::PyString::intern(py, "a name of none of them")));
         });
     }
 }
