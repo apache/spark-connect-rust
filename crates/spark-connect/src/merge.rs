@@ -164,7 +164,7 @@ impl MergeIntoWriter {
             &self.source_plan.observations(),
         )?;
         if let Some(execution) = &self.execution {
-            *execution.lock().unwrap() = Some(info);
+            *execution.lock().unwrap() = Some(Arc::new(info));
         }
         Ok(())
     }
