@@ -7,59 +7,10 @@
 //! fetch of the model's object, as PySpark's `_call_java` of the member. An ensemble names the type
 //! of its trees, which PySpark builds of each id of the comma-joined `trees` result.
 
-use super::object::{fetch, FetchArg, MlTarget, MlValue};
+use super::object::{fetch, FetchArg, MlValue};
+use super::value::{as_f64, as_f64s, as_i32, as_vector, fetch_value};
 use super::{MlRef, MlVector, Model};
-use spark_connect_core::error::{Result, SparkError};
-
-/// The value of the member `method` of `target`, of the arguments `args`.
-pub(crate) fn fetch_value(target: &MlTarget, method: &str, args: Vec<FetchArg>) -> Result<MlValue> {
-    fetch(target, method, args)?.into_value()
-}
-
-fn unexpected(method: &str, expected: &str, value: &MlValue) -> SparkError {
-    SparkError::value_msg(format!("expected {expected} of `{method}`, got {value:?}"))
-}
-
-/// An int value of `method`, as PySpark reads an `Int` literal.
-pub(crate) fn as_i32(method: &str, value: MlValue) -> Result<i32> {
-    match value {
-        MlValue::Int(v) | MlValue::Short(v) | MlValue::Byte(v) => Ok(v),
-        other => Err(unexpected(method, "an int", &other)),
-    }
-}
-
-/// A double value of `method`, of a `Double` or a `Float` literal.
-pub(crate) fn as_f64(method: &str, value: MlValue) -> Result<f64> {
-    match value {
-        MlValue::Double(v) => Ok(v),
-        MlValue::Float(v) => Ok(f64::from(v)),
-        other => Err(unexpected(method, "a double", &other)),
-    }
-}
-
-/// A string value of `method`.
-pub(crate) fn as_string(method: &str, value: MlValue) -> Result<String> {
-    match value {
-        MlValue::String(v) => Ok(v),
-        other => Err(unexpected(method, "a string", &other)),
-    }
-}
-
-/// An ML vector value of `method`.
-pub(crate) fn as_vector(method: &str, value: MlValue) -> Result<MlVector> {
-    match value {
-        MlValue::Vector(v) => Ok(v),
-        other => Err(unexpected(method, "a vector", &other)),
-    }
-}
-
-/// An array of doubles of `method`, as PySpark reads a list of floats.
-pub(crate) fn as_f64s(method: &str, value: MlValue) -> Result<Vec<f64>> {
-    match value {
-        MlValue::Array(items) => items.into_iter().map(|item| as_f64(method, item)).collect(),
-        other => Err(unexpected(method, "an array of doubles", &other)),
-    }
-}
+use spark_connect_core::error::Result;
 
 /// The members of a decision tree model, as `_DecisionTreeModel` of PySpark: each a fetch of the
 /// model's object. The default methods read the target of [`Model::ml_ref`].

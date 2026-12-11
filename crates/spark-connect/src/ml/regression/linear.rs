@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Linear regression estimator, fitted model and summaries.
 
-use super::{as_i64, evaluated_summary, summary_or_error, training_summary};
 use crate::dataframe::DataFrame;
-use crate::ml::object::{attribute_relation, fetch, FetchArg, MlTarget};
-use crate::ml::tree_api::{as_f64, as_f64s, as_string, as_vector, fetch_value};
+use crate::ml::object::{
+    attribute_relation, evaluated_summary, fetch, training_summary, FetchArg, MlTarget,
+};
+use crate::ml::summary::{double_of, doubles_of, string_of, summary_or_error};
+use crate::ml::value::{as_f64, as_i64, as_vector, fetch_value};
 use crate::ml::{
     fit_via_command, read_model, read_operator, CachedModel, Estimator, MlOperator, MlRef,
     MlSummary, MlVector, Model, OperatorType, Params, PredictionModel, TrainingSummary,
@@ -376,27 +378,6 @@ pub trait LinearRegressionSummaryApi: MlSummary {
     fn p_values(&self) -> Result<Vec<f64>> {
         doubles_of(self, "pValues")
     }
-}
-
-fn string_of<S: MlSummary + ?Sized>(summary: &S, method: &str) -> Result<String> {
-    as_string(
-        method,
-        fetch_value(summary.summary_target(), method, vec![])?,
-    )
-}
-
-fn double_of<S: MlSummary + ?Sized>(summary: &S, method: &str) -> Result<f64> {
-    as_f64(
-        method,
-        fetch_value(summary.summary_target(), method, vec![])?,
-    )
-}
-
-fn doubles_of<S: MlSummary + ?Sized>(summary: &S, method: &str) -> Result<Vec<f64>> {
-    as_f64s(
-        method,
-        fetch_value(summary.summary_target(), method, vec![])?,
-    )
 }
 
 /// The summary of a linear regression model of a dataset (`LinearRegressionSummary`), of

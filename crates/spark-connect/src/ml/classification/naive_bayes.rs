@@ -4,14 +4,14 @@
 
 use super::{ClassificationModel, ProbabilisticClassificationModel};
 use crate::dataframe::DataFrame;
-use crate::ml::object::{read_model, read_operator, MlValue};
-use crate::ml::tree_api::{as_vector, fetch_value};
+use crate::ml::object::{read_model, read_operator};
+use crate::ml::value::{as_matrix, as_vector, fetch_value};
 use crate::ml::{
     fit_via_command, CachedModel, Estimator, MlMatrix, MlOperator, MlRef, MlVector, Model,
     OperatorType, Params, PredictionModel, Transformer,
 };
 use crate::session::SparkSession;
-use spark_connect_core::error::{Result, SparkError};
+use spark_connect_core::error::Result;
 use spark_connect_proto as proto;
 
 /// Naive Bayes classification using Spark's JVM implementation and ML vectors.
@@ -201,13 +201,6 @@ impl PredictionModel for NaiveBayesModel {}
 impl ClassificationModel for NaiveBayesModel {}
 
 impl ProbabilisticClassificationModel for NaiveBayesModel {}
-
-/// The matrix `value` of `method`, as PySpark reads a `Matrix` of `deserialize_param`.
-pub(super) fn as_matrix(method: &str, value: MlValue) -> Result<MlMatrix> {
-    value.as_matrix().cloned().ok_or_else(|| {
-        SparkError::value_msg(format!("expected a matrix of `{method}`, got {value:?}"))
-    })
-}
 
 ml_params! {
     NaiveBayes {

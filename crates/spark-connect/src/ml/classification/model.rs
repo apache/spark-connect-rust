@@ -3,7 +3,7 @@
 //! `_JavaProbabilisticClassificationModel` of PySpark: each a fetch of the model's object.
 
 use crate::ml::object::{FetchArg, MlValue};
-use crate::ml::tree_api::{as_i32, as_vector, fetch_value};
+use crate::ml::value::{as_i32, as_vector, fetch_value};
 use crate::ml::{MlVector, PredictionModel};
 use spark_connect_core::error::Result;
 

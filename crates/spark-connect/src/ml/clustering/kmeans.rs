@@ -4,9 +4,9 @@
 
 use super::cluster_centers::matrix_rows;
 use crate::dataframe::DataFrame;
-use crate::ml::object::{summary_transform, FetchArg, MlValue};
-use crate::ml::regression::{as_matrix, summary_or_error, training_summary};
-use crate::ml::tree_api::{as_f64, as_i32, fetch_value};
+use crate::ml::object::{summary_transform, training_summary, FetchArg, MlValue};
+use crate::ml::summary::summary_or_error;
+use crate::ml::value::{as_f64, as_i32, as_matrix, fetch_value};
 use crate::ml::{
     fit_via_command, java_string_hash, read_model, read_operator, CachedModel, ClusteringSummary,
     Estimator, MlOperator, MlRef, MlSummary, MlTarget, MlVector, Model, OperatorType, Params,

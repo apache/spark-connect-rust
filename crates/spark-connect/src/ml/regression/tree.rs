@@ -4,7 +4,7 @@
 
 use crate::dataframe::DataFrame;
 use crate::ml::object::{FetchArg, MlValue};
-use crate::ml::tree_api::{as_f64s, fetch_value};
+use crate::ml::value::{as_f64s, fetch_value};
 use crate::ml::{
     fit_via_command, java_string_hash, read_model, read_operator, CachedModel, DecisionTreeModel,
     Estimator, MlOperator, MlRef, Model, OperatorType, Params, PredictionModel, Transformer,

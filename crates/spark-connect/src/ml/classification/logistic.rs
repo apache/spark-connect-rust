@@ -7,11 +7,11 @@
 //! it when called.
 
 use crate::dataframe::DataFrame;
-use crate::ml::tree_api::{as_f64, as_string, as_vector, fetch_value};
+use crate::ml::value::{as_f64, as_matrix, as_string, as_vector, fetch_value};
 use crate::ml::{
     fetch, read_model, read_operator, BinaryClassificationSummary, CachedModel,
     ClassificationModel, ClassificationSummary, Estimator, FetchArg, MlMatrix, MlOperator, MlRef,
-    MlSummary, MlTarget, MlValue, MlVector, Model, OperatorType, Params, PredictionModel,
+    MlSummary, MlTarget, MlVector, Model, OperatorType, Params, PredictionModel,
     ProbabilisticClassificationModel, TrainingSummary, Transformer,
 };
 use crate::session::SparkSession;
@@ -704,16 +704,6 @@ impl LogisticRegressionModel {
 impl PredictionModel for LogisticRegressionModel {}
 impl ClassificationModel for LogisticRegressionModel {}
 impl ProbabilisticClassificationModel for LogisticRegressionModel {}
-
-/// The matrix of a `Matrix` value of `method`.
-fn as_matrix(method: &str, value: MlValue) -> Result<MlMatrix> {
-    match value {
-        MlValue::Matrix(matrix) => Ok(matrix),
-        other => Err(SparkError::value_msg(format!(
-            "expected a matrix of `{method}`, got {other:?}"
-        ))),
-    }
-}
 
 #[cfg(test)]
 mod tests {

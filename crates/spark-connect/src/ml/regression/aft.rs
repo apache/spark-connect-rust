@@ -3,7 +3,7 @@
 
 use crate::dataframe::DataFrame;
 use crate::ml::object::{FetchArg, MlValue};
-use crate::ml::tree_api::{as_f64, as_vector, fetch_value};
+use crate::ml::value::{as_f64, as_vector, fetch_value};
 use crate::ml::{
     fit_via_command, read_model, read_operator, CachedModel, Estimator, MlOperator, MlRef,
     MlVector, Model, OperatorType, Params, PredictionModel, Transformer,

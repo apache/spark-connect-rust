@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The members of the classification summaries, as `_ClassificationSummary`,
-//! `_BinaryClassificationSummary` and `_TrainingSummary` of PySpark.
+//! The members of the classification summaries, as `_ClassificationSummary`
+//! and `_BinaryClassificationSummary` of PySpark.
 //!
 //! A summary type holds the target of its server-side summary: `"<model>.summary"` of a training
 //! summary, which carries the training dataset for the server to recreate a lost summary, or the
@@ -9,15 +9,9 @@
 
 use crate::dataframe::DataFrame;
 use crate::ml::object::{attribute_relation, FetchArg, MlTarget, MlValue};
-use crate::ml::tree_api::{as_f64, as_f64s, as_i32, as_string, fetch_value};
+use crate::ml::value::{as_f64, as_f64s, as_string, fetch_value};
+use crate::ml::MlSummary;
 use spark_connect_core::error::Result;
-
-/// A summary of a model: the target of its server-side summary, which every summary trait reads.
-/// The summary traits of the other families build on it too.
-pub trait MlSummary {
-    /// The target of the summary's fetches.
-    fn summary_target(&self) -> &MlTarget;
-}
 
 /// The members of a classification summary (`_ClassificationSummary`).
 pub trait ClassificationSummary: MlSummary {
@@ -162,22 +156,6 @@ pub trait BinaryClassificationSummary: ClassificationSummary {
     /// The DataFrame of the recall of each threshold (`recallByThreshold`).
     fn recall_by_threshold(&self) -> Result<DataFrame> {
         attribute_relation(self.summary_target(), "recallByThreshold", vec![])
-    }
-}
-
-/// The members of a training summary (`_TrainingSummary`), which the regression training summaries
-/// have too.
-pub trait TrainingSummary: MlSummary {
-    /// The objective function's value at each iteration (`objectiveHistory`).
-    fn objective_history(&self) -> Result<Vec<f64>> {
-        let value = fetch_value(self.summary_target(), "objectiveHistory", vec![])?;
-        as_f64s("objectiveHistory", value)
-    }
-
-    /// The number of training iterations (`totalIterations`).
-    fn total_iterations(&self) -> Result<i32> {
-        let value = fetch_value(self.summary_target(), "totalIterations", vec![])?;
-        as_i32("totalIterations", value)
     }
 }
 

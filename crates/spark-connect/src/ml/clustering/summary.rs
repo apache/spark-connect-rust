@@ -3,8 +3,7 @@
 
 use crate::dataframe::DataFrame;
 use crate::ml::object::{attribute_relation, MlValue};
-use crate::ml::regression::{as_i64, unexpected};
-use crate::ml::tree_api::{as_i32, as_string, fetch_value};
+use crate::ml::value::{as_i32, as_i64, as_string, fetch_value, unexpected};
 use crate::ml::MlSummary;
 use spark_connect_core::error::Result;
 
