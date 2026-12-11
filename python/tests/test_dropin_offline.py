@@ -12615,6 +12615,28 @@ def test_the_properties_of_a_plan_that_fails_read_the_column_of_its_schema_as_py
     assert service.analyze_requests == [] and service.execute_requests == []
 
 
+def test_dtypes_reads_the_fields_of_the_cached_schema_at_each_call_as_pyspark(mock_connect):
+    # As PySpark's `dtypes`, `[(str(f.name), f.dataType.simpleString()) for f in
+    # self._schema.fields]`: each call reads the attributes of the fields of the cached schema, so
+    # an edit of a field in place, or a type of its own `simpleString`, shows in the next call.
+    import pyspark.sql.types as T
+
+    class Named(T.StringType):
+        def simpleString(self):
+            return "named"
+
+    spark, service = mock_connect
+    schema = T.StructType([T.StructField("a", T.LongType()), T.StructField("b", T.StringType())])
+    df = spark.range(1).to(schema)
+    assert df.dtypes == [("a", "bigint"), ("b", "string")]
+    df._cached_schema.fields[0].name = "renamed"
+    df._cached_schema.fields[1].dataType = T.ArrayType(T.IntegerType())
+    assert df.dtypes == [("renamed", "bigint"), ("b", "array<int>")]
+    df._cached_schema.fields[1].dataType = Named()
+    assert df.dtypes == [("renamed", "bigint"), ("b", "named")]
+    assert service.analyze_requests == []
+
+
 def test_to_keeps_a_schema_that_is_not_a_datatype_as_pyspark_reads_it(mock_connect):
     # As PySpark's `to`, which keeps the schema as it is given: columns and dtypes read the fields
     # of the object, and printSchema its treeString, so an object that lacks them raises what
@@ -26836,6 +26858,34 @@ def test_schema_cache_one_analysis_shared_by_metadata_accessors(mock_connect, fi
         assert df.columns == ["id"]
         assert df.dtypes == [("id", "bigint")]
     assert service.calls == 1
+
+
+def test_dtypes_reads_the_simple_strings_of_the_type_objects_as_pyspark(mock_connect, monkeypatch):
+    # As PySpark's `[(str(f.name), f.dataType.simpleString()) for f in self._schema.fields]`: of
+    # each native type, of a collation, of a Python subclass's own method and of a patch of the
+    # class, in a new list at each read. `to` keeps the schema object, so no request is made.
+    spark, service = mock_connect
+
+    class Renamed(T.LongType):
+        def simpleString(self):
+            return "renamed"
+
+    schema = T.StructType([
+        T.StructField("b", T.ByteType()), T.StructField("s", T.ShortType()),
+        T.StructField("i", T.IntegerType()), T.StructField("l", T.LongType()),
+        T.StructField("str", T.StringType()), T.StructField("lcase", T.StringType("UTF8_LCASE")),
+        T.StructField("sub", Renamed()),
+    ])
+    df = spark.range(1).to(schema)
+    first = df.dtypes
+    assert first == [("b", "tinyint"), ("s", "smallint"), ("i", "int"), ("l", "bigint"),
+                     ("str", "string"), ("lcase", "string collate UTF8_LCASE"), ("sub", "renamed")]
+    assert df.dtypes == first and df.dtypes is not first
+    monkeypatch.setattr(T.StringType, "isUTF8BinaryCollation", lambda self: False)
+    assert df.dtypes[4] == ("str", "string collate UTF8_BINARY")
+    monkeypatch.setattr(T.LongType, "simpleString", lambda self: "patched")
+    assert df.dtypes[3] == ("l", "patched") and df.dtypes[6] == ("sub", "renamed")
+    assert service.calls == 0
 
 
 def test_schema_cache_returned_schema_and_lists_are_independent(mock_connect):
