@@ -1143,12 +1143,6 @@ fn training_summary_object(
     Ok(object)
 }
 
-/// The Python string of a param name, for the errors.
-#[allow(dead_code)]
-fn py_str<'py>(py: Python<'py>, text: &str) -> Bound<'py, PyString> {
-    PyString::new(py, text)
-}
-
 /// The summary dataset of the fit of a model, as its PySpark class's `_summary_dataset` gives it.
 #[derive(Clone, Copy)]
 #[allow(dead_code)] // The areas' models use each.
