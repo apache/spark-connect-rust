@@ -2708,7 +2708,7 @@ static TUPLE_METHODS: PyOnceLock<[Py<PyAny>; 4]> = PyOnceLock::new();
 /// storage: so that `len(value)` and `tuple(value)`, or `value[i]`, give the values as they are
 /// stored, which the native reads take without the calls. So do an exact tuple, a Row and a
 /// namedtuple.
-fn reads_as_stored(value: &Bound<'_, PyTuple>, by_index: bool) -> PyResult<bool> {
+pub(crate) fn reads_as_stored(value: &Bound<'_, PyTuple>, by_index: bool) -> PyResult<bool> {
     let py = value.py();
     if value.is_exact_instance_of::<PyTuple>() {
         return Ok(true);
