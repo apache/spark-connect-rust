@@ -20099,9 +20099,9 @@ def test_struct_fields_of_strs_that_utf8_cannot_encode_raise_their_encoding_erro
     # A StructField of a str of a lone surrogate, as its name or anywhere in its metadata, is made,
     # as PySpark's, whose `json()` escapes it and whose tree string writes it. The names and the
     # metadata of the plans of the drop-in's types are of UTF-8, so a plan of such metadata raises
-    # the UnicodeEncodeError of the str, where PySpark's sends the JSON that `json.dumps` escapes,
-    # and the simple string of such a name raises it, where PySpark's makes it (see
-    # dev/parity/known-differences.md). A plan of such a name raises it, as PySpark's.
+    # the UnicodeEncodeError of the str, where PySpark's sends the JSON that `json.dumps` escapes
+    # (see dev/parity/known-differences.md). The simple string of such a name is PySpark's, and a
+    # plan of such a name raises it, as PySpark's.
     message = "'utf-8' codec can't encode character '\\ud800' in position 1: surrogates not allowed"
     for make, json_text in (
         (lambda: _SF("a\ud800", _IT()), '{"metadata":{},"name":"a\\ud800","nullable":true,'),
@@ -20118,9 +20118,9 @@ def test_struct_fields_of_strs_that_utf8_cannot_encode_raise_their_encoding_erro
         with pytest.raises(UnicodeEncodeError) as error:
             pyspark.sql.functions.lit(None).cast(_StT([field]))._expr.to_plan(None)
         assert str(error.value) == message
-    with pytest.raises(UnicodeEncodeError) as error:
-        _SF("a\ud800", _IT()).simpleString()
-    assert str(error.value) == message
+    assert _SF("a\ud800", _IT()).simpleString() == "a\ud800:int"
+    assert _StT([_SF("a\ud800", _IT())]).simpleString() == "struct<a\ud800:int>"
+    assert _AT(_StT([_SF("a\ud800", _IT())])).simpleString() == "array<struct<a\ud800:int>>"
 
 
 def test_drop_metadata_and_create_row():
