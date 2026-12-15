@@ -12472,6 +12472,31 @@ def test_dataframe_values_that_protobuf_refuses_fail_when_the_plan_is_built_as_p
     assert condition.arguments[1].literal.string == "x"
 
 
+def test_many_names_of_to_df_and_with_columns_renamed_are_sent_as_given_as_pyspark(mock_connect):
+    # As PySpark's ToDF and WithColumnsRenamed plans, which set each name, in its order, in the
+    # string fields of the plan when it is built: any text, and bytes of UTF-8 in a rename; the
+    # first name that UTF-8 cannot encode fails the requests of the DataFrame, which are not sent.
+    from pyspark.sql.connect.proto import Relation
+
+    spark, service = mock_connect
+    df = spark.range(1)
+    names = [f"c{i}" for i in range(300)] + ["é", "名前", "\U0001f600", ""]
+    relation = Relation.FromString(df.toDF(*names)._relation_bytes())
+    assert list(relation.to_df.column_names) == names
+    renames = {f"c{i}": f"r{i}" for i in range(300)}
+    renames.update({"é": "名前", b"x": b"\xc3\xa9", "\U0001f600": ""})
+    relation = Relation.FromString(df.withColumnsRenamed(renames)._relation_bytes())
+    sent = [(r.col_name, r.new_col_name) for r in relation.with_columns_renamed.renames]
+    text = [(k.decode() if isinstance(k, bytes) else k, v.decode() if isinstance(v, bytes) else v)
+            for k, v in renames.items()]
+    assert sent == text
+    for plan in (df.toDF(*names, "a\ud800", "b\ud801"),
+                 df.withColumnsRenamed({**renames, "a\ud800": "z", "y": "b\ud801"})):
+        with pytest.raises(UnicodeEncodeError, match=r"character '\\ud800' in position 1"):
+            plan.collect()
+    assert service.execute_requests == []
+
+
 def test_dataframe_arguments_raise_the_errors_of_pyspark_in_its_order(mock_connect):
     # As PySpark's: `withColumn` checks the Column before its `WithColumns` plan asserts a str
     # name; `withMetadata` takes `self[columnName]` first, of the NOT_EXPECTED_TYPE of bytes; a
