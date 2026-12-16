@@ -1,4 +1,4 @@
-//! PyO3 wrappers for `spark_connect::ml` (mirrors `pyspark.ml.connect`).
+//! PyO3 wrappers for `spark_connect::ml`, mirroring standard `pyspark.ml` over Spark Connect.
 //!
 //! Each wrapper holds a core estimator, transformer or evaluator, whose params are those that
 //! Python set, as PySpark's `_paramMap`: a fit, transform or evaluate sends only them, and the
