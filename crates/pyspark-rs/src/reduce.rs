@@ -54,10 +54,23 @@ pub(crate) fn copyreg_module(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
     Ok(py.import("copyreg")?.into_any())
 }
 
+/// The attribute `name` of the module `copyreg` (see [`copyreg_module`]). An import puts its module
+/// in `sys.modules` before the module's code runs, so while another thread imports `copyreg`, the
+/// module there may lack the attribute yet. CPython's `PyImport_GetModule` waits for that import,
+/// of a check of the module's spec at each call; here an attribute that the module lacks is read of
+/// the module of `import copyreg`, which waits for it, so the read of a module that has it is as
+/// cheap as before.
+fn copyreg_attr<'py>(py: Python<'py>, name: &Bound<'py, PyString>) -> PyResult<Bound<'py, PyAny>> {
+    if let Some(value) = copyreg_module(py)?.getattr_opt(name)? {
+        return Ok(value);
+    }
+    py.import("copyreg")?.getattr(name)
+}
+
 /// `copyreg.__newobj__`, which the reduce of a plain object names, as `object.__reduce_ex__`
-/// reads it of the module at each call (see [`copyreg_module`]).
+/// reads it of the module at each call (see [`copyreg_attr`]).
 pub(crate) fn newobj(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    copyreg_module(py)?.getattr(pyo3::intern!(py, "__newobj__"))
+    copyreg_attr(py, pyo3::intern!(py, "__newobj__"))
 }
 
 /// The state of `object` that a pickle of a plain Python object keeps, which
@@ -98,7 +111,7 @@ pub(crate) fn slot_values<'py>(object: &Bound<'py, PyAny>) -> PyResult<Bound<'py
         false => py.None().into_bound(py),
     };
     let names = if names.is_none() {
-        copyreg_module(py)?.call_method1(pyo3::intern!(py, "_slotnames"), (class,))?
+        copyreg_attr(py, pyo3::intern!(py, "_slotnames"))?.call1((class,))?
     } else {
         names
     };

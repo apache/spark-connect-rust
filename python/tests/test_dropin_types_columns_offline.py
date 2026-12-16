@@ -17,6 +17,8 @@ import inspect
 import json
 import pickle
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -480,6 +482,88 @@ def test_schemas_reduce_as_pysparks_plain_objects_of_copyreg_at_each_call(monkey
     assert T.StructField("a", T.LongType()).__reduce_ex__(4)[0] is __newobj__
     wide = T.StructType([T.StructField(f"c{i}", T.LongType()) for i in range(64)])
     assert pickle.loads(pickle.dumps(wide)) == wide
+
+
+# The child of `test_reduces_wait_for_a_copyreg_that_another_thread_imports`: a thread imports
+# copyreg again, of a loader that waits once the module is in `sys.modules` and before its code
+# runs, and the main thread reduces a field meanwhile, so that it finds the module there without
+# its attributes.
+_COPYREG_IMPORT_SCRIPT = """
+import importlib
+import importlib.machinery
+import sys
+import threading
+import time
+
+from pyspark.sql import types as T
+
+
+class SlowLoader:
+    def __init__(self, loader, started):
+        self.loader, self.started = loader, started
+
+    def create_module(self, spec):
+        return None
+
+    def exec_module(self, module):
+        self.started.set()
+        time.sleep(0.5)
+        self.loader.exec_module(module)
+
+
+class SlowFinder:
+    def __init__(self, started):
+        self.started = started
+
+    def find_spec(self, name, path=None, target=None):
+        if name != "copyreg":
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(name)
+        spec.loader = SlowLoader(spec.loader, self.started)
+        return spec
+
+
+def reduce_while_copyreg_is_imported(obj):
+    started = threading.Event()
+    finder = SlowFinder(started)
+    sys.meta_path.insert(0, finder)
+    del sys.modules["copyreg"]
+    thread = threading.Thread(target=importlib.import_module, args=("copyreg",))
+    thread.start()
+    started.wait()
+    try:
+        assert not hasattr(sys.modules["copyreg"], "__newobj__")
+        reduced = obj.__reduce_ex__(2)
+    finally:
+        thread.join()
+        sys.meta_path.remove(finder)
+    assert reduced[0] is sys.modules["copyreg"].__newobj__, reduced
+
+
+class MyLong(T.LongType):
+    pass
+
+
+# The reduce of a Python subclass of a type reads the slot names of copyreg first, which it then
+# keeps in the class, and then `copyreg.__newobj__`; the reduce of a field reads only that.
+assert "__slotnames__" not in vars(MyLong)
+reduce_while_copyreg_is_imported(MyLong())
+assert "__slotnames__" in vars(MyLong)
+reduce_while_copyreg_is_imported(T.StructField("a", T.LongType()))
+print("ok")
+"""
+
+
+def test_reduces_wait_for_a_copyreg_that_another_thread_imports():
+    # A reduce reads copyreg of `sys.modules`, where an import puts the module before its code
+    # runs: of a module that another thread is still importing, it waits for that import, as
+    # CPython's `PyImport_GetModule` does, of no `AttributeError` of a partially initialized
+    # module, for the slot names of a class and for `__newobj__`. In a child interpreter, as the
+    # test imports copyreg again.
+    result = subprocess.run(
+        [sys.executable, "-c", _COPYREG_IMPORT_SCRIPT], capture_output=True, text=True, timeout=300
+    )
+    assert result.returncode == 0 and result.stdout.strip() == "ok", result.stderr
 
 
 # Of a parameter that is set: the type, the parameter and its value, official PySpark's repr and
