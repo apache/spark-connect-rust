@@ -3700,10 +3700,13 @@ order of each call site.
 
 A signal ends the wait of a call for the server as it ends PySpark's. The `KeyboardInterrupt` of a
 handler, as of Ctrl-C, interrupts the execution in flight on the server, as the `except
-KeyboardInterrupt` of PySpark's execution does, and a second signal ends the wait without waiting
-for the interrupt; the exception of another handler ends the wait at once and is raised, without an
-interrupt. A signal while the failure of a call is converted, as during the request of the details
-of an error of the server or the read of its stack-trace settings, ends the wait at once, of no
+KeyboardInterrupt` of PySpark's execution does, and is raised once the server answers the
+interrupt, without waiting for the server to end the execution, whose release is sent in the
+background. A second signal ends the wait without waiting for the interrupt; the exception of
+another handler ends the wait at once and is raised, without an interrupt. A wait that receives
+nothing from the server sees a signal within 25 ms, where PySpark's wait sees it at once. A signal
+while the failure of a call is converted, as during the request of the details of an error of the
+server or the read of its stack-trace settings, ends the wait at once, of no
 interrupt, and its exception has grpcio's error of the failure as its context, and the operation ID
 of the execution of the failure (`_operation_id`), as PySpark's `_handle_error` converts the failure
 in the `except Exception` clause of the call; a call that a handler of a log of the conversion makes
