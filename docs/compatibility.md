@@ -15,6 +15,25 @@ tells you which Spark it speaks. The `master` branch carries the next developmen
 (`4.4.0` now), and speaks the Spark release that it pins (4.3.0) until it moves to the next
 one.
 
+## Spark 3.5 servers (Rust client, in progress)
+
+The Rust client adapts to a Spark 3.5 Connect server; requests to 4.x servers are not changed.
+The client finds out which one it talks to when its first read of the plan-compression conf
+fails with an answer from the server (a 3.5 server has no such conf): it then asks for the Spark
+version and keeps it for the client. For a 3.x server every plan is rewritten before it is sent:
+
+| 4.x request | On a 3.5 server |
+|---|---|
+| `sql()` with arguments | arguments go in `args`/`pos_args`; one that is not a literal is an `UNSUPPORTED_BY_SERVER` error |
+| `SqlCommand` with an `input` relation | the statement is moved into the command's `sql`, `args` and `pos_args` |
+| `withColumnsRenamed` | sent as `rename_columns_map`; a chain (`a`→`b`, `b`→`c`) becomes nested relations to keep its order |
+| `createDataFrame` | the 4.x confs are read one by one with 4.x defaults for the ones that are missing; large data is one cached `CachedLocalRelation` blob |
+| `stop()` | `UNIMPLEMENTED` from `ReleaseSession` is success |
+| relations and commands that 3.5 lacks (as-of, lateral and nearest-by joins, zip, transpose, table-valued functions, Python data sources, checkpoints, MERGE INTO, SQL that refers to DataFrames, ML, pipelines, listener bus, resource profiles) | `UNSUPPORTED_BY_SERVER` error naming the feature |
+
+Not done yet: what 3.5 would silently ignore (`try_cast`, collations, `clusterBy`, schema
+evolution), UDFs, streaming listeners, the Python drop-in, and a CI job. Only 3.5.10 is targeted.
+
 ## Rust migration for the 4.3 line
 
 These are the changes for Rust users from v4.2.0 to v4.3.0.

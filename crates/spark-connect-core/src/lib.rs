@@ -15,6 +15,7 @@ pub mod error;
 #[doc(hidden)]
 pub mod fork;
 pub mod grpc_log;
+pub mod legacy;
 // The Python binding reads the endpoint of a channel builder of it.
 #[doc(hidden)]
 pub mod grpc_target;
