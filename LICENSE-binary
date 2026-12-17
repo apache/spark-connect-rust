@@ -278,7 +278,7 @@ pyo3-ffi 0.29.3 (MIT OR Apache-2.0)
 regex 1.12.4 (MIT OR Apache-2.0)
 regex-automata 0.4.14 (MIT OR Apache-2.0)
 regex-syntax 0.8.11 (MIT OR Apache-2.0)
-rustls 0.23.40 (Apache-2.0 OR ISC OR MIT)
+rustls 0.23.49 (Apache-2.0 OR ISC OR MIT)
 rustls-native-certs 0.8.4 (Apache-2.0 OR ISC OR MIT)
 rustls-pki-types 1.14.1 (MIT OR Apache-2.0)
 ryu 1.0.23 (Apache-2.0 OR BSL-1.0)
@@ -324,7 +324,7 @@ zstd-sys 2.1.3+zstd.1.5.7
 
 ISC
 ---
-rustls-webpki 0.103.13
+rustls-webpki 0.103.17
 untrusted 0.9.0
 
 MIT
@@ -1068,7 +1068,7 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ------------------------------------------------------------------------------------
-The license of rustls-webpki 0.103.13 (ISC), from LICENSE:
+The license of rustls-webpki 0.103.17 (ISC), from LICENSE:
 
 Except as otherwise noted, this project is licensed under the following
 (ISC-style) terms:
@@ -2089,7 +2089,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ------------------------------------------------------------------------------------
-The notice in the source of rustls-webpki 0.103.13 (ISC), in src/crl/mod.rs:
+The notice in the source of rustls-webpki 0.103.17 (ISC), in src/crl/mod.rs:
 
 // Copyright 2023 Daniel McCarney.
 //
@@ -2106,7 +2106,7 @@ The notice in the source of rustls-webpki 0.103.13 (ISC), in src/crl/mod.rs:
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ------------------------------------------------------------------------------------
-The notice in the source of rustls-webpki 0.103.13 (ISC), in src/subject_name/mod.rs:
+The notice in the source of rustls-webpki 0.103.17 (ISC), in src/subject_name/mod.rs:
 
 // Copyright 2022 Rafael Fernández López.
 //
