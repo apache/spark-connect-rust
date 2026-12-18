@@ -36,6 +36,8 @@ on:
       - "scripts/gen_binary_licenses.py"
       - "scripts/gen_native_binary_licenses.py"
       - "scripts/tests/test_gen*binary_licenses.py"
+      - "scripts/run_official_tests.py"
+      - "scripts/tests/test_run_official_tests.py"
       - ".cargo/**"
       - "crates/spark-connect-server/**"
       - "crates/spark-connect-proto/**"
@@ -53,12 +55,23 @@ on:
       - "scripts/gen_binary_licenses.py"
       - "scripts/gen_native_binary_licenses.py"
       - "scripts/tests/test_gen*binary_licenses.py"
+      - "scripts/run_official_tests.py"
+      - "scripts/tests/test_run_official_tests.py"
       - ".cargo/**"
       - "crates/spark-connect-server/**"
       - "crates/spark-connect-proto/**"
       - "crates/spark-connect-core/**"
       - "crates/spark-connect/**"
   workflow_dispatch:
+    inputs:
+      official_python_tests:
+        description: Run all upstream Python Connect tests against the Rust server (experimental)
+        type: boolean
+        default: false
+      python_test_only:
+        description: Optional comma-separated upstream test modules; empty runs every Connect suite
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -137,6 +150,9 @@ jobs:
           python3 -B -m unittest discover -s scripts/tests -p 'test_gen*binary_licenses.py'
           python3 -B scripts/gen_native_binary_licenses.py --check
 
+      - name: Test official Python suite runner
+        run: python3 -B -m unittest discover -s scripts/tests -p test_run_official_tests.py
+
       - name: Test acceptance runner guards
         run: python3 -B crates/spark-connect-server/jvm/test_acceptance_guards.py
 
@@ -180,7 +196,7 @@ jobs:
     name: Real JNI start/query/stop (pinned Spark)
     needs: native-server
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: ${{ inputs.official_python_tests && 360 || 120 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -272,12 +288,36 @@ jobs:
           crates/spark-connect-server/jvm/test-jni-smoke.sh \
             "$PWD/native-library/libspark_connect_jni.so" --cleanup-isolation
 
+      # Opt-in until the prototype implements the complete Connect protocol. Failures
+      # stay visible: no continue-on-error, client transport plugin or skip manifest.
+      - name: Install official Python Connect test dependencies
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.official_python_tests }}
+        run: |
+          python3 -m pip install pytest 'pandas>=2.2,<3.0' pyarrow numpy scipy \
+            grpcio grpcio-status googleapis-common-protos cloudpickle zstandard py4j \
+            pyyaml 'plotly<6.0.0' graphviz==0.20.3 matplotlib scikit-learn \
+            hypothesis parameterized
+
+      - name: Run upstream Python Connect suites against the Rust server
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.official_python_tests }}
+        env:
+          SPARK_HOME: ${{ github.workspace }}/spark-runtime
+          PYTHON_TEST_ONLY: ${{ inputs.python_test_only }}
+        run: |
+          crates/spark-connect-server/jvm/test-engine.sh \
+            --library "$PWD/native-library/libspark_connect_jni.so" \
+            --python "$(command -v python3)" \
+            --official-tests "$PWD/spark-runtime" --test-only "$PYTHON_TEST_ONLY"
+
       - name: Upload real JNI smoke logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: spark-connect-real-jni-smoke
-          path: crates/spark-connect-server/.build/jvm-native/jni-smoke-*
+          path: |
+            crates/spark-connect-server/.build/jvm-native/jni-smoke-*
+            crates/spark-connect-server/.build/jvm-native/engine-*
+            crates/spark-connect-server/.build/jvm-native/official-acceptance.json
           include-hidden-files: true
           if-no-files-found: warn
           retention-days: 7

@@ -31,8 +31,9 @@ The gate discovers test files on disk. It does not read a module list.
 - **Drop-in mode**: every `test_*.py` under the Connect suites of `pyspark/sql`,
   `pyspark/ml`, `pyspark/errors` and `pyspark/logger`, minus the same three basenames.
 
-The pandas and pipelines suites are not run by this runner. `pandas-parity.yml` and
-`pipelines-parity.yml` run their own pytest commands.
+Transport and drop-in modes do not run the pandas and pipelines suites.
+`pandas-parity.yml` and `pipelines-parity.yml` run their own pytest commands.
+The separate `--server` mode described below includes these suites.
 
 `tests/official/connect_test_modules.txt` is a reference list of 371 module names in four
 groups: pyspark-connect (96), pyspark-ml-connect (24), pyspark-pandas-connect (131) and
@@ -309,3 +310,17 @@ See `acceptance.md` for the full acceptance criteria framework.
 - Apache Spark: https://github.com/apache/spark
 - Apache Spark's `.github/workflows/build_python_connect.yml`, which this workflow mirrors
 - Module source named in the manifest header: `dev/sparktestsupport/modules.py` in apache/spark
+
+## Testing the experimental Rust server
+
+`--server` uses the official client without the Rust transport plugin or drop-in
+extension. It discovers all upstream Connect test packages (including pandas, ML,
+pipelines and resource tests), applies no client known-failure manifest, and never
+retries failed files. `--report /path/results.json` retains per-file results and
+aggregate counts. This is a server compatibility run, separate from the client gates
+above; full success is not expected for the prototype's limited protocol surface.
+
+See the [server suite instructions](../../crates/spark-connect-server/README.md#reuse-the-upstream-python-connect-suites)
+for managed startup/shutdown and the opt-in native CI invocation. Select a Spark
+source/client version that matches the chosen engine assembly; the native CI run
+uses its pinned runtime source, not the client workflows' Spark 4.3.0 distribution.
