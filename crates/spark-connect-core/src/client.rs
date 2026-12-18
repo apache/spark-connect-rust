@@ -1455,6 +1455,11 @@ pub struct SparkConnectClient {
     /// None until the lookup of the plan compression fails and the version is asked. Shared by the
     /// clones of the client.
     legacy_server: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
+    /// Set when the lookup of the plan compression failed with an answer of the server, which a
+    /// 3.5 server gives: the version is asked once a plan holds what a 3.5 server reads
+    /// differently (see [`crate::legacy::needs_downgrade`]), so that other plans send what they
+    /// always did.
+    legacy_suspect: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// Whether [`SparkConnectClient::close`] closed the channel of a client, which its clones share,
@@ -1988,6 +1993,7 @@ impl SparkConnectClient {
             plan_compression: Default::default(),
             plan_compression_settings: Default::default(),
             legacy_server: Default::default(),
+            legacy_suspect: Default::default(),
         })
     }
 
@@ -2350,6 +2356,7 @@ impl SparkConnectClient {
             plan_compression: Default::default(),
             plan_compression_settings: Default::default(),
             legacy_server: Default::default(),
+            legacy_suspect: Default::default(),
         }
     }
 
@@ -3199,9 +3206,8 @@ impl SparkConnectClient {
                     }
                     return Ok(PlanCompression::Disabled);
                 }
-                // A 3.5 server has no such conf and fails the read. Ask its version before the
-                // failure is taken for the answer of a server that has no plan compression.
-                // Not of a server that did not answer: the probe would be one more failed call.
+                // A 3.5 server has no such conf and fails the read. Its version is asked when a
+                // plan needs it, not now: a server that did not answer is not asked at all.
                 let answered = error.grpc_code().is_some_and(|code| {
                     ![
                         tonic::Code::Unavailable as i32,
@@ -3211,7 +3217,8 @@ impl SparkConnectClient {
                     .contains(&code)
                 });
                 if answered {
-                    self.detect_legacy_server().await;
+                    self.legacy_suspect
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
                 }
                 return self.plan_compression_after_error(error, None).await;
             }
@@ -3403,6 +3410,19 @@ impl SparkConnectClient {
     /// `_try_compress_and_set_plan` logs of it, whose error fails the call there.
     async fn compress_plan(&self, plan: &mut Plan) -> Result<()> {
         let compression = self.plan_compression().await?;
+        let unknown = self
+            .legacy_server
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_none();
+        if unknown
+            && self
+                .legacy_suspect
+                .load(std::sync::atomic::Ordering::SeqCst)
+            && crate::legacy::needs_downgrade(plan)
+        {
+            self.detect_legacy_server().await;
+        }
         if self.server_is_legacy() {
             return crate::legacy::downgrade_plan(plan);
         }

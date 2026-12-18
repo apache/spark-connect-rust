@@ -32,11 +32,26 @@ pub fn is_legacy_version(version: &str) -> bool {
     version.trim().starts_with("3.")
 }
 
+/// Whether [`downgrade_plan`] changes or refuses `plan`: only such a plan reads differently on a
+/// 3.5 server, so only for it is the version of the server worth asking.
+///
+/// What 3.5 lacks does not count: a plan of it is sent as it is until the version is known, and the
+/// server refuses it itself, so that a client of a server that fails the lookup of the plan
+/// compression for another reason does not ask for the version for it.
+pub fn needs_downgrade(plan: &Plan) -> bool {
+    let mut copy = plan.clone();
+    downgrade_with(&mut copy, false).map_or(true, |()| copy != *plan)
+}
+
 /// Rewrite `plan` for a 3.5 server.
 pub fn downgrade_plan(plan: &mut Plan) -> Result<()> {
+    downgrade_with(plan, true)
+}
+
+fn downgrade_with(plan: &mut Plan, refuse_missing: bool) -> Result<()> {
     match plan.op_type.as_mut() {
-        Some(OpType::Root(relation)) => downgrade_relation(relation),
-        Some(OpType::Command(command)) => downgrade_command(command),
+        Some(OpType::Root(relation)) => downgrade_relation(relation, refuse_missing),
+        Some(OpType::Command(command)) => downgrade_command(command, refuse_missing),
         _ => Ok(()),
     }
 }
@@ -89,9 +104,13 @@ fn missing_relation(relation: &RelType) -> Option<&'static str> {
     })
 }
 
-fn downgrade_command(command: &mut Command) -> Result<()> {
+fn downgrade_command(command: &mut Command, refuse_missing: bool) -> Result<()> {
     if let Some(feature) = command.command_type.as_ref().and_then(missing_command) {
-        return Err(unsupported_by_server(feature));
+        return if refuse_missing {
+            Err(unsupported_by_server(feature))
+        } else {
+            Ok(())
+        };
     }
     match command.command_type.as_mut() {
         Some(CommandType::SqlCommand(sql)) => {
@@ -128,33 +147,45 @@ fn downgrade_command(command: &mut Command) -> Result<()> {
             }
             Ok(())
         }
-        Some(CommandType::WriteOperation(write)) => downgrade_optional(write.input.as_mut()),
-        Some(CommandType::WriteOperationV2(write)) => downgrade_optional(write.input.as_mut()),
-        Some(CommandType::CreateDataframeView(view)) => downgrade_optional(view.input.as_mut()),
+        Some(CommandType::WriteOperation(write)) => {
+            downgrade_optional(write.input.as_mut(), refuse_missing)
+        }
+        Some(CommandType::WriteOperationV2(write)) => {
+            downgrade_optional(write.input.as_mut(), refuse_missing)
+        }
+        Some(CommandType::CreateDataframeView(view)) => {
+            downgrade_optional(view.input.as_mut(), refuse_missing)
+        }
         Some(CommandType::WriteStreamOperationStart(write)) => {
-            downgrade_optional(write.input.as_mut())
+            downgrade_optional(write.input.as_mut(), refuse_missing)
         }
         Some(CommandType::CheckpointCommand(checkpoint)) => {
-            downgrade_optional(checkpoint.relation.as_mut())
+            downgrade_optional(checkpoint.relation.as_mut(), refuse_missing)
         }
         Some(CommandType::MergeIntoTableCommand(merge)) => {
-            downgrade_optional(merge.source_table_plan.as_mut())
+            downgrade_optional(merge.source_table_plan.as_mut(), refuse_missing)
         }
         _ => Ok(()),
     }
 }
 
-fn downgrade_optional(relation: Option<&mut Relation>) -> Result<()> {
-    relation.map_or(Ok(()), downgrade_relation)
+fn downgrade_optional(relation: Option<&mut Relation>, refuse_missing: bool) -> Result<()> {
+    relation.map_or(Ok(()), |relation| {
+        downgrade_relation(relation, refuse_missing)
+    })
 }
 
 /// Rewrite `relation` and the relations under it.
-pub fn downgrade_relation(relation: &mut Relation) -> Result<()> {
+pub fn downgrade_relation(relation: &mut Relation, refuse_missing: bool) -> Result<()> {
     if let Some(feature) = relation.rel_type.as_ref().and_then(missing_relation) {
-        return Err(unsupported_by_server(feature));
+        return if refuse_missing {
+            Err(unsupported_by_server(feature))
+        } else {
+            Ok(())
+        };
     }
     for input in inputs_mut(relation) {
-        downgrade_relation(input)?;
+        downgrade_relation(input, refuse_missing)?;
     }
     match relation.rel_type.as_mut() {
         Some(RelType::Sql(sql)) => {
@@ -324,12 +355,34 @@ mod tests {
     #[test]
     fn what_3_5_lacks_is_refused_by_name() {
         let mut relation = rel(RelType::Zip(Default::default()));
-        let error = downgrade_relation(&mut relation).unwrap_err().to_string();
+        let error = downgrade_relation(&mut relation, true)
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("UNSUPPORTED_BY_SERVER") && error.contains("zip"));
         let mut command = Command {
             command_type: Some(CommandType::CheckpointCommand(Default::default())),
         };
-        assert!(downgrade_command(&mut command).is_err());
+        assert!(downgrade_command(&mut command, true).is_err());
+    }
+
+    #[test]
+    fn only_a_plan_that_reads_differently_needs_the_downgrade() {
+        let plain = Plan {
+            op_type: Some(OpType::Root(rel(RelType::Range(Default::default())))),
+        };
+        assert!(!needs_downgrade(&plain));
+        let zip = Plan {
+            op_type: Some(OpType::Root(rel(RelType::Zip(Default::default())))),
+        };
+        assert!(!needs_downgrade(&zip));
+        let sql = Plan {
+            op_type: Some(OpType::Root(rel(RelType::Sql(Sql {
+                query: "select ?".into(),
+                pos_arguments: vec![int(1)],
+                ..Default::default()
+            })))),
+        };
+        assert!(needs_downgrade(&sql));
     }
 
     #[test]
@@ -347,7 +400,7 @@ mod tests {
         };
         sql.named_arguments.insert("a".into(), int(2));
         let mut relation = rel(RelType::Sql(sql));
-        downgrade_relation(&mut relation).unwrap();
+        downgrade_relation(&mut relation, true).unwrap();
         let Some(RelType::Sql(sql)) = relation.rel_type else {
             panic!()
         };
@@ -367,7 +420,7 @@ mod tests {
             pos_arguments: vec![column],
             ..Default::default()
         }));
-        let error = downgrade_relation(&mut relation).unwrap_err();
+        let error = downgrade_relation(&mut relation, true).unwrap_err();
         assert!(error.to_string().contains("UNSUPPORTED_BY_SERVER"));
     }
 
@@ -384,7 +437,7 @@ mod tests {
                 ..Default::default()
             })),
         };
-        downgrade_command(&mut command).unwrap();
+        downgrade_command(&mut command, true).unwrap();
         let Some(CommandType::SqlCommand(sql)) = command.command_type else {
             panic!()
         };
@@ -401,7 +454,7 @@ mod tests {
             renames: vec![rename("a", "b"), rename("c", "d"), rename("b", "e")],
             ..Default::default()
         })));
-        downgrade_relation(&mut relation).unwrap();
+        downgrade_relation(&mut relation, true).unwrap();
         let Some(RelType::WithColumnsRenamed(outer)) = relation.rel_type else {
             panic!()
         };
