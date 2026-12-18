@@ -90,6 +90,13 @@ Ubuntu 24.04 supplies a protobuf compiler with
 proto3 optional support. Tests use injected engine fixtures and require no execution backend;
 they cover frontend protocol behavior rather than Spark execution compatibility.
 
+The native workflow also accepts manual dispatch with `official_python_tests=true`.
+It reuses the pinned Spark source/assembly to run all upstream Python Connect suites
+against the Rust listener with the official Python client. The run applies no client
+failure manifest, retains upstream skips and fails on compatibility gaps; it is opt-in
+while the server implements only a protocol subset. See the
+[server suite instructions](../../crates/spark-connect-server/README.md#reuse-the-upstream-python-connect-suites).
+
 ## Python Connect Parity (`build_python_connect.yml`)
 
 **Status**: Gating. The parity and drop-in jobs pass only when every test that runs passes, except

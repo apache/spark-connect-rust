@@ -18,6 +18,8 @@
 """Check acceptance's shutdown and listener ownership evidence; no Spark needed."""
 
 from pathlib import Path
+import contextlib
+import io
 import json
 import os
 import signal
@@ -26,6 +28,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+import run_acceptance
 
 from run_acceptance import (
     SHUTDOWN_COMPLETE, listener_owner_pids, shutdown_error, engine_validation_commands, record_jni_check,
@@ -323,6 +327,77 @@ class AcceptanceAssemblyTest(unittest.TestCase):
     def test_environment_assembly_on_system_bash(self):
         self.launch(None, True)
 
+
+
+class OfficialSuiteLifecycleTest(unittest.TestCase):
+    def test_suite_failure_still_stops_the_owned_server_and_writes_evidence(self):
+        for suite_exit_code in (0, 1):
+            with self.subTest(suite_exit_code=suite_exit_code), tempfile.TemporaryDirectory() as td:
+                root = Path(td) / "repo/crates/spark-connect-server"
+                production = root / ".build/jvm/spark-connect-native-bridge.jar"
+                production.parent.mkdir(parents=True)
+                production.touch()
+                library = Path(td) / "libnative.so"
+                library.touch()
+                spark = Path(td) / "spark"
+                (spark / "bin").mkdir(parents=True)
+                (spark / "bin/spark-submit").touch()
+                (spark / "python/pyspark").mkdir(parents=True)
+                output = Path(td) / "result.json"
+                server_state = {"stopped": False}
+
+                class Server:
+                    pid = 4242
+                    returncode = None
+
+                    def poll(self):
+                        return self.returncode
+
+                    def send_signal(self, signum):
+                        self.returncode = -signum
+                        server_state["stopped"] = True
+                        server_state["log"].write(SHUTDOWN_COMPLETE + "\n")
+                        server_state["log"].flush()
+
+                    def wait(self, timeout=None):
+                        return self.returncode
+
+                def start(command, **kwargs):
+                    log = server_state["log"] = kwargs["stdout"]
+                    log.write("Embedded Spark Connect listening on 127.0.0.1:12345\n"
+                              "Embedded Spark Connect JVM PID 4242; Java Connect listener absent\n")
+                    log.flush()
+                    self.assertIn("spark.sql.classic.shuffleDependency.fileCleanup.enabled=false",
+                                  command)
+                    self.assertIn("spark.sql.session.timeZone=UTC", command)
+                    return Server()
+
+                argv = ["acceptance", "--library", str(library), "--spark-home", str(spark),
+                        "--official-tests", str(spark), "--output", str(output)]
+                with (
+                    patch.object(run_acceptance, "__file__", str(root / "jvm/run_acceptance.py")),
+                    patch.object(sys, "argv", argv),
+                    patch.object(run_acceptance.subprocess, "Popen", side_effect=start),
+                    patch.object(run_acceptance.subprocess, "run", return_value=
+                                 subprocess.CompletedProcess([], suite_exit_code, "suite result", "")) as run,
+                    patch.object(run_acceptance, "listener_owner_pids", return_value=[4242]),
+                    patch.object(run_acceptance.socket, "create_connection",
+                                 side_effect=ConnectionRefusedError),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(run_acceptance.main(), suite_exit_code)
+                self.assertTrue(server_state["stopped"])
+                run.assert_called_once()
+                command = run.call_args.args[0]
+                self.assertIn("--server", command)
+                self.assertIn("sc://127.0.0.1:12345", command)
+                self.assertNotIn("engine_acceptance.py", command)
+                report = json.loads(output.read_text())
+                self.assertEqual(report["passed"], suite_exit_code == 0)
+                self.assertTrue(report["shutdown_complete"])
+                self.assertTrue(report["listener_closed"])
+                self.assertEqual(report["results"][0]["exit_code"], suite_exit_code)
+                self.assertIn("official_tests_report", report)
 
 if __name__ == "__main__":
     unittest.main()

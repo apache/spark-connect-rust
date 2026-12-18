@@ -125,7 +125,17 @@ def main():
     parser.add_argument("--python", default=sys.executable, help="official PySpark client/worker Python")
     parser.add_argument("--rust-example", type=Path, help="optional prebuilt official Rust client example")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--official-tests", type=Path,
+                        help="run all upstream Python Connect tests from this Spark source tree")
+    parser.add_argument("--test-only", default="",
+                        help="comma-separated official modules/paths (default: every Connect suite)")
+    parser.add_argument("--test-timeout", type=int, default=360,
+                        help="timeout per official test file in seconds")
     args = parser.parse_args()
+    if args.test_only and not args.official_tests:
+        parser.error("--test-only requires --official-tests")
+    if args.official_tests and not (args.official_tests / "python" / "pyspark").is_dir():
+        parser.error("--official-tests must point to a Spark source tree with python/pyspark")
     if args.spark_home is None:
         parser.error("set SPARK_HOME or pass --spark-home")
     if sys.flags.optimize:
@@ -138,13 +148,14 @@ def main():
     reports.mkdir(parents=True, exist_ok=True)
     # Keep every run's logs/client report separate so stale evidence cannot pass a rerun.
     build = Path(tempfile.mkdtemp(prefix="engine-", dir=reports))
-    output = args.output or reports / "engine-acceptance.json"
+    output = args.output or reports / ("official-acceptance.json" if args.official_tests
+                                     else "engine-acceptance.json")
     spark_submit = spark_home / "bin" / "spark-submit"
     if not spark_submit.is_file():
         parser.error("Spark launcher does not exist: " + str(spark_submit))
     production_jar = root / ".build" / "jvm" / "spark-connect-native-bridge.jar"
     tests_jar = root / ".build" / "jvm" / "bridge-test.jar"
-    for artifact in (production_jar, tests_jar):
+    for artifact in ((production_jar,) if args.official_tests else (production_jar, tests_jar)):
         if not artifact.is_file():
             parser.error("missing Java artifact; first run jvm/build.sh --tests: " + str(artifact))
     env = os.environ.copy()
@@ -158,6 +169,11 @@ def main():
               "--conf", "spark.driver.bindAddress=127.0.0.1", "--conf", "spark.sql.shuffle.partitions=2",
               "--conf", "spark.pyspark.python=" + args.python,
               "--conf", "spark.sql.warehouse.dir=" + str(build / "warehouse")]
+    if args.official_tests:
+        common[common.index("--driver-memory") + 1] = "3g"
+        common += ["--conf", "spark.sql.session.timeZone=UTC",
+                   "--conf", "spark.driver.extraJavaOptions=-Xcheck:jni -Duser.timezone=UTC",
+                   "--conf", "spark.sql.classic.shuffleDependency.fileCleanup.enabled=false"]
     marker = SHUTDOWN_COMPLETE
     report = {"backend": "spark-jvm", "library": str(library), "spark_home": str(spark_home),
               "native_jar": str(native_jar) if native_jar else None,
@@ -192,35 +208,36 @@ def main():
         return completed
 
     try:
-        for name, class_name, success in (
-            ("engine-smoke", "EngineSmokeTest", "ENGINE_SMOKE_OK"),
-            ("ipc-smoke", "IpcBatchSmokeTest", "IPC_BATCH_SMOKE_OK"),
-            ("engine-scheduling", "NativeEngineSchedulingTest", "NATIVE_ENGINE_SCHEDULING_OK"),
-        ):
-            completed = run(name, common + ["--class",
-                "org.apache.spark.sql.connect.nativebridge.engine." + class_name,
-                str(tests_jar)])
-            if success not in completed.stdout:
-                raise RuntimeError(name + " success marker missing")
-        for name, command, success in engine_validation_commands(common, tests_jar):
-            completed = run(name, command)
-            if success not in completed.stdout:
-                raise RuntimeError(name + " success marker missing")
-        engine_lifecycle = run("engine-lifecycle", common + ["--class",
-            "org.apache.spark.sql.connect.nativebridge.engine.NativeEngineLifecycleTest",
-            str(tests_jar), str(library)])
-        if "NATIVE_ENGINE_LIFECYCLE_OK" not in engine_lifecycle.stdout:
-            raise RuntimeError("native engine lifecycle success marker missing")
-        cleanup_failure = run("cleanup-failure", common + ["--class",
-            "org.apache.spark.sql.connect.nativebridge.engine.CleanupFailureTest",
-            str(tests_jar), str(library)])
-        if "CLEANUP_FAILURE_OK" not in cleanup_failure.stdout:
-            raise RuntimeError("cleanup failure retention success marker missing")
-        cleanup_isolation = run("cleanup-isolation", common + ["--class",
-            "org.apache.spark.sql.connect.nativebridge.engine.NativeCleanupIsolationTest",
-            str(tests_jar), str(library)], timeout=240)
-        if "NATIVE_CLEANUP_ISOLATION_OK" not in cleanup_isolation.stdout:
-            raise RuntimeError("native cleanup isolation success marker missing")
+        if not args.official_tests:
+            for name, class_name, success in (
+                ("engine-smoke", "EngineSmokeTest", "ENGINE_SMOKE_OK"),
+                ("ipc-smoke", "IpcBatchSmokeTest", "IPC_BATCH_SMOKE_OK"),
+                ("engine-scheduling", "NativeEngineSchedulingTest", "NATIVE_ENGINE_SCHEDULING_OK"),
+            ):
+                completed = run(name, common + ["--class",
+                    "org.apache.spark.sql.connect.nativebridge.engine." + class_name,
+                    str(tests_jar)])
+                if success not in completed.stdout:
+                    raise RuntimeError(name + " success marker missing")
+            for name, command, success in engine_validation_commands(common, tests_jar):
+                completed = run(name, command)
+                if success not in completed.stdout:
+                    raise RuntimeError(name + " success marker missing")
+            engine_lifecycle = run("engine-lifecycle", common + ["--class",
+                "org.apache.spark.sql.connect.nativebridge.engine.NativeEngineLifecycleTest",
+                str(tests_jar), str(library)])
+            if "NATIVE_ENGINE_LIFECYCLE_OK" not in engine_lifecycle.stdout:
+                raise RuntimeError("native engine lifecycle success marker missing")
+            cleanup_failure = run("cleanup-failure", common + ["--class",
+                "org.apache.spark.sql.connect.nativebridge.engine.CleanupFailureTest",
+                str(tests_jar), str(library)])
+            if "CLEANUP_FAILURE_OK" not in cleanup_failure.stdout:
+                raise RuntimeError("cleanup failure retention success marker missing")
+            cleanup_isolation = run("cleanup-isolation", common + ["--class",
+                "org.apache.spark.sql.connect.nativebridge.engine.NativeCleanupIsolationTest",
+                str(tests_jar), str(library)], timeout=240)
+            if "NATIVE_CLEANUP_ISOLATION_OK" not in cleanup_isolation.stdout:
+                raise RuntimeError("native cleanup isolation success marker missing")
         # A private JVM temp root lets the check prove extracted library cleanup at exit.
         native_temp = build / "native-temp"
         native_temp.mkdir()
@@ -264,16 +281,28 @@ def main():
             report["extracted_native_library"] = str(extracted[0])
         env["SPARK_REMOTE"] = "sc://" + address
         report["remote"] = env["SPARK_REMOTE"]
-        client_report = build / "engine-client.json"
-        run("engine-client", [args.python, "-B", "jvm/engine_acceptance.py", "--remote",
-                               env["SPARK_REMOTE"], "--output", str(client_report)], timeout=600)
-        evidence = json.loads(client_report.read_text())
-        if (evidence.get("passed") is not True or not evidence.get("checks")
-                or any(item.get("passed") is not True for item in evidence["checks"])):
-            raise RuntimeError("direct engine client report did not pass")
-        report["engine_client_report"] = str(client_report)
-        if args.rust_example:
-            run("official-rust", [str(args.rust_example.resolve(strict=True))])
+        if args.official_tests:
+            suite_report = build / "official-tests.json"
+            report["official_tests_report"] = str(suite_report)
+            env["RUST_PARITY_LOG_DIR"] = str(build / "official-test-logs")
+            command = [args.python, "-B", str(root.parents[1] / "scripts/run_official_tests.py"),
+                       "--server", "--spark", str(args.official_tests.resolve()),
+                       "--remote", env["SPARK_REMOTE"], "--report", str(suite_report),
+                       "--timeout", str(args.test_timeout)]
+            if args.test_only:
+                command += ["--only", args.test_only]
+            run("official-tests", command, timeout=None)
+        else:
+            client_report = build / "engine-client.json"
+            run("engine-client", [args.python, "-B", "jvm/engine_acceptance.py", "--remote",
+                                   env["SPARK_REMOTE"], "--output", str(client_report)], timeout=600)
+            evidence = json.loads(client_report.read_text())
+            if (evidence.get("passed") is not True or not evidence.get("checks")
+                    or any(item.get("passed") is not True for item in evidence["checks"])):
+                raise RuntimeError("direct engine client report did not pass")
+            report["engine_client_report"] = str(client_report)
+            if args.rust_example:
+                run("official-rust", [str(args.rust_example.resolve(strict=True))])
     except Exception as error:
         report["error"] = repr(error)
     except KeyboardInterrupt:

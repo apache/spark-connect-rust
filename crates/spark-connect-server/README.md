@@ -678,6 +678,61 @@ backpressure, operation ownership, cancellation and session lifetime. Fixture
 relations select predefined outputs; they do not implement Spark operators or
 establish query semantics or Spark server compatibility.
 
+### Reuse the upstream Python Connect suites
+
+The shared `scripts/run_official_tests.py --server` mode runs the unmodified official
+PySpark client against a selected server. It discovers every `test_*.py` beneath
+`pyspark/**/tests/connect/`, including SQL/Arrow/streaming, ML, pandas and its slow
+suite, errors and logger. It also includes `pyspark/pipelines/tests/`,
+standalone `test_connect_*.py` files (including resource tests), and the
+artifact/local-cluster files. New Connect test packages are discovered automatically; no copied test list
+or Rust client extension is needed.
+
+Build the JNI library and select a compatible Spark assembly as described above.
+Use its matching Spark source tree for the client and tests:
+
+```bash
+crates/spark-connect-server/jvm/test-engine.sh \
+  --library "$NATIVE_LIBRARY" --python /path/to/pyspark-python \
+  --official-tests /path/to/matching-spark-source
+```
+
+This mode reuses the acceptance runner's startup, JVM listener ownership and
+shutdown checks, but runs upstream tests instead of the custom Java/client
+acceptance scenarios. It disables Spark's unsupported shuffle-file cleanup setting
+and aligns client/server timezones to UTC. It does not apply the separate local
+Arrow input repair. For a shorter development run, add
+`--test-only pyspark.sql.tests.connect.test_parity_collection`; `--test-timeout`
+sets the per-file cap in seconds. The default runs every discovered file serially.
+Install the dependencies used by the existing Python parity workflows, plus the
+optional dependencies required by the selected upstream tests. Missing dependencies,
+collection errors, timeouts and server failures remain failures. Upstream skips are
+counted; unavailable optional dependencies may still cause upstream to skip tests.
+Local-cluster tests need a suitable multi-executor environment for full coverage.
+
+The report `crates/spark-connect-server/.build/jvm-native/official-acceptance.json`
+links to the server log, per-file pytest logs and `official-tests.json`, which records
+each file's counts, failed node IDs and exit code, as well as aggregate counts. No
+client known-failure manifest is applied and failures are not retried. A nonzero
+pytest exit, including empty collection, fails the run; unsupported server features
+are exposed as compatibility gaps rather than being deselected.
+
+For an already running server, invoke the same runner directly:
+
+```bash
+RUST_PARITY_LOG_DIR=/tmp/server-connect-logs \
+python3 scripts/run_official_tests.py --server --spark /path/to/matching-spark-source \
+  --remote sc://127.0.0.1:15002 --report /tmp/server-connect-results.json
+```
+
+In **Native JVM server CI**, manual dispatch with `official_python_tests=true` runs
+this suite after the JNI smoke, using the same unmodified pinned Spark source and
+assembly. `python_test_only` optionally selects modules for investigation. The
+step fails on incompatibilities and uploads its logs/reports even on failure. It
+is opt-in because this prototype does not implement the complete Connect protocol;
+adding this harness does not establish full Python Connect parity. The existing
+client parity workflows continue to test clients against Apache's JVM server.
+
 ### JNI and live Spark checks
 
 The deterministic Rust frontend/engine and C bridge tests do not need a

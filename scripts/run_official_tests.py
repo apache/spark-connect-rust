@@ -23,6 +23,10 @@ with our own ``pyspark`` classes (DataFrame, Column, functions, readers, ...). T
 manifest is scripts/dropin_known_failures.txt. Discovery covers the Connect suites of sql,
 ml, errors and logger, minus the local-cluster-only files.
 
+Server mode (``--server``) uses the unmodified official Python client against the
+selected endpoint. It discovers every package's Connect tests, including pandas, ML,
+pipelines and resource tests, without a client extension or a known-failure manifest.
+
 Usage:
     RUST_PYSPARK_SO=/repo/python/pyspark/_pyspark.so \
     SPARK_CONNECT_TESTING_REMOTE=sc://localhost:15002 \
@@ -38,6 +42,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import functools
+import json
 import os
 import re
 import shutil
@@ -130,6 +135,20 @@ def discover(spark_py: Path):
     out = []
     for p in sorted(spark_py.rglob("test_*.py")):
         if "/sql/tests/connect/" in str(p).replace(os.sep, "/"):
+            out.append(p)
+    return out
+
+
+def discover_server(spark_py: Path):
+    """All upstream Connect suites, including standalone Connect and pipeline tests."""
+    out = []
+    for p in sorted((spark_py / "pyspark").rglob("test_*.py")):
+        rel = p.relative_to(spark_py).as_posix()
+        if (
+            "/tests/connect/" in rel
+            or rel.startswith("pyspark/pipelines/tests/")
+            or ("/tests/" in rel and p.name.startswith("test_connect_"))
+        ):
             out.append(p)
     return out
 
@@ -253,6 +272,7 @@ def run_ours(
     timeout: int,
     select_only=False,
     dropin=False,
+    server=False,
 ):
     env = dict(os.environ)
     # A fixed hash seed, as the default seed of a pyspark.ml estimator is
@@ -263,7 +283,25 @@ def run_ours(
     env["PYTHONHASHSEED"] = "0"
     env["SPARK_CONNECT_TESTING_REMOTE"] = remote
     env["SPARK_TESTING"] = "1"
-    if dropin:
+    if server:
+        # Exercise the server with upstream PySpark, without either Rust client plugin.
+        # Do not inherit selection/plugins/options from an enclosing client parity run.
+        for key in (
+            "RUST_PYSPARK_SO",
+            "RUST_PARITY_DESELECT",
+            "RUST_PARITY_SELECT_ONLY",
+            "PYTEST_ADDOPTS",
+            "PYTEST_PLUGINS",
+            "SPARK_REMOTE",
+            "SPARK_CONNECT_MODE",
+        ):
+            env.pop(key, None)
+        env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+        env["SPARK_SKIP_CONNECT_COMPAT_TESTS"] = "1"
+        env["PYTHONPATH"] = str(spark_py)
+        env["TZ"] = "UTC"
+        plugin = None
+    elif dropin:
         # The drop-in itself: no transport. scripts/ is on the path only for the deselect
         # plugin; spark_py (the overlay) comes first, so our pyspark is the one imported.
         # The variable is removed, not set: the drop-in's is_remote_only() is True without
@@ -291,7 +329,10 @@ def run_ours(
     # run-tests does) with the file passed relative to it.
     rel_file = test_file.relative_to(spark_py).as_posix()
     # select_only: run ONLY the listed tests (the drift check); otherwise deselect them.
-    env["RUST_PARITY_SELECT_ONLY" if select_only else "RUST_PARITY_DESELECT"] = "\n".join(deselect)
+    if not server:
+        env["RUST_PARITY_SELECT_ONLY" if select_only else "RUST_PARITY_DESELECT"] = "\n".join(
+            deselect
+        )
     args = [
         sys.executable,
         "-m",
@@ -301,9 +342,9 @@ def run_ours(
         "--tb=short",
         "-p",
         "no:cacheprovider",
-        "-p",
-        plugin,
     ]
+    if plugin:
+        args.extend(["-p", plugin])
     args.append(rel_file)
     try:
         r = subprocess.run(
@@ -328,7 +369,7 @@ def run_ours(
     # gate) a vacuous "ok" while testing nothing. pytest exit codes: 0=all passed,
     # 1=tests failed, 2=interrupted, 3=internal error, 4=usage error, 5=no tests
     # collected. 5 is fine here (a fully-deselected file legitimately collects nothing).
-    counts["rc"] = 0 if r.returncode == 5 else r.returncode
+    counts["rc"] = 0 if r.returncode == 5 and not server else r.returncode
     failed_ids = [
         m.group(1) for m in map(_FAIL_RE.match, (ln.strip() for ln in text.splitlines())) if m
     ]
@@ -341,7 +382,15 @@ def main():
     ap.add_argument(
         "--remote", default=os.environ.get("SPARK_CONNECT_TESTING_REMOTE", "sc://localhost:15002")
     )
-    ap.add_argument(
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--server",
+        action="store_true",
+        help="Test the server with official PySpark: all Connect suites, no Rust client "
+        "extension, transport plugin, known-failure manifest or retries.",
+    )
+    ap.add_argument("--report", type=Path, help="Write per-file results and totals as JSON")
+    mode.add_argument(
         "--dropin",
         action="store_true",
         help="Run the official Connect suites (sql, ml, errors, logger) against OUR drop-in "
@@ -388,10 +437,12 @@ def main():
     )
     args = ap.parse_args()
 
-    if not os.environ.get("RUST_PYSPARK_SO"):
+    if args.server and args.manifest:
+        ap.error("--server does not use client known-failure manifests")
+    if not args.server and not os.environ.get("RUST_PYSPARK_SO"):
         print("!! set RUST_PYSPARK_SO to the built extension")
         return 2
-    official_py = Path(os.path.expanduser(args.spark)) / "python"
+    official_py = Path(args.spark).expanduser().resolve() / "python"
     manifest = (
         Path(args.manifest)
         if args.manifest
@@ -409,19 +460,24 @@ def main():
     else:
         spark_py = official_py
     try:
-        return _run(args, spark_py, manifest)
+        return _run(args, spark_py, None if args.server else manifest)
     finally:
         if overlay is not None:
             shutil.rmtree(overlay, ignore_errors=True)
 
 
-def _run(args, spark_py: Path, manifest: Path):
+def _run(args, spark_py: Path, manifest: Path | None):
     if args.only:
         files = resolve_only(args.only, spark_py)
         missing = [f for f in files if not f.exists()]
         if missing:
             print("!! --only test file(s) not found:", *(str(m) for m in missing))
             return 2
+    elif args.server:
+        files = discover_server(spark_py)
+        if args.exclude:
+            drop = {x.strip() for x in args.exclude.split(",") if x.strip()}
+            files = [f for f in files if f.name not in drop]
     elif args.dropin:
         files = discover_dropin(spark_py)
         if args.exclude:
@@ -437,9 +493,9 @@ def _run(args, spark_py: Path, manifest: Path):
         return 2
 
     # Every run (tests, retries, drift check) goes through the same runner, in the mode.
-    run = functools.partial(run_ours, dropin=args.dropin)
+    run = functools.partial(run_ours, dropin=args.dropin, server=args.server)
 
-    per_file, whole_file = load_manifest(manifest)
+    per_file, whole_file = load_manifest(manifest) if manifest else ({}, set())
     n_skip = sum(len(v) for v in per_file.values())
     print(
         f"Discovered {len(files)} connect test files; manifest skips "
@@ -461,28 +517,40 @@ def _run(args, spark_py: Path, manifest: Path):
     def work(tf: Path):
         rel = tf.relative_to(spark_py).as_posix()
         if rel in whole_file:
-            return tf.name, None, [], True, 1  # skipped whole file
+            return rel, None, [], True, 1  # skipped whole file
         deselect = per_file.get(rel, [])
         # Slow-but-deterministic files get a larger per-file timeout (see
         # SLOW_FILE_TIMEOUTS); everything else uses the default cap.
-        file_timeout = SLOW_FILE_TIMEOUTS.get(tf.name, args.timeout)
+        file_timeout = (
+            args.timeout if args.server else SLOW_FILE_TIMEOUTS.get(tf.name, args.timeout)
+        )
         counts, failed_ids = run(tf, spark_py, args.remote, deselect, file_timeout)
         # Retry ONLY the event-timing-driven files (see FLAKY_FILES): for them a flake
         # clears on a fresh run while a genuine failure persists. Deterministic files
         # are NOT retried, so a non-deterministic bug there surfaces immediately rather
         # than needing to reproduce on every attempt.
-        retries = args.retries if tf.name in FLAKY_FILES else 0
+        retries = args.retries if not args.server and tf.name in FLAKY_FILES else 0
         attempts = 1
         while is_bad(counts) and attempts <= retries:
             attempts += 1
             counts, failed_ids = run(tf, spark_py, args.remote, deselect, file_timeout)
-        return tf.name, counts, failed_ids, False, attempts
+        return rel, counts, failed_ids, False, attempts
 
     failures = []  # (file, [nodeids])
     done = 0
+    results = []
     ex = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs))
     for name, counts, failed_ids, skipped_file, attempts in ex.map(work, files):
         done += 1
+        results.append(
+            {
+                "file": name,
+                "counts": counts,
+                "failed_ids": failed_ids,
+                "manifest_skipped": skipped_file,
+                "attempts": attempts,
+            }
+        )
         if skipped_file:
             print(f"[{done}/{len(files)}] skip(env)  {name}", flush=True)
             continue
@@ -511,7 +579,7 @@ def _run(args, spark_py: Path, manifest: Path):
     # test stays skipped forever and a later regression in a skiplisted area is
     # invisible. This never fails the gate (a genuine environmental skip keeps
     # failing here); it only surfaces entries to remove so the list stays honest.
-    if not args.no_drift_check:
+    if not args.server and not args.no_drift_check:
         now_passing = []
         files_by_rel = {tf.relative_to(spark_py).as_posix(): tf for tf in files}
         for rel, suffixes in sorted(per_file.items()):
@@ -530,12 +598,33 @@ def _run(args, spark_py: Path, manifest: Path):
             for rel, npass, nskip in now_passing:
                 print(f"  {rel}: {npass} passed, {nskip} skipped")
 
+    if args.report:
+        totals = {
+            key: sum((item["counts"] or {}).get(key, 0) for item in results)
+            for key in ("passed", "failed", "error", "skipped")
+        }
+        report = {
+            "mode": "server" if args.server else ("dropin" if args.dropin else "transport"),
+            "remote": args.remote,
+            "spark_python": str(spark_py),
+            "only": args.only,
+            "exclude": args.exclude,
+            "files": results,
+            "totals": totals,
+            "failed_files": len(failures),
+            "passed": not failures,
+        }
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(f"\n{len(failures)} file(s) with unexpected failures out of {len(files)}.")
     if failures:
-        print(
-            "\nUnexpected failures (a regression, or a new environmental failure to add\n"
-            "to scripts/parity_known_failures.txt via scripts/gen_parity_skiplist.py):"
-        )
+        if args.server:
+            print("\nServer compatibility failures (no client skip manifest applied):")
+        else:
+            print(
+                "\nUnexpected failures (a regression, or a new environmental failure to add\n"
+                "to scripts/parity_known_failures.txt via scripts/gen_parity_skiplist.py):"
+            )
         for _name, ids in failures:
             for nid in ids:
                 print(f"  {nid}")

@@ -16,7 +16,10 @@
 
 """Preserve actionable pytest diagnostics without changing parity gate results."""
 
+import contextlib
 import importlib.util
+import io
+import json
 import os
 import subprocess
 import tempfile
@@ -333,6 +336,144 @@ class ParseCountsTests(unittest.TestCase):
     def test_output_without_a_summary_line_has_no_counts(self):
         text = "ImportError while importing test module\nE   1 failed import\nThe error is: x\n"
         self.assertEqual(runner.parse_counts(text), self.counts())
+
+
+class ServerTests(unittest.TestCase):
+    def touch(self, root, relative, content=""):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        return path
+
+    def test_discovery_includes_every_connect_package_and_local_cluster_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            expected = [
+                "pyspark/sql/tests/connect/test_parity_dataframe.py",
+                "pyspark/sql/tests/connect/client/test_artifact_localcluster.py",
+                "pyspark/sql/tests/connect/streaming/test_parity_streaming.py",
+                "pyspark/sql/tests/connect/arrow/test_parity_arrow.py",
+                "pyspark/ml/tests/connect/test_parity_pipeline.py",
+                "pyspark/pandas/tests/connect/slow/test_parity_frame.py",
+                "pyspark/pipelines/tests/test_spark_connect.py",
+                "pyspark/pipelines/tests/test_decorators.py",
+                "pyspark/errors/tests/test_connect_errors_conversion.py",
+                "pyspark/sql/tests/test_connect_compatibility.py",
+                "pyspark/errors/tests/connect/test_parity_traceback.py",
+                "pyspark/logger/tests/connect/test_parity_logger.py",
+                "pyspark/resource/tests/test_connect_resources.py",
+                "pyspark/new_package/tests/connect/test_future_api.py",
+            ]
+            for name in expected + ["pyspark/sql/tests/test_classic.py"]:
+                self.touch(root, name)
+            self.assertEqual(
+                [p.relative_to(root).as_posix() for p in runner.discover_server(root)],
+                sorted(expected),
+            )
+
+    def test_server_uses_only_upstream_client_and_clears_inherited_selection(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            test_file = root / "pyspark/sql/tests/connect/test_example.py"
+            polluted = {
+                "RUST_PYSPARK_SO": "wrong.so",
+                "RUST_PARITY_DESELECT": "test_a",
+                "RUST_PARITY_SELECT_ONLY": "test_b",
+                "PYTEST_PLUGINS": "rust_transport_plugin",
+                "PYTEST_ADDOPTS": "-k nothing",
+                "SPARK_REMOTE": "sc://wrong:1",
+                "PYTHONPATH": str(runner.REPO / "python"),
+                "SPARK_CONNECT_MODE": "0",
+            }
+            with (
+                patch.dict(os.environ, polluted),
+                patch.object(
+                    runner.subprocess,
+                    "run",
+                    return_value=subprocess.CompletedProcess([], 0, "1 passed in 0.1s", ""),
+                ) as run,
+            ):
+                runner.run_ours(test_file, root, "sc://127.0.0.1:12345", [], 10, server=True)
+            argv = run.call_args.args[0]
+            env = run.call_args.kwargs["env"]
+            self.assertNotIn("rust_transport_plugin", argv)
+            self.assertNotIn("dropin_deselect_plugin", argv)
+            self.assertEqual(env["PYTHONPATH"], str(root))
+            self.assertEqual(env["SPARK_CONNECT_TESTING_REMOTE"], "sc://127.0.0.1:12345")
+            self.assertEqual(env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"], "1")
+            for key in polluted.keys() - {"PYTHONPATH"}:
+                self.assertNotIn(key, env)
+
+    def test_empty_collection_does_not_pass_server_compatibility(self):
+        result = subprocess.CompletedProcess([], 5, "no tests ran in 0.1s", "")
+        with (
+            patch.object(runner.subprocess, "run", return_value=result),
+            patch.dict(os.environ, {"RUST_PARITY_LOG_DIR": ""}),
+        ):
+            counts, _ = runner.run_ours(
+                Path("/s/python/test_empty.py"),
+                Path("/s/python"),
+                "sc://localhost",
+                [],
+                10,
+                server=True,
+            )
+        self.assertEqual(counts["rc"], 5)
+
+    def test_server_rejects_client_manifest(self):
+        with (
+            patch("sys.argv", ["runner", "--server", "--spark", "/s", "--manifest", "skip.txt"]),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as error,
+        ):
+            runner.main()
+        self.assertEqual(error.exception.code, 2)
+
+    def test_real_pytest_failures_skips_and_collection_errors_survive_in_report(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            spark = root / "spark"
+            files = {
+                "pyspark/sql/tests/connect/test_shared.py": "import os\ndef test_pass():\n"
+                "    assert os.environ['SPARK_CONNECT_TESTING_REMOTE'] == 'sc://127.0.0.1:12345'\n"
+                "    assert 'RUST_PYSPARK_SO' not in os.environ\n",
+                "pyspark/ml/tests/connect/test_shared.py": "def test_fail(): assert False\n",
+                "pyspark/logger/tests/connect/test_import.py": "raise ImportError('missing dependency')\n",
+                "pyspark/pandas/tests/connect/test_skip.py": "import pytest\n@pytest.mark.skip(reason='upstream skip')\ndef test_skip(): pass\n",
+                "pyspark/sql/tests/connect/test_parity_streaming.py": "def test_stream(): assert False\n",
+            }
+            for name, content in files.items():
+                self.touch(spark / "python", name, content)
+            report_path = root / "results.json"
+            argv = [
+                "runner",
+                "--server",
+                "--spark",
+                str(spark),
+                "--remote",
+                "sc://127.0.0.1:12345",
+                "--report",
+                str(report_path),
+                "--timeout",
+                "20",
+            ]
+            with (
+                patch("sys.argv", argv),
+                patch.dict(
+                    os.environ, {"RUST_PYSPARK_SO": "", "RUST_PARITY_LOG_DIR": str(root / "logs")}
+                ),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(runner.main(), 1)
+            report = json.loads(report_path.read_text())
+            self.assertEqual(report["mode"], "server")
+            self.assertFalse(report["passed"])
+            self.assertEqual(report["failed_files"], 3)
+            self.assertEqual(report["totals"], {"passed": 1, "failed": 2, "error": 1, "skipped": 1})
+            self.assertEqual({item["file"] for item in report["files"]}, set(files))
+            self.assertTrue(all(item["attempts"] == 1 for item in report["files"]))
+            self.assertTrue(all(not item["manifest_skipped"] for item in report["files"]))
+            self.assertEqual(len(list((root / "logs").rglob("*.log"))), 5)
 
 
 if __name__ == "__main__":
