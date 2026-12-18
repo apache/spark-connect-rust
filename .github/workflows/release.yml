@@ -376,7 +376,7 @@ jobs:
           # override the RELEASE_GITHUB_TOKEN embedded in the push URL below, so the push
           # to apache would go out as github-actions[bot] (which cannot write to apache).
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v4.3.0
         with:
           pattern: wheels-*
           path: dist

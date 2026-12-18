@@ -1,13 +1,13 @@
 {
   "inputs": {
-    "Cargo.lock": "89d9a52075cdd3a98dec6e9852888f1b5baad36f58f399c2cbd8942828d4e382",
+    "Cargo.lock": "bb43ad89df17d3b094375c84f03d9db59261ff985b187a44534a82d71cba6859",
     "Cargo.toml": "c6633f9ffab4f49000d4e4ca9b7496b6b3025ca711170970c7c74df16980a996",
     "LICENSE": "0d1dda3ddbb607c0ce754eddb23aa9b25b96f4f937b79b32605614c9ff1bfb96",
     "NOTICE": "f34ebcb547d17c3d7aab2d024c4685d4b17d49182480727b70cad2eccfc35274",
     "crates/spark-connect-proto/Cargo.toml": "f072220b42ba66eafae612f3105853457d81986624beb5f60f1a72efaa4199bd",
     "crates/spark-connect-server/Cargo.toml": "9ec4b61425a7dce2121c78381d5504e25ae38a1bfe887ada79400cb055e59fb9",
     "crates/spark-connect-server/jni/Cargo.toml": "069fe443f8cd2b869644b9a22ec6b1a4ea53b7dd93e40b3e0dce5f57fa4087a1",
-    "scripts/gen_binary_licenses.py": "59e36ee5da2b4e5cf17ede555cc6854e268e7f11137da72a1eac98ebf26f0608",
+    "scripts/gen_binary_licenses.py": "fee741deb01b9fa33a9ecd1edcd3baadcff5bcd906db381e6378edff27ab8d53",
     "scripts/gen_native_binary_licenses.py": "018456a70b85ea09640d5410de56259ecb2906debd7617b99e1d79cd52ecbe0b"
   },
   "outputs": {

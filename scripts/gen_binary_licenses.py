@@ -124,7 +124,7 @@ SUPPLEMENTARY_NOTICES = {
         ("zstd/lib/legacy/*.c", "Yann Collet"),
     ],
     # rustls-webpki: ISC files of the two authors. The crate's LICENSE is Brian Smith's.
-    ("rustls-webpki", "0.103.13"): [
+    ("rustls-webpki", "0.103.17"): [
         ("src/subject_name/mod.rs", "Rafael Fern"),
         ("src/crl/mod.rs", "Daniel McCarney"),
     ],
