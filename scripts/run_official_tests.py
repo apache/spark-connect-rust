@@ -23,6 +23,13 @@ with our own ``pyspark`` classes (DataFrame, Column, functions, readers, ...). T
 manifest is scripts/dropin_known_failures.txt. Discovery covers the Connect suites of sql,
 ml, errors and logger, minus the local-cluster-only files.
 
+Spark 3.5 (transport mode only) needs two lanes. ``--run-compat-tests`` runs the tests that
+``SPARK_SKIP_CONNECT_COMPAT_TESTS`` would silently skip, against ``--remote``. ``--local-master``
+is for the files that compare Connect with the classic session in the same JVM: each test process
+starts its own Connect server there, of the distribution in ``SPARK_HOME`` with the jars of
+``PYSPARK_SUBMIT_ARGS``. ``--min-passed`` fails the run when fewer tests than that passed, so that
+new skips cannot hide a gap.
+
 Usage:
     RUST_PYSPARK_SO=/repo/python/pyspark/_pyspark.so \
     SPARK_CONNECT_TESTING_REMOTE=sc://localhost:15002 \
@@ -31,6 +38,11 @@ Usage:
     RUST_PYSPARK_SO=/repo/python/pyspark/_pyspark.so \
     SPARK_CONNECT_TESTING_REMOTE=sc://localhost:15002 \
     python3 scripts/run_official_tests.py --dropin --spark ~/spark-source
+
+    RUST_PYSPARK_SO=/repo/python/pyspark/_pyspark.so SPARK_HOME=~/spark-3.5.10-bin-hadoop3 \
+    PYSPARK_SUBMIT_ARGS="--jars spark-connect_2.12-3.5.10.jar pyspark-shell" \
+    python3 scripts/run_official_tests.py --spark ~/spark-3.5.10-source \
+        --local-master "local[4]" --only pyspark.sql.tests.connect.test_connect_basic
 """
 
 from __future__ import annotations
@@ -124,12 +136,19 @@ _SUMMARY_RE = re.compile(
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def discover(spark_py: Path):
-    # Scoped to sql/tests/connect (mirrors gen_parity_skiplist and the old gate): the
+# The test files that --suite discovers.
+SUITE_SCOPE = {
+    "sql": "/sql/tests/connect/",
+    "pandas": "/pandas/tests/connect/",
+}
+
+
+def discover(spark_py: Path, suite: str = "sql"):
+    # By default scoped to sql/tests/connect (mirrors gen_parity_skiplist and the old gate): the
     # ml/pandas connect suites need extra deps (torch, sklearn, ...) CI does not install.
     out = []
     for p in sorted(spark_py.rglob("test_*.py")):
-        if "/sql/tests/connect/" in str(p).replace(os.sep, "/"):
+        if SUITE_SCOPE[suite] in str(p).replace(os.sep, "/"):
             out.append(p)
     return out
 
@@ -253,6 +272,8 @@ def run_ours(
     timeout: int,
     select_only=False,
     dropin=False,
+    run_compat_tests=False,
+    local_master=None,
 ):
     env = dict(os.environ)
     # A fixed hash seed, as the default seed of a pyspark.ml estimator is
@@ -261,7 +282,7 @@ def run_ours(
     # test_crossvalidator_with_random_forest_classifier trains a fold on one label and fails,
     # for the reference client as for ours.
     env["PYTHONHASHSEED"] = "0"
-    env["SPARK_CONNECT_TESTING_REMOTE"] = remote
+    env["SPARK_CONNECT_TESTING_REMOTE"] = local_master or remote
     env["SPARK_TESTING"] = "1"
     if dropin:
         # The drop-in itself: no transport. scripts/ is on the path only for the deselect
@@ -277,7 +298,19 @@ def run_ours(
         # classes of the official connect tests (pyspark/testing/connectutils.py, setUpClass)
         # build a classic session unless is_remote_only() is True, which this variable forces;
         # without it they error at setup.
-        env["SPARK_SKIP_CONNECT_COMPAT_TESTS"] = "1"
+        # --run-compat-tests removes it instead, for Spark 3.5: its base classes do not need it,
+        # and hundreds of its tests skip themselves whenever it is set.
+        if run_compat_tests or local_master:
+            env.pop("SPARK_SKIP_CONNECT_COMPAT_TESTS", None)
+        else:
+            env["SPARK_SKIP_CONNECT_COMPAT_TESTS"] = "1"
+        if local_master:
+            # The test process starts a classic session with the Connect plugin, which these
+            # would turn into a client of another server; its workers run this interpreter.
+            env.pop("SPARK_REMOTE", None)
+            env.pop("SPARK_CONNECT_MODE_ENABLED", None)
+            env.setdefault("PYSPARK_PYTHON", sys.executable)
+            env.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
         env["PYTHONPATH"] = os.pathsep.join([str(REPO / "scripts"), str(spark_py)])
         env["RUST_PYSPARK_SO"] = os.environ["RUST_PYSPARK_SO"]
         plugin = "rust_transport_plugin"
@@ -289,7 +322,10 @@ def run_ours(
     # prefix path silently matches nothing and voids the whole manifest. Suffix matching
     # in the plugin is rootdir-independent. Run from spark_py (as Apache's ./python/
     # run-tests does) with the file passed relative to it.
-    rel_file = test_file.relative_to(spark_py).as_posix()
+    # With a local server, run from the root of the Spark tree, as Apache's script does: there
+    # `python/test_support/...`, which the tests give to open() and to the server, exists.
+    cwd = spark_py.parent if local_master else spark_py
+    rel_file = test_file.relative_to(cwd).as_posix()
     # select_only: run ONLY the listed tests (the drift check); otherwise deselect them.
     env["RUST_PARITY_SELECT_ONLY" if select_only else "RUST_PARITY_DESELECT"] = "\n".join(deselect)
     args = [
@@ -307,7 +343,7 @@ def run_ours(
     args.append(rel_file)
     try:
         r = subprocess.run(
-            args, env=env, cwd=str(spark_py), capture_output=True, text=True, timeout=timeout
+            args, env=env, cwd=str(cwd), capture_output=True, text=True, timeout=timeout
         )
         text = r.stdout + "\n" + r.stderr
     except subprocess.TimeoutExpired as exc:
@@ -338,8 +374,38 @@ def run_ours(
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--spark", required=True, help="Spark source tree (has python/)")
-    ap.add_argument(
+    server = ap.add_mutually_exclusive_group()
+    server.add_argument(
         "--remote", default=os.environ.get("SPARK_CONNECT_TESTING_REMOTE", "sc://localhost:15002")
+    )
+    server.add_argument(
+        "--local-master",
+        default=None,
+        metavar="MASTER",
+        help="Run without a server: each test process starts its own Connect server, with this "
+        'Spark master (e.g. "local[4]"), in its own JVM. Takes the distribution from SPARK_HOME '
+        "and the spark-connect jar from PYSPARK_SUBMIT_ARGS. Implies --run-compat-tests.",
+    )
+    ap.add_argument(
+        "--run-compat-tests",
+        action="store_true",
+        help="Do not set SPARK_SKIP_CONNECT_COMPAT_TESTS (and remove it from the environment): "
+        "in Spark 3.5 hundreds of Connect tests skip themselves when it is set.",
+    )
+    ap.add_argument(
+        "--suite",
+        choices=sorted(SUITE_SCOPE),
+        default="sql",
+        help="The official Connect suite to discover: sql/tests/connect (default) or "
+        "pandas/tests/connect.",
+    )
+    ap.add_argument(
+        "--min-passed",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Fail if fewer than N tests passed in total, so that tests that are skipped or no "
+        "longer discovered cannot go unnoticed.",
     )
     ap.add_argument(
         "--dropin",
@@ -387,6 +453,14 @@ def main():
         "when --only is set.",
     )
     args = ap.parse_args()
+    if args.dropin and (args.local_master or args.suite != "sql"):
+        ap.error("--dropin cannot be combined with --local-master or --suite")
+    if args.local_master and not os.path.isfile(
+        os.path.join(os.environ.get("SPARK_HOME", ""), "bin", "spark-submit")
+    ):
+        ap.error(
+            "--local-master needs SPARK_HOME to be a Spark distribution (with bin/spark-submit)"
+        )
 
     if not os.environ.get("RUST_PYSPARK_SO"):
         print("!! set RUST_PYSPARK_SO to the built extension")
@@ -428,7 +502,7 @@ def _run(args, spark_py: Path, manifest: Path):
             drop = {x.strip() for x in args.exclude.split(",") if x.strip()}
             files = [f for f in files if f.name not in drop]
     else:
-        files = discover(spark_py)
+        files = discover(spark_py, args.suite)
         if args.exclude:
             drop = {x.strip() for x in args.exclude.split(",") if x.strip()}
             files = [f for f in files if f.name not in drop]
@@ -437,7 +511,12 @@ def _run(args, spark_py: Path, manifest: Path):
         return 2
 
     # Every run (tests, retries, drift check) goes through the same runner, in the mode.
-    run = functools.partial(run_ours, dropin=args.dropin)
+    run = functools.partial(
+        run_ours,
+        dropin=args.dropin,
+        run_compat_tests=args.run_compat_tests,
+        local_master=args.local_master,
+    )
 
     per_file, whole_file = load_manifest(manifest)
     n_skip = sum(len(v) for v in per_file.values())
@@ -480,12 +559,15 @@ def _run(args, spark_py: Path, manifest: Path):
 
     failures = []  # (file, [nodeids])
     done = 0
+    total_passed = total_skipped = 0
     ex = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs))
     for name, counts, failed_ids, skipped_file, attempts in ex.map(work, files):
         done += 1
         if skipped_file:
             print(f"[{done}/{len(files)}] skip(env)  {name}", flush=True)
             continue
+        total_passed += counts["passed"]
+        total_skipped += counts["skipped"]
         bad = is_bad(counts)
         tag = "FAIL" if bad else "ok"
         retry_note = f" (after {attempts} attempts)" if attempts > 1 else ""
@@ -525,22 +607,28 @@ def _run(args, spark_py: Path, manifest: Path):
         if now_passing:
             print(
                 "\nDrift check: skiplisted tests that now PASS (candidates to remove "
-                "from\nscripts/parity_known_failures.txt so the gate exercises them):"
+                f"from\nscripts/{manifest.name} so the gate exercises them):"
             )
             for rel, npass, nskip in now_passing:
                 print(f"  {rel}: {npass} passed, {nskip} skipped")
 
-    print(f"\n{len(failures)} file(s) with unexpected failures out of {len(files)}.")
+    print(f"\nTotal: {total_passed} passed, {total_skipped} skipped.")
+    too_few = total_passed < args.min_passed
+    if too_few:
+        print(
+            f"!! only {total_passed} tests passed, fewer than --min-passed {args.min_passed}: "
+            "tests fail, are skipped, or are no longer discovered."
+        )
+    print(f"{len(failures)} file(s) with unexpected failures out of {len(files)}.")
     if failures:
         print(
             "\nUnexpected failures (a regression, or a new environmental failure to add\n"
-            "to scripts/parity_known_failures.txt via scripts/gen_parity_skiplist.py):"
+            f"to scripts/{manifest.name} via scripts/gen_parity_skiplist.py):"
         )
         for _name, ids in failures:
             for nid in ids:
                 print(f"  {nid}")
-        return 1
-    return 0
+    return 1 if failures or too_few else 0
 
 
 if __name__ == "__main__":

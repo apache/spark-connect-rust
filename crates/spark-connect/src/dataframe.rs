@@ -4065,7 +4065,16 @@ fn set_observations(
                     if let Some(check) = &check {
                         check(observed)?;
                     }
-                    observation.update(&observed.keys, &observed.values)?;
+                    // A 3.5 server sends the values only: they get the names that PySpark's
+                    // `PlanObservedMetrics` gives to metrics without keys.
+                    if observed.keys.is_empty() {
+                        let keys: Vec<String> = (0..observed.values.len())
+                            .map(|i| format!("observed_metric_{i}"))
+                            .collect();
+                        observation.update(&keys, &observed.values)?;
+                    } else {
+                        observation.update(&observed.keys, &observed.values)?;
+                    }
                 }
             }
         }

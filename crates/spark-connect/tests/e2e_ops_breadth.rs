@@ -77,7 +77,9 @@ fn transforms_execute() {
         .unwrap()
         .collect()
         .unwrap();
-    let _ = df.repartition_by_id(2, col("id")).collect().unwrap();
+    if common::spark4(&s, "transforms_execute", "repartitionById") {
+        let _ = df.repartition_by_id(2, col("id")).collect().unwrap();
+    }
     let _ = df
         .hint("broadcast", Vec::<String>::new())
         .collect()

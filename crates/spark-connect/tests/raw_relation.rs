@@ -19,6 +19,8 @@
 //! and the commands of messages built outside it. The tests of a server run when SPARK_REMOTE
 //! is set.
 
+mod common;
+
 use std::any::Any;
 use std::sync::Arc;
 
@@ -208,20 +210,22 @@ fn a_deep_placeholder_runs_on_the_server() {
         for i in 0..120 {
             df = df.with_column(&format!("c{i}"), col("id").add(lit(i)));
         }
-        let wrapped = DataFrame::from_relation(
-            session.clone(),
+        let placeholder = df.placeholder_relation();
+        let with_relations = "a placeholder inside WithRelations";
+        let relation = if common::spark4(&session, "a_deep_placeholder_runs", with_relations) {
             proto::Relation {
                 common: None,
                 rel_type: Some(proto::relation::RelType::WithRelations(Box::new(
                     proto::WithRelations {
-                        root: Some(Box::new(df.placeholder_relation())),
+                        root: Some(Box::new(placeholder)),
                         references: vec![],
                     },
                 ))),
-            },
-            None,
-        )
-        .unwrap();
+            }
+        } else {
+            placeholder
+        };
+        let wrapped = DataFrame::from_relation(session.clone(), relation, None).unwrap();
         assert_eq!(wrapped.count().unwrap(), 3);
         assert_eq!(wrapped.columns().unwrap().len(), 121);
     });

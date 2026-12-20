@@ -18,6 +18,8 @@
 //! Arrow Rust's default map names are accepted by Spark through both local
 //! relation input paths. Live checks run only when SPARK_REMOTE is set.
 
+mod common;
+
 use arrow::array::builder::{Int64Builder, StringBuilder};
 use arrow::array::{ArrayRef, Int64Array, ListArray, MapBuilder, StructArray};
 use arrow::buffer::OffsetBuffer;
@@ -110,6 +112,7 @@ fn default_arrow_maps_round_trip_inline_and_chunked() {
         .conf()
         .set("spark.sql.session.localRelationSizeLimit", "16777216")
         .unwrap();
+    let spark4 = common::spark4(&session.0, "default_arrow_maps", "chunked local relations");
     for (threshold, chunked) in [("1073741824", false), ("0", true)] {
         session
             .0
@@ -139,6 +142,8 @@ fn default_arrow_maps_round_trip_inline_and_chunked() {
                     "expected multiple IPC artifacts"
                 );
             }
+            // A 3.5 server has one cached blob for the relation, not chunks.
+            (true, Some(RelType::CachedLocalRelation(_))) => assert!(!spark4),
             (false, Some(RelType::LocalRelation(_))) => {}
             _ => panic!("cache threshold did not select the intended input path"),
         }

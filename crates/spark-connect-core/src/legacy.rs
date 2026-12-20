@@ -12,8 +12,12 @@
 #![allow(deprecated)]
 
 use crate::error::{Result, SparkError};
+use spark_connect_proto::aggregate::GroupType;
+use spark_connect_proto::analyze_plan_request::Analyze;
+use spark_connect_proto::catalog::CatType;
 use spark_connect_proto::command::CommandType;
 use spark_connect_proto::expression::ExprType;
+use spark_connect_proto::parse::ParseFormat;
 use spark_connect_proto::plan::OpType;
 use spark_connect_proto::relation::RelType;
 use spark_connect_proto::with_columns_renamed::Rename;
@@ -32,12 +36,21 @@ pub fn is_legacy_version(version: &str) -> bool {
     version.trim().starts_with("3.")
 }
 
-/// Whether [`downgrade_plan`] changes or refuses `plan`: only such a plan reads differently on a
-/// 3.5 server, so only for it is the version of the server worth asking.
+/// Whether `error`, of the read of a conf that only 4.x has, is of the form of a 3.5 server: that
+/// the conf is not found, with the details of an error of Spark but without its error class, which
+/// every 4.x server sends (3.5 names it in the message only).
+pub fn is_legacy_error(error: &SparkError) -> bool {
+    error.server.is_some()
+        && error.error_class.is_empty()
+        && error.message.contains("[SQL_CONF_NOT_FOUND]")
+}
+
+/// Whether [`downgrade_plan`] changes `plan`, or refuses it for what a 3.5 server would read
+/// differently: only for such a plan is the version of a server worth asking whose error of the
+/// lookup of the plan compression does not tell it (see [`is_legacy_error`]).
 ///
-/// What 3.5 lacks does not count: a plan of it is sent as it is until the version is known, and the
-/// server refuses it itself, so that a client of a server that fails the lookup of the plan
-/// compression for another reason does not ask for the version for it.
+/// What 3.5 lacks does not count: a plan of it is sent as it is until the version is known, and a
+/// 3.5 server refuses it itself.
 pub fn needs_downgrade(plan: &Plan) -> bool {
     let mut copy = plan.clone();
     downgrade_with(&mut copy, false).map_or(true, |()| copy != *plan)
@@ -46,6 +59,18 @@ pub fn needs_downgrade(plan: &Plan) -> bool {
 /// Rewrite `plan` for a 3.5 server.
 pub fn downgrade_plan(plan: &mut Plan) -> Result<()> {
     downgrade_with(plan, true)
+}
+
+/// Rewrite the relation of an analysis that holds one as it is, not in a plan, for a 3.5 server,
+/// and refuse an analysis that it lacks.
+pub fn downgrade_analysis(analyze: &mut Analyze) -> Result<()> {
+    match analyze {
+        Analyze::Persist(request) => downgrade_optional(request.relation.as_mut(), true),
+        Analyze::Unpersist(request) => downgrade_optional(request.relation.as_mut(), true),
+        Analyze::GetStorageLevel(request) => downgrade_optional(request.relation.as_mut(), true),
+        Analyze::JsonToDdl(_) => Err(unsupported_by_server("the DDL of a JSON schema")),
+        _ => Ok(()),
+    }
 }
 
 fn downgrade_with(plan: &mut Plan, refuse_missing: bool) -> Result<()> {
@@ -86,7 +111,7 @@ fn missing_command(command: &CommandType) -> Option<&'static str> {
 }
 
 /// The name of a relation that a 3.5 server lacks (its proto ends at `CachedRemoteRelation` and
-/// `Parse`, field 38), or None.
+/// `Parse`, field 38; its enums and the operations of its catalog end earlier too), or None.
 fn missing_relation(relation: &RelType) -> Option<&'static str> {
     Some(match relation {
         RelType::MlRelation(_) => "Spark ML over Connect",
@@ -100,6 +125,23 @@ fn missing_relation(relation: &RelType) -> Option<&'static str> {
         RelType::RelationChanges(_) => "change data capture reads",
         RelType::NearestByJoin(_) => "nearest-by joins",
         RelType::Zip(_) => "zip",
+        RelType::Aggregate(aggregate) if aggregate.group_type == GroupType::GroupingSets as i32 => {
+            "an aggregation of grouping sets by the DataFrame API"
+        }
+        RelType::Parse(parse) if parse.format == ParseFormat::Xml as i32 => "the XML format",
+        RelType::Catalog(catalog) => match catalog.cat_type.as_ref()? {
+            CatType::DropTable(_) => "the catalog operation dropTable",
+            CatType::DropView(_) => "the catalog operation dropView",
+            CatType::CreateDatabase(_) => "the catalog operation createDatabase",
+            CatType::DropDatabase(_) => "the catalog operation dropDatabase",
+            CatType::ListPartitions(_) => "the catalog operation listPartitions",
+            CatType::ListViews(_) => "the catalog operation listViews",
+            CatType::GetTableProperties(_) => "the catalog operation getTableProperties",
+            CatType::GetCreateTableString(_) => "the catalog operation getCreateTableString",
+            CatType::TruncateTable(_) => "the catalog operation truncateTable",
+            CatType::AnalyzeTable(_) => "the catalog operation analyzeTable",
+            _ => return None,
+        },
         _ => return None,
     })
 }
@@ -202,9 +244,12 @@ pub fn downgrade_relation(relation: &mut Relation, refuse_missing: bool) -> Resu
     Ok(())
 }
 
-/// A 3.5 server renames by `rename_columns_map`, all at once. The renames of 4.x go one after the
-/// other, so a rename that reads a name an earlier one made starts a relation of its own, which
-/// the earlier ones are the input of.
+/// A 3.5 server renames by `rename_columns_map`, one rename after the other as 4.x, but in the
+/// order of a map, which is not that of the request. So a rename whose result depends on its order
+/// with an earlier one starts a relation of its own, which the earlier ones are the input of: one
+/// of a name that an earlier one made or renamed, or that makes the name that an earlier one
+/// renamed. The names are compared without their case, as the server does by default; a relation
+/// more than needed gives the same columns.
 fn rewrite_renames(relation: &mut Relation) {
     let Some(RelType::WithColumnsRenamed(renamed)) = relation.rel_type.as_mut() else {
         return;
@@ -216,9 +261,12 @@ fn rewrite_renames(relation: &mut Relation) {
     let mut batches: Vec<Vec<Rename>> = vec![Vec::new()];
     for rename in renames {
         let current = batches.last_mut().expect("a batch");
-        let conflicts = current
-            .iter()
-            .any(|seen| seen.new_col_name == rename.col_name || seen.col_name == rename.col_name);
+        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        let conflicts = current.iter().any(|seen| {
+            same(&seen.new_col_name, &rename.col_name)
+                || same(&seen.col_name, &rename.col_name)
+                || same(&seen.col_name, &rename.new_col_name)
+        });
         if conflicts {
             batches.push(vec![rename]);
         } else {
@@ -383,6 +431,82 @@ mod tests {
             })))),
         };
         assert!(needs_downgrade(&sql));
+    }
+
+    /// The batches of renames that `renames` become, from the innermost relation, each sorted.
+    fn rename_batches(renames: Vec<Rename>) -> Vec<Vec<(String, String)>> {
+        let mut relation = rel(RelType::WithColumnsRenamed(Box::new(WithColumnsRenamed {
+            renames,
+            ..Default::default()
+        })));
+        downgrade_relation(&mut relation, true).unwrap();
+        let mut batches = Vec::new();
+        let mut next = Some(Box::new(relation));
+        while let Some(relation) = next {
+            let Some(RelType::WithColumnsRenamed(renamed)) = relation.rel_type else {
+                panic!()
+            };
+            assert!(renamed.renames.is_empty());
+            let mut batch: Vec<_> = renamed.rename_columns_map.into_iter().collect();
+            batch.sort();
+            batches.insert(0, batch);
+            next = renamed.input;
+        }
+        batches
+    }
+
+    #[test]
+    fn renames_whose_order_matters_are_relations_of_their_own() {
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // A shift: `a` takes the name that `b` had, after `b` lost it.
+        assert_eq!(
+            rename_batches(vec![rename("b", "c"), rename("a", "b")]),
+            vec![vec![pair("b", "c")], vec![pair("a", "b")]]
+        );
+        // A chain of names of another case, which the server takes for the same.
+        assert_eq!(
+            rename_batches(vec![rename("a", "B"), rename("b", "c")]),
+            vec![vec![pair("a", "B")], vec![pair("b", "c")]]
+        );
+        assert_eq!(
+            rename_batches(vec![rename("a", "x"), rename("b", "y")]),
+            vec![vec![pair("a", "x"), pair("b", "y")]]
+        );
+    }
+
+    #[test]
+    fn only_the_error_of_a_3_5_server_tells_its_version() {
+        let mut error =
+            SparkError::connect_msg("[SQL_CONF_NOT_FOUND] The SQL config \"x\" cannot be found.");
+        // An error without the details of Spark's, as of another server or a proxy.
+        assert!(!is_legacy_error(&error));
+        error.server = Some(Default::default());
+        assert!(is_legacy_error(&error));
+        // As a 4.x server, whose error has its class.
+        error.error_class = "SQL_CONF_NOT_FOUND".into();
+        assert!(!is_legacy_error(&error));
+    }
+
+    #[test]
+    fn the_relation_of_a_persist_is_rewritten() {
+        let mut analyze = Analyze::Persist(spark_connect_proto::analyze_plan_request::Persist {
+            relation: Some(rel(RelType::WithColumnsRenamed(Box::new(
+                WithColumnsRenamed {
+                    renames: vec![rename("a", "b")],
+                    ..Default::default()
+                },
+            )))),
+            ..Default::default()
+        });
+        downgrade_analysis(&mut analyze).unwrap();
+        let Analyze::Persist(persist) = analyze else {
+            panic!()
+        };
+        let Some(RelType::WithColumnsRenamed(renamed)) = persist.relation.unwrap().rel_type else {
+            panic!()
+        };
+        assert_eq!(renamed.rename_columns_map["a"], "b");
+        assert!(downgrade_analysis(&mut Analyze::JsonToDdl(Default::default())).is_err());
     }
 
     #[test]

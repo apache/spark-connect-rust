@@ -1065,7 +1065,13 @@ const REQUEST_STACK: usize = if cfg!(debug_assertions) {
 
 /// Clone `value`, a request, on a stack that holds its levels (see [`REQUEST_STACK`]).
 fn clone_on_grown_stack<T: Clone>(value: &T) -> T {
-    stacker::maybe_grow(REQUEST_STACK, REQUEST_STACK, || value.clone())
+    on_grown_stack(|| value.clone())
+}
+
+/// Run `walk`, which recurses once per level of a plan, on a stack that holds its levels (see
+/// [`REQUEST_STACK`]).
+fn on_grown_stack<R>(walk: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(REQUEST_STACK, REQUEST_STACK, walk)
 }
 
 /// Replace the relation or command of `plan` with its zstd-compressed operation, when it is over
@@ -1455,10 +1461,10 @@ pub struct SparkConnectClient {
     /// None until the lookup of the plan compression fails and the version is asked. Shared by the
     /// clones of the client.
     legacy_server: std::sync::Arc<std::sync::Mutex<Option<bool>>>,
-    /// Set when the lookup of the plan compression failed with an answer of the server, which a
-    /// 3.5 server gives: the version is asked once a plan holds what a 3.5 server reads
-    /// differently (see [`crate::legacy::needs_downgrade`]), so that other plans send what they
-    /// always did.
+    /// Set when the lookup of the plan compression failed with an answer of the server that is not
+    /// surely one of a 3.5 server (which is asked at once, see [`crate::legacy::is_legacy_error`]):
+    /// the version is asked once a plan holds what a 3.5 server reads differently (see
+    /// [`crate::legacy::needs_downgrade`]), so that other plans send what they always did.
     legacy_suspect: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -3206,8 +3212,9 @@ impl SparkConnectClient {
                     }
                     return Ok(PlanCompression::Disabled);
                 }
-                // A 3.5 server has no such conf and fails the read. Its version is asked when a
-                // plan needs it, not now: a server that did not answer is not asked at all.
+                // A 3.5 server has no such conf and fails the read, with an error of its own form,
+                // of which its version is asked now. Of another error it is asked when a plan
+                // needs it, and a server that did not answer is not asked at all.
                 let answered = error.grpc_code().is_some_and(|code| {
                     ![
                         tonic::Code::Unavailable as i32,
@@ -3219,6 +3226,9 @@ impl SparkConnectClient {
                 if answered {
                     self.legacy_suspect
                         .store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                if crate::legacy::is_legacy_error(&error) {
+                    self.detect_legacy_server().await;
                 }
                 return self.plan_compression_after_error(error, None).await;
             }
@@ -3419,12 +3429,12 @@ impl SparkConnectClient {
             && self
                 .legacy_suspect
                 .load(std::sync::atomic::Ordering::SeqCst)
-            && crate::legacy::needs_downgrade(plan)
+            && on_grown_stack(|| crate::legacy::needs_downgrade(plan))
         {
             self.detect_legacy_server().await;
         }
         if self.server_is_legacy() {
-            return crate::legacy::downgrade_plan(plan);
+            return on_grown_stack(|| crate::legacy::downgrade_plan(plan));
         }
         if let PlanCompression::Zstd { threshold } = compression {
             for logged in compress_over_threshold(plan, threshold) {
@@ -3715,6 +3725,11 @@ impl SparkConnectClient {
         if let Some(analyze) = request.analyze.as_mut() {
             for plan in analyze_plans(analyze).into_iter().flatten() {
                 self.compress_plan(plan).await?;
+            }
+            // Those that are not compressed are rewritten too, for a server known to be 3.x: the
+            // lookup that tells it is not made for them.
+            if self.server_is_legacy() {
+                on_grown_stack(|| crate::legacy::downgrade_analysis(analyze))?;
             }
         }
         self.analyze_plan_as_is(request, log).await

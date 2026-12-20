@@ -36,6 +36,13 @@ fn tvf_surface() {
     assert_eq!(tvf.range(0, Some(5), 1, None).unwrap().count().unwrap(), 5);
     assert_eq!(tvf.range(5, None, 1, Some(2)).unwrap().count().unwrap(), 5);
 
+    if !common::spark4(
+        &s,
+        "tvf_surface",
+        "table-valued functions of the DataFrame API",
+    ) {
+        return;
+    }
     let arr = f::array(vec![lit(1), lit(2), lit(3)]);
     assert_eq!(tvf.explode(&arr).unwrap().count().unwrap(), 3);
     assert_eq!(tvf.explode_outer(&arr).unwrap().count().unwrap(), 3);
@@ -225,7 +232,13 @@ fn catalog_extras_surface() {
         )
         .unwrap();
     assert!(c.table_exists("cov_eager_tbl").unwrap());
-    assert_eq!(created.columns().unwrap(), vec!["a", "b"]);
+    // A 3.5 server has no plan cache: it creates the table again each time it analyzes the
+    // relation that the operation returned.
+    let cached = "a plan cache of the created table";
+    let spark4 = common::spark4(&s, "catalog_extras_surface", cached);
+    if spark4 {
+        assert_eq!(created.columns().unwrap(), vec!["a", "b"]);
+    }
     assert_eq!(
         c.get_table_typed("cov_eager_tbl").unwrap().description,
         Some("desc".to_string())
@@ -250,7 +263,10 @@ fn catalog_extras_surface() {
         )
         .unwrap();
     assert!(c.table_exists("cov_eager_ext").unwrap());
-    assert_eq!(external.count().unwrap(), 3);
+    assert_eq!(s.table("cov_eager_ext").unwrap().count().unwrap(), 3);
+    if spark4 {
+        assert_eq!(external.count().unwrap(), 3);
+    }
     drop("cov_eager_ext");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -287,6 +303,9 @@ fn reader_parses_a_dataframe_of_strings() {
         parsed.collect().unwrap()[0].get(0).and_then(|v| v.as_i64()),
         Some(2)
     );
+    if !common::spark4(&s, "reader_parses_a_dataframe_of_strings", "the XML format") {
+        return;
+    }
     // Without a schema, the server infers one.
     let xml = s.sql("SELECT '<row><a>3</a></row>' AS value").unwrap();
     let parsed = s
@@ -306,6 +325,13 @@ fn catalog_ddl_v420_surface() {
         return;
     }
     let s = session();
+    if !common::spark4(
+        &s,
+        "catalog_ddl_v420_surface",
+        "the DDL operations of the catalog of 4.2",
+    ) {
+        return;
+    }
     let c = s.catalog();
 
     let db = "cov_ddl_db";
@@ -405,7 +431,11 @@ fn session_surface() {
         return;
     }
     let s = session();
-    assert!(s.version().unwrap().starts_with('4'));
+    let version = s.version().unwrap();
+    assert!(
+        version.starts_with("4.") || version.starts_with("3.5."),
+        "{version}"
+    );
     assert_eq!(s.range(5).unwrap().count().unwrap(), 5);
     assert_eq!(s.range_full(0, 10, 2, Some(2)).unwrap().count().unwrap(), 5);
     let _ = s.sql("SELECT 1 AS a").unwrap().collect().unwrap();
@@ -660,13 +690,15 @@ fn streaming_surface() {
     }
     // A named source needs spark.sql.streaming.queryEvolution.enableSourceEvolution, which the
     // server reports when it analyzes the plan, as for PySpark.
-    assert!(s
-        .read_stream()
-        .name("rate")
-        .format("rate")
-        .load(None)
-        .is_streaming()
-        .is_err());
+    if common::spark4(&s, "streaming_surface", "the name of a streaming source") {
+        assert!(s
+            .read_stream()
+            .name("rate")
+            .format("rate")
+            .load(None)
+            .is_streaming()
+            .is_err());
+    }
     for df in [
         s.read_stream().schema(schema).json("/tmp/cov_s_json"),
         s.read_stream().schema(schema).parquet("/tmp/cov_s_pq"),
@@ -749,8 +781,10 @@ fn session_extras_surface() {
     assert_eq!(s.empty_data_frame().unwrap().count().unwrap(), 0);
     let ns = s.new_session();
     assert_eq!(ns.range(2).unwrap().count().unwrap(), 2);
-    let cs = s.clone_session().unwrap();
-    assert_eq!(cs.range(2).unwrap().count().unwrap(), 2);
+    if common::spark4(&s, "session_extras_surface", "CloneSession") {
+        let cs = s.clone_session().unwrap();
+        assert_eq!(cs.range(2).unwrap().count().unwrap(), 2);
+    }
     // Run something so there is execution info to read.
     let _ = s.range(1).unwrap().collect().unwrap();
     let _ = s.last_execution_info();
@@ -823,11 +857,18 @@ fn dataframe_extra_surface() {
     assert!(renamed.columns().unwrap().contains(&"value".to_string()));
 
     // grouping_sets aggregation.
-    let _ = df
-        .grouping_sets(vec![vec![col("id")], vec![]])
-        .agg(vec![f::sum(col("val")).expression().clone()])
-        .collect()
-        .unwrap();
+    let spark4 = common::spark4(
+        &s,
+        "dataframe_extra_surface",
+        "grouping sets of the DataFrame API, repartitionById and transpose",
+    );
+    if spark4 {
+        let _ = df
+            .grouping_sets(vec![vec![col("id")], vec![]])
+            .agg(vec![f::sum(col("val")).expression().clone()])
+            .collect()
+            .unwrap();
+    }
 
     // repartition variants + spark_session round-trip.
     assert_eq!(
@@ -836,7 +877,9 @@ fn dataframe_extra_surface() {
             .unwrap(),
         4
     );
-    assert_eq!(df.repartition_by_id(2, col("id")).count().unwrap(), 4);
+    if spark4 {
+        assert_eq!(df.repartition_by_id(2, col("id")).count().unwrap(), 4);
+    }
     // zipWithIndex appends the index column (so one more column than the input).
     let zwi = df.zip_with_index("idx");
     assert!(zwi.columns().unwrap().contains(&"idx".to_string()));
@@ -903,18 +946,20 @@ fn dataframe_extra_surface() {
     // transpose actually swaps rows/columns (server-side Transpose relation): a
     // (k, x, y) frame with rows a/b transposes so the x/y columns become the 2 rows
     // and the first column's values (a, b) become the headers.
-    let tdf = s
-        .sql("SELECT * FROM VALUES ('a',1,2),('b',3,4) AS t(k, x, y)")
-        .unwrap();
-    let transposed = tdf.transpose().unwrap();
-    assert_eq!(transposed.count().unwrap(), 2);
-    let tcols = transposed.columns().unwrap();
-    assert!(tcols.contains(&"a".to_string()) && tcols.contains(&"b".to_string()));
-    // transpose_with_index picks an explicit header column.
-    assert_eq!(
-        tdf.transpose_with_index(col("k")).unwrap().count().unwrap(),
-        2
-    );
+    if spark4 {
+        let tdf = s
+            .sql("SELECT * FROM VALUES ('a',1,2),('b',3,4) AS t(k, x, y)")
+            .unwrap();
+        let transposed = tdf.transpose().unwrap();
+        assert_eq!(transposed.count().unwrap(), 2);
+        let tcols = transposed.columns().unwrap();
+        assert!(tcols.contains(&"a".to_string()) && tcols.contains(&"b".to_string()));
+        // transpose_with_index picks an explicit header column.
+        assert_eq!(
+            tdf.transpose_with_index(col("k")).unwrap().count().unwrap(),
+            2
+        );
+    }
 
     // explain in every mode (simple/extended/codegen/cost/formatted).
     for m in ["simple", "extended", "codegen", "cost", "formatted"] {
@@ -1105,25 +1150,32 @@ fn read_write_roundtrip_surface() {
 
     // XML round-trip (Spark 4.2 has native XML support); jdbc builds a lazy plan
     // (executing it needs a real DB, so just cover the builder).
-    df.write()
-        .mode("overwrite")
-        .option("rowTag", "row")
-        .xml(&p("xml"))
-        .unwrap();
-    assert_eq!(
-        s.read()
+    if common::spark4(&s, "read_write_roundtrip_surface", "the XML data source") {
+        df.write()
+            .mode("overwrite")
             .option("rowTag", "row")
             .xml(&p("xml"))
-            .count()
-            .unwrap(),
-        5
-    );
+            .unwrap();
+        assert_eq!(
+            s.read()
+                .option("rowTag", "row")
+                .xml(&p("xml"))
+                .count()
+                .unwrap(),
+            5
+        );
+    }
     let _ = s
         .read()
         .jdbc("jdbc:h2:mem:covtest", "t", Some(vec!["1=1".to_string()]));
 
     // Cleanup managed tables.
-    for t in ["cov_rw_tbl", "cov_rw_bucketed", "cov_rw_v2"] {
+    for t in [
+        "cov_rw_tbl",
+        "cov_rw_bucketed",
+        "cov_rw_bucketed_0",
+        "cov_rw_v2",
+    ] {
         let _ = s
             .sql(&format!("DROP TABLE IF EXISTS {t}"))
             .unwrap()
@@ -1153,13 +1205,14 @@ fn artifact_and_tag_surface() {
     assert!(s.add_artifact(f1.to_str().unwrap()).is_err());
     s.add_artifacts_with(&[f1.to_str().unwrap()], false, false, true)
         .expect("add_artifact");
-    s.add_artifacts_with(
-        &[f1.to_str().unwrap(), f2.to_str().unwrap()],
-        false,
-        false,
-        true,
-    )
-    .expect("add_artifacts");
+    // A 3.5 server refuses a file that the session has, also one of the same content.
+    let again = "adding the same artifact again";
+    let mut files = vec![f2.to_str().unwrap()];
+    if common::spark4(&s, "artifact_and_tag_surface", again) {
+        files.insert(0, f1.to_str().unwrap());
+    }
+    s.add_artifacts_with(&files, false, false, true)
+        .expect("add_artifacts");
     // copyFromLocalToFs: exercises the client-side named-artifact upload
     // (forward_to_fs/...). A single-node server rejects a *local* destination, but the
     // client upload code we're covering runs before that, so tolerate the server error.
@@ -1192,6 +1245,13 @@ fn ml_estimators_and_transformers() {
     };
 
     let s = session();
+    if !common::spark4(
+        &s,
+        "ml_estimators_and_transformers",
+        "Spark ML over Connect",
+    ) {
+        return;
+    }
     // connect-ML operators expect an array<double> features column, so build it
     // directly in SQL (also gives a plain-double `a`/`b` for VectorAssembler input).
     let df = s
@@ -1572,6 +1632,13 @@ fn logistic_regression_fits_and_predicts_with_cached_models() {
     use spark_connect::DataFrame;
 
     let s = session();
+    if !common::spark4(
+        &s,
+        "logistic_regression_fits_and_predicts_with_cached_models",
+        "Spark ML over Connect",
+    ) {
+        return;
+    }
     let as_features = |df: DataFrame| df.with_column("input", array_to_vector("xs"));
     let training = as_features(s.sql(
         "SELECT array(CAST(x AS DOUBLE)) AS xs,          CAST(CASE WHEN x > 0 THEN 1 ELSE 0 END AS DOUBLE) AS target          FROM VALUES (-4), (-3), (-2), (-1), (1), (2), (3), (4) AS t(x)",
@@ -1685,6 +1752,13 @@ fn logistic_regression_model_is_deleted_from_the_server_when_its_last_owner_is_d
     use spark_connect::DataFrame;
 
     let s = session();
+    if !common::spark4(
+        &s,
+        "logistic_regression_model_is_deleted_from_the_server_when_its_last_owner_is_dropped",
+        "Spark ML over Connect",
+    ) {
+        return;
+    }
     let as_features = |df: DataFrame| df.with_column("input", array_to_vector("xs"));
     let training = as_features(s.sql(
         "SELECT array(CAST(x AS DOUBLE)) AS xs, CAST(CASE WHEN x > 0 THEN 1 ELSE 0 END AS DOUBLE) AS target FROM VALUES (-4), (-3), (-2), (-1), (1), (2), (3), (4) AS t(x)",
@@ -1747,6 +1821,13 @@ fn logistic_regression_default_columns_support_multiclass_training() {
     use spark_connect::DataFrame;
 
     let s = session();
+    if !common::spark4(
+        &s,
+        "logistic_regression_default_columns_support_multiclass_training",
+        "Spark ML over Connect",
+    ) {
+        return;
+    }
     let vectorize = |df: DataFrame| df.with_column("features", array_to_vector("xs"));
     let training = vectorize(
         s.sql(

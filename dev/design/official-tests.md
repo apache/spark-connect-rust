@@ -226,6 +226,33 @@ retries and drift-check runs.
 - **Drop-in mode**: the runner removes `SPARK_SKIP_CONNECT_COMPAT_TESTS` from the test
   environment, because the official Arrow UDTF suite skips itself when it is set.
 
+## Spark 3.5.10
+
+The 3.5.10 suite (`spark35-connect-parity.yml`, `spark35-pandas-parity.yml`; see
+[ci.md](ci.md)) is the official suite at tag `v3.5.10` through our transport, against a 3.5.10
+server. It differs from the 4.3.0 runs in these ways:
+
+- **Compat tests run.** `--run-compat-tests` leaves `SPARK_SKIP_CONNECT_COMPAT_TESTS` unset. In
+  3.5.10 that variable skips most of `test_connect_basic`, all of `test_connect_function` and
+  `test_connect_column`, and the artifact and UDTF tests, so setting it would hide them.
+- **Two lanes.** The remote lane (`--remote sc://localhost:15002`) runs every file except
+  `test_connect_basic`, `test_connect_function`, `test_connect_column` and `test_artifact`, which
+  need a server in the test process. The local lane (`--local-master "local[4]"`, with
+  `--only` naming these four modules, and `SPARK_HOME` and `PYSPARK_SUBMIT_ARGS` giving the
+  distribution and the spark-connect jar) runs them.
+- **Manifests.** `scripts/parity_known_failures_3.5.txt` (sql connect, both lanes) and
+  `scripts/parity_known_failures_3.5_pandas.txt` (`--suite pandas`, the files of
+  `pyspark/pandas/tests/connect`) are given with `--manifest`. Their entries are tests that the
+  reference PySpark 3.5.10 client also fails on the same server, with the reason.
+- **Floors.** `--min-passed N` fails the run when fewer than N tests passed in total.
+- **Pins.** The Python packages are those of Apache's Spark 3.5 client tests (pandas 2.0.3,
+  pyarrow 12.0.1, numpy 1.25.1, grpcio 1.67.0, protobuf 5.29.1, py4j 0.10.9.7).
+- **No pipelines suite.** 3.5.10 has no declarative pipelines.
+
+These gates do not exercise `crates/spark-connect-core/src/legacy.rs`, the rewrites of the
+backport: the official client builds the protobuf messages and our transport sends its bytes as
+they are. The `connect-e2e` job of `spark35-connect-parity.yml` runs the Rust live tests that do.
+
 ## Environment Variables
 
 The runner sets these for each pytest run:

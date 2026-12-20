@@ -120,6 +120,13 @@ fn streaming_native_listener_bus() {
     }
 
     let spark = session();
+    if !common::spark4(
+        &spark,
+        "streaming_native_listener_bus",
+        "the streaming query listener bus",
+    ) {
+        return;
+    }
     let mgr = spark.streams();
     let counter = Arc::new(AtomicUsize::new(0));
     let listener = Arc::new(CountingListener {
@@ -184,6 +191,13 @@ fn streaming_listeners_are_those_of_the_session() {
     }
 
     let spark = session();
+    if !common::spark4(
+        &spark,
+        "streaming_listeners_are_those_of_the_session",
+        "the streaming query listener bus",
+    ) {
+        return;
+    }
     let listener = Arc::new(Recording {
         events: Mutex::new(Vec::new()),
     });
@@ -261,6 +275,13 @@ fn streaming_last_native_owner_drop_cancels_a_quiet_listener_worker() {
     }
 
     let spark = session();
+    if !common::spark4(
+        &spark,
+        "streaming_last_native_owner_drop_cancels_a_quiet_listener_worker",
+        "the streaming query listener bus",
+    ) {
+        return;
+    }
     let manager = spark.streams();
     let (terminated, observed_termination) = mpsc::channel();
     let (dropped, observed_drop) = mpsc::channel();
@@ -345,6 +366,13 @@ fn streaming_listener_readded_from_a_stream_error_receives_events() {
     }
 
     let spark = session();
+    if !common::spark4(
+        &spark,
+        "streaming_listener_readded_from_a_stream_error_receives_events",
+        "the streaming query listener bus",
+    ) {
+        return;
+    }
     let manager = spark.streams();
     let counting = Arc::new(Counting(AtomicUsize::new(0)));
     let failing = Arc::new(FailsThenReadds {
@@ -411,6 +439,13 @@ fn streaming_listener_close_returns_after_a_panicking_progress_handler() {
     }
 
     let spark = session();
+    if !common::spark4(
+        &spark,
+        "streaming_listener_close_returns_after_a_panicking_progress_handler",
+        "the streaming query listener bus",
+    ) {
+        return;
+    }
     let manager = spark.streams();
     manager
         .add_listener(Arc::new(Quiet))

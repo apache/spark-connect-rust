@@ -19,7 +19,7 @@ one.
 
 The Rust client adapts to a Spark 3.5 Connect server; requests to 4.x servers are not changed.
 The client finds out which one it talks to when its first read of the plan-compression conf
-fails with an answer from the server (a 3.5 server has no such conf): it then asks for the Spark
+fails in the way that a 3.5 server, which has no such conf, fails it: it then asks for the Spark
 version and keeps it for the client. For a 3.x server every plan is rewritten before it is sent:
 
 | 4.x request | On a 3.5 server |
@@ -27,12 +27,25 @@ version and keeps it for the client. For a 3.x server every plan is rewritten be
 | `sql()` with arguments | arguments go in `args`/`pos_args`; one that is not a literal is an `UNSUPPORTED_BY_SERVER` error |
 | `SqlCommand` with an `input` relation | the statement is moved into the command's `sql`, `args` and `pos_args` |
 | `withColumnsRenamed` | sent as `rename_columns_map`; a chain (`a`→`b`, `b`→`c`) becomes nested relations to keep its order |
-| `createDataFrame` | the 4.x confs are read one by one with 4.x defaults for the ones that are missing; large data is one cached `CachedLocalRelation` blob |
+| `createDataFrame` | the 4.x confs are read one by one with 4.x defaults for the ones that are missing; the record batches are merged into one, as 3.5 reads only the first; large data is one cached `CachedLocalRelation` blob |
+| `Observation` | 3.5 sends no metric names: they are `observed_metric_0`, `observed_metric_1`, ..., as in PySpark |
 | `stop()` | `UNIMPLEMENTED` from `ReleaseSession` is success |
-| relations and commands that 3.5 lacks (as-of, lateral and nearest-by joins, zip, transpose, table-valued functions, Python data sources, checkpoints, MERGE INTO, SQL that refers to DataFrames, ML, pipelines, listener bus, resource profiles) | `UNSUPPORTED_BY_SERVER` error naming the feature |
+| relations and commands that 3.5 lacks (as-of, lateral and nearest-by joins, zip, transpose, table-valued functions, Python data sources, checkpoints, MERGE INTO, grouping sets, XML, the JSON-to-DDL analysis, the catalog operations added in 4.x, SQL that refers to DataFrames, ML, pipelines, listener bus, resource profiles) | `UNSUPPORTED_BY_SERVER` error naming the feature |
 
-Not done yet: what 3.5 would silently ignore (`try_cast`, collations, `clusterBy`, schema
-evolution), UDFs, streaming listeners, the Python drop-in, and a CI job. Only 3.5.10 is targeted.
+Known gaps on a 3.5 server, which the client does not report:
+
+- `clusterBy`, collations, the name of a streaming source and the real-time trigger are ignored
+- `df["*"]` after a join gives the columns of both sides
+- `metadata_column` reads an ordinary column of that name
+- `try_cast` raises in ANSI mode, and a write with schema evolution fails with an arity error
+- `repartitionById` and cloning a session fail with the server's own error
+- `cache()` of a DataFrame with renamed columns is sent as it is when it is the first request of the
+  client
+
+Not done yet: UDFs, streaming listeners and the Python drop-in. Only 3.5.10 is targeted. CI runs
+the live Rust tests and the official Python Connect and pandas-on-Spark Connect suites against a
+3.5.10 server (`spark35-connect-parity.yml`, `spark35-pandas-parity.yml`). Spark 3.5.10 has no
+declarative pipelines, so there is no pipelines workflow.
 
 ## Rust migration for the 4.3 line
 

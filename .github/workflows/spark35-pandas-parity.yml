@@ -1,0 +1,196 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+# A separate, long-running parity job for the pandas-on-Spark Connect tests of Spark 3.5.10 (all
+# of python/pyspark/pandas/tests/connect), through our Rust transport. See
+# spark35-connect-parity.yml for how the 3.5.10 server is made: no "-connect" package, the
+# spark-connect jar of Maven with --jars. SPARK_SKIP_CONNECT_COMPAT_TESTS is deliberately NOT set:
+# in 3.5.10 it silently skips tests.
+
+name: Pandas Connect Parity (Spark 3.5.10)
+
+# Cancel an in-progress run when a newer commit supersedes it (per workflow + ref).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: [master, "branch-*"]
+  pull_request:
+    branches: [master, "branch-*"]
+  workflow_dispatch:
+
+env:
+  SPARK_VERSION: "3.5.10"
+  SPARK_DIST_PACKAGE: spark-3.5.10-bin-hadoop3
+  SPARK_CONNECT_JAR_URL: https://repo1.maven.org/maven2/org/apache/spark/spark-connect_2.12/3.5.10/spark-connect_2.12-3.5.10.jar
+  SPARK_CONNECT_TESTING_REMOTE: sc://localhost:15002
+  SPARK_TESTING: "1"
+
+jobs:
+  pandas-parity:
+    name: Pandas parity (official 3.5.10 suite via our client)
+    runs-on: ubuntu-latest
+    # Bound the job so a genuinely hung test fails it instead of running to GitHub's 6-hour default.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Cache cargo & target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-spark35-pandas-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-spark35-pandas-
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Apache's own pins for its Spark 3.5 Python client tests (pandas 2.0.3, not 3.x).
+          python -m pip install pytest 'numpy==1.25.1' 'pyarrow==12.0.1' 'pandas==2.0.3' scipy 'matplotlib==3.7.2' jinja2 'plotly<6.0.0' openpyxl 'grpcio==1.67.0' 'grpcio-status==1.67.0' 'protobuf==5.29.1' 'googleapis-common-protos==1.65.0' 'graphviz==0.20.3' 'py4j==0.10.9.7'
+
+      - name: Build the Rust extension into the skin
+        run: |
+          cargo build -p pyspark-rs --release
+          cp target/release/lib_pyspark.so python/pyspark/_pyspark.so
+
+      - name: Cache Spark ${{ env.SPARK_VERSION }} distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/spark-dist
+          key: spark35-dist-${{ env.SPARK_VERSION }}-hadoop3
+
+      - name: Cache the spark-connect jar
+        uses: actions/cache@v4
+        with:
+          path: ~/spark35-jars
+          key: spark35-connect-jar-${{ env.SPARK_VERSION }}
+
+      - name: Download Apache Spark ${{ env.SPARK_VERSION }} and its spark-connect jar
+        id: spark-download
+        run: |
+          if [ ! -d "${HOME}/spark-dist/${SPARK_DIST_PACKAGE}" ]; then
+            scripts/download_spark_dist.sh "${SPARK_VERSION}" "${SPARK_DIST_PACKAGE}" "${HOME}/spark-dist"
+          else
+            echo "Using cached Spark distribution."
+          fi
+          JAR="${HOME}/spark35-jars/spark-connect_2.12-${SPARK_VERSION}.jar"
+          if [ ! -f "${JAR}" ]; then
+            mkdir -p "${HOME}/spark35-jars"
+            curl -fsSL --retry 3 -o "${JAR}" "${SPARK_CONNECT_JAR_URL}"
+          fi
+          expected=$(curl -fsSL --retry 3 "${SPARK_CONNECT_JAR_URL}.sha1" | awk '{print $1}')
+          actual=$(sha1sum "${JAR}" | awk '{print $1}')
+          if [ "${expected}" != "${actual}" ]; then
+            echo "::error::sha1 of the spark-connect jar is ${actual}, expected ${expected}"
+            rm -f "${JAR}"
+            exit 1
+          fi
+          echo "SPARK_HOME=${HOME}/spark-dist/${SPARK_DIST_PACKAGE}" >> "$GITHUB_OUTPUT"
+          echo "SPARK_CONNECT_JAR=${JAR}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Spark ${{ env.SPARK_VERSION }} source (official test files)
+        uses: actions/cache@v4
+        with:
+          path: ~/spark-source
+          key: spark35-source-${{ env.SPARK_VERSION }}
+
+      - name: Clone Apache Spark v${{ env.SPARK_VERSION }} (official test files + reference client)
+        id: spark-source
+        run: |
+          if [ ! -d "${HOME}/spark-source/python" ]; then
+            git clone --depth 1 --branch "v${SPARK_VERSION}" \
+              https://github.com/apache/spark.git "${HOME}/spark-source"
+          else
+            echo "Using cached Spark source."
+          fi
+          echo "SPARK_SOURCE=${HOME}/spark-source" >> "$GITHUB_OUTPUT"
+
+      - name: Start Spark Connect server
+        env:
+          PYSPARK_PYTHON: python
+          PYSPARK_DRIVER_PYTHON: python
+          SPARK_HOME: ${{ steps.spark-download.outputs.SPARK_HOME }}
+          SPARK_CONNECT_JAR: ${{ steps.spark-download.outputs.SPARK_CONNECT_JAR }}
+        run: |
+          # The server timezone is aligned with the client (TZ=UTC below) so that timestamps
+          # round-trip; UTC has no DST gap (see pandas-parity.yml for the reasons).
+          scripts/start_spark35_connect_server.sh \
+            --driver-memory 3g \
+            --conf spark.sql.session.localRelationSizeLimit=1073741824 \
+            --conf spark.sql.session.timeZone=UTC \
+            --conf spark.driver.extraJavaOptions=-Duser.timezone=UTC \
+            --conf spark.executor.extraJavaOptions=-Duser.timezone=UTC
+
+      - name: Pandas Connect parity tests via OUR Rust client
+        id: pandas-parity
+        env:
+          PYTHONUNBUFFERED: "1"
+          TZ: UTC
+          RUST_PYSPARK_SO: ${{ github.workspace }}/python/pyspark/_pyspark.so
+          # Floor of the number of tests that pass: fewer fails the run. 1091 passed when it was
+          # set, without Jinja2.
+          MIN_PASSED: "1080"
+        run: |
+          set -o pipefail
+          python scripts/run_official_tests.py \
+            --suite pandas \
+            --spark "${{ steps.spark-source.outputs.SPARK_SOURCE }}" \
+            --remote "${SPARK_CONNECT_TESTING_REMOTE}" \
+            --jobs 1 \
+            --run-compat-tests \
+            --manifest scripts/parity_known_failures_3.5_pandas.txt \
+            --min-passed "${MIN_PASSED}" \
+            2>&1 | tee /tmp/pandas_parity.log
+
+      - name: Upload pandas parity log + server logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spark35-pandas-parity-py3.11
+          path: |
+            /tmp/pandas_parity.log
+            /tmp/connect-server.log
+            /tmp/spark35-server-logs/
+          if-no-files-found: warn

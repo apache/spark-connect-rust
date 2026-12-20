@@ -56,6 +56,18 @@ pub fn live_session() -> Option<SparkSession> {
     )
 }
 
+/// Whether the server of `spark` is Spark 4.x. Of a 3.x one, prints that the part of `test` that
+/// needs `what`, which Spark 3.5 does not have, is skipped. Gate with it only what 3.5 lacks, by
+/// its protos or its server, never a failure of the client.
+pub fn spark4(spark: &SparkSession, test: &str, what: &str) -> bool {
+    let version = spark.version().expect("the version of the server");
+    let legacy = version.starts_with("3.");
+    if legacy {
+        println!("SKIP {test}: needs Spark 4.x, not {version}: {what}");
+    }
+    !legacy
+}
+
 /// The cases of `tests/golden/<file>` at the repository root, by name. Each line of the file
 /// is a JSON object with the `name` of the case and the `b64` of its message, which is decoded
 /// as `M` and passed to `normalize` before it is kept.

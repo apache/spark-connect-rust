@@ -1,0 +1,12 @@
+# Known environmental failures in the official Spark Connect test suite of Spark 3.5.10 - tests
+# that the reference PySpark 3.5.10 client also fails in the same environment, for reasons
+# OUTSIDE our client. The format is that of parity_known_failures.txt:
+# `<relpath>::Class::method  # <reason>` (relpath relative to <spark>/python). Passed with
+# --manifest to both lanes of the 3.5.10 gate (--remote and --local-master).
+#
+# NB: many UDF and UDTF tests fail for the reference client too if SPARK_HOME of the server is a
+# long path, or if the server has more cores than the 10 rows of a test. Fix that environment
+# instead of listing them here: the 3.5 server cuts an error message at 2048 characters, and the
+# traceback of the Python worker, with that path in every frame, pushes out the text that the
+# tests look for.
+pyspark/sql/tests/connect/test_parity_types.py::TypesParityTests::test_parse_datatype_string  # parses the type with the JVM of a classic SparkContext in the test process, which a client of a remote server does not have

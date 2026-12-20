@@ -1,0 +1,387 @@
+#
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+#
+name: Python Connect Parity (Spark 3.5.10)
+
+# Cancel an in-progress run when a newer commit supersedes it (per workflow + ref).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# Parity of the Rust client with a Spark 3.5.10 Connect server (the 3.5 backport of
+# crates/spark-connect-core/src/legacy.rs). Spark 3.5.10 has no "-connect" package: the server is
+# the plain spark-3.5.10-bin-hadoop3 distribution plus the spark-connect_2.12 jar of Maven, which
+# scripts/start_spark35_connect_server.sh gives it with --jars. Spark 3.5.10 has no declarative
+# pipelines, so there is no pipelines gate. The 4.3.0 workflows are unchanged.
+#
+# SPARK_SKIP_CONNECT_COMPAT_TESTS is deliberately NOT set anywhere in this workflow: in 3.5.10
+# it silently skips hundreds of tests (test_connect_basic, test_connect_function,
+# test_connect_column, the artifact and UDTF tests).
+
+on:
+  push:
+    branches: [master, "branch-*"]
+  pull_request:
+    branches: [master, "branch-*"]
+  workflow_dispatch:
+
+env:
+  SPARK_VERSION: "3.5.10"
+  SPARK_DIST_PACKAGE: spark-3.5.10-bin-hadoop3
+  SPARK_CONNECT_JAR_URL: https://repo1.maven.org/maven2/org/apache/spark/spark-connect_2.12/3.5.10/spark-connect_2.12-3.5.10.jar
+  RUST_PARITY_LOG_DIR: /tmp/parity-test-logs
+  SPARK_CONNECT_TESTING_REMOTE: sc://localhost:15002
+  SPARK_TESTING: "1"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Behavioral e2e tests of the Rust client against a live 3.5.10 server. These are the only
+  # gate that exercises the rewrites of legacy.rs: the official-suite gates below send the raw
+  # bytes that the official client built, which the rewrites never touch.
+  # ---------------------------------------------------------------------------
+  connect-e2e:
+    name: Rust behavioral e2e (Spark 3.5.10)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Cache cargo & target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-spark35-e2e-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-spark35-e2e-
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+
+      - name: Install Python dependencies (server-side UDF workers)
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest 'numpy==1.25.1' 'pyarrow==12.0.1' 'pandas==2.0.3' scipy 'matplotlib==3.7.2' 'plotly<6.0.0' openpyxl 'grpcio==1.67.0' 'grpcio-status==1.67.0' 'protobuf==5.29.1' 'googleapis-common-protos==1.65.0' 'graphviz==0.20.3' 'py4j==0.10.9.7'
+
+      - name: Cache Spark ${{ env.SPARK_VERSION }} distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/spark-dist
+          key: spark35-dist-${{ env.SPARK_VERSION }}-hadoop3
+
+      - name: Cache the spark-connect jar
+        uses: actions/cache@v4
+        with:
+          path: ~/spark35-jars
+          key: spark35-connect-jar-${{ env.SPARK_VERSION }}
+
+      - name: Download Apache Spark ${{ env.SPARK_VERSION }} and its spark-connect jar
+        id: spark-download
+        run: |
+          if [ ! -d "${HOME}/spark-dist/${SPARK_DIST_PACKAGE}" ]; then
+            scripts/download_spark_dist.sh "${SPARK_VERSION}" "${SPARK_DIST_PACKAGE}" "${HOME}/spark-dist"
+          else
+            echo "Using cached Spark distribution."
+          fi
+          JAR="${HOME}/spark35-jars/spark-connect_2.12-${SPARK_VERSION}.jar"
+          if [ ! -f "${JAR}" ]; then
+            mkdir -p "${HOME}/spark35-jars"
+            curl -fsSL --retry 3 -o "${JAR}" "${SPARK_CONNECT_JAR_URL}"
+          fi
+          expected=$(curl -fsSL --retry 3 "${SPARK_CONNECT_JAR_URL}.sha1" | awk '{print $1}')
+          actual=$(sha1sum "${JAR}" | awk '{print $1}')
+          if [ "${expected}" != "${actual}" ]; then
+            echo "::error::sha1 of the spark-connect jar is ${actual}, expected ${expected}"
+            rm -f "${JAR}"
+            exit 1
+          fi
+          echo "SPARK_HOME=${HOME}/spark-dist/${SPARK_DIST_PACKAGE}" >> "$GITHUB_OUTPUT"
+          echo "SPARK_CONNECT_JAR=${JAR}" >> "$GITHUB_OUTPUT"
+
+      - name: Start Spark Connect server
+        env:
+          PYSPARK_PYTHON: python
+          PYSPARK_DRIVER_PYTHON: python
+          SPARK_HOME: ${{ steps.spark-download.outputs.SPARK_HOME }}
+          SPARK_CONNECT_JAR: ${{ steps.spark-download.outputs.SPARK_CONNECT_JAR }}
+        run: |
+          # A small senderMaxStreamSize makes the server end the response stream of every
+          # result over 1 MiB before it is complete, so that the client's reattach path is
+          # exercised (by default it only is for results over 1 GiB or 2 minutes).
+          scripts/start_spark35_connect_server.sh \
+            --driver-memory 3g \
+            --conf spark.sql.session.localRelationSizeLimit=1073741824 \
+            --conf spark.connect.execute.reattachable.senderMaxStreamSize=1048576
+
+      - name: Rust behavioral e2e tests (against the live server)
+        # --nocapture prints the reason of every test that skips itself on a server version.
+        # e2e_spark35 checks the rewrites of crates/spark-connect-core/src/legacy.rs.
+        env:
+          SPARK_REMOTE: sc://localhost:15002
+        run: |
+          cargo test -p apache-spark-connect --no-fail-fast \
+            --test e2e_columns --test e2e_coverage --test e2e_dataframe --test e2e_functions \
+            --test e2e_integration --test e2e_new_methods --test e2e_ops_breadth \
+            --test e2e_session_catalog --test e2e_streaming --test e2e_reattach_drop \
+            --test e2e_spark35 --test raw_relation --test types_roundtrip --test array_literal \
+            --test arrow_map_input --test execute_plan_hook \
+            -- --test-threads=1 --nocapture
+
+      - name: Rust core client integration tests (against the live server)
+        env:
+          SPARK_REMOTE: sc://localhost:15002
+        run: cargo test -p apache-spark-connect-core --test integration_test -- --ignored --nocapture
+
+      - name: Upload server logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spark35-e2e-server-logs
+          path: |
+            /tmp/connect-server.log
+            /tmp/spark35-server-logs/
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # Parity gate: the official 3.5.10 connect suite through our transport (see
+  # scripts/run_official_tests.py), in two lanes:
+  #  - remote: against the server started here, over sc://. This is every file that needs no JVM
+  #    in the test process.
+  #  - local: test_connect_basic, test_connect_function, test_connect_column and test_artifact
+  #    need a Spark server inside the test process (a local[4] JVM), so they cannot run over sc://.
+  # ---------------------------------------------------------------------------
+  connect-parity:
+    name: Connect parity (official 3.5.10 suite via our client)
+    runs-on: ubuntu-latest
+    # Two serial lanes (--jobs 1); bound the job so a hung test fails it.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Cache cargo & target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-spark35-parity-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ runner.os }}-cargo-spark35-parity-
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Apache's own pins for its Spark 3.5 Python client tests.
+          python -m pip install pytest 'numpy==1.25.1' 'pyarrow==12.0.1' 'pandas==2.0.3' scipy 'matplotlib==3.7.2' 'plotly<6.0.0' openpyxl 'grpcio==1.67.0' 'grpcio-status==1.67.0' 'protobuf==5.29.1' 'googleapis-common-protos==1.65.0' 'graphviz==0.20.3' 'py4j==0.10.9.7'
+
+      - name: Build the Rust extension into the skin
+        run: |
+          cargo build -p pyspark-rs --release
+          cp target/release/lib_pyspark.so python/pyspark/_pyspark.so
+
+      - name: Cache Spark ${{ env.SPARK_VERSION }} distribution
+        uses: actions/cache@v4
+        with:
+          path: ~/spark-dist
+          key: spark35-dist-${{ env.SPARK_VERSION }}-hadoop3
+
+      - name: Cache the spark-connect jar
+        uses: actions/cache@v4
+        with:
+          path: ~/spark35-jars
+          key: spark35-connect-jar-${{ env.SPARK_VERSION }}
+
+      - name: Download Apache Spark ${{ env.SPARK_VERSION }} and its spark-connect jar
+        id: spark-download
+        run: |
+          if [ ! -d "${HOME}/spark-dist/${SPARK_DIST_PACKAGE}" ]; then
+            scripts/download_spark_dist.sh "${SPARK_VERSION}" "${SPARK_DIST_PACKAGE}" "${HOME}/spark-dist"
+          else
+            echo "Using cached Spark distribution."
+          fi
+          JAR="${HOME}/spark35-jars/spark-connect_2.12-${SPARK_VERSION}.jar"
+          if [ ! -f "${JAR}" ]; then
+            mkdir -p "${HOME}/spark35-jars"
+            curl -fsSL --retry 3 -o "${JAR}" "${SPARK_CONNECT_JAR_URL}"
+          fi
+          expected=$(curl -fsSL --retry 3 "${SPARK_CONNECT_JAR_URL}.sha1" | awk '{print $1}')
+          actual=$(sha1sum "${JAR}" | awk '{print $1}')
+          if [ "${expected}" != "${actual}" ]; then
+            echo "::error::sha1 of the spark-connect jar is ${actual}, expected ${expected}"
+            rm -f "${JAR}"
+            exit 1
+          fi
+          # A short SPARK_HOME: a 3.5 server cuts an error at 2048 characters, and the traceback of
+          # a Python worker repeats this path, so a longer one cuts off what the UDF tests look for.
+          ln -sfn "${HOME}/spark-dist/${SPARK_DIST_PACKAGE}" /tmp/s35
+          echo "SPARK_HOME=/tmp/s35" >> "$GITHUB_OUTPUT"
+          echo "SPARK_CONNECT_JAR=${JAR}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Spark ${{ env.SPARK_VERSION }} source (official test files)
+        uses: actions/cache@v4
+        with:
+          path: ~/spark-source
+          key: spark35-source-${{ env.SPARK_VERSION }}
+
+      - name: Clone Apache Spark v${{ env.SPARK_VERSION }} (official test files + reference client)
+        id: spark-source
+        run: |
+          if [ ! -d "${HOME}/spark-source/python" ]; then
+            git clone --depth 1 --branch "v${SPARK_VERSION}" \
+              https://github.com/apache/spark.git "${HOME}/spark-source"
+          else
+            echo "Using cached Spark source."
+          fi
+          echo "SPARK_SOURCE=${HOME}/spark-source" >> "$GITHUB_OUTPUT"
+
+      - name: Start Spark Connect server
+        env:
+          PYSPARK_PYTHON: python
+          PYSPARK_DRIVER_PYTHON: python
+          SPARK_HOME: ${{ steps.spark-download.outputs.SPARK_HOME }}
+          SPARK_CONNECT_JAR: ${{ steps.spark-download.outputs.SPARK_CONNECT_JAR }}
+          TZ: UTC
+        run: |
+          # The tests read python/test_support relative to the working directory of the server,
+          # which also gets its warehouse: a directory of its own, with a link to the sources.
+          mkdir -p /tmp/s35-cwd
+          ln -sfn "${{ steps.spark-source.outputs.SPARK_SOURCE }}/python" /tmp/s35-cwd/python
+          cd /tmp/s35-cwd
+          # local[4], as Apache's tests: some count the batches of a partition, so they depend on
+          # the number of cores. The driver gets extra heap, as all files run against this server.
+          "${GITHUB_WORKSPACE}/scripts/start_spark35_connect_server.sh" \
+            --master "local[4]" \
+            --driver-memory 3g \
+            --conf spark.sql.session.localRelationSizeLimit=1073741824
+
+      - name: Parity (remote lane) - official connect suite through OUR Rust client
+        id: parity-remote
+        env:
+          PYTHONUNBUFFERED: "1"   # stream per-file progress into the live log
+          TZ: UTC
+          RUST_PYSPARK_SO: ${{ github.workspace }}/python/pyspark/_pyspark.so
+          # Floor of the number of tests that pass in total: fewer fails the run, so that skips
+          # cannot hide a gap. 863 passed when it was set (193 in the local lane).
+          MIN_PASSED: "855"
+        run: |
+          set -o pipefail
+          # --run-compat-tests leaves SPARK_SKIP_CONNECT_COMPAT_TESTS unset, so that the files run
+          # whole. The four excluded modules need a JVM in the test process: the local lane.
+          python scripts/run_official_tests.py \
+            --spark "${{ steps.spark-source.outputs.SPARK_SOURCE }}" \
+            --remote "${SPARK_CONNECT_TESTING_REMOTE}" \
+            --jobs 1 \
+            --run-compat-tests \
+            --manifest scripts/parity_known_failures_3.5.txt \
+            --exclude "test_connect_basic.py,test_connect_function.py,test_connect_column.py,test_artifact.py" \
+            --min-passed "${MIN_PASSED}" \
+            2>&1 | tee /tmp/parity_remote.log
+
+      - name: Stop Spark Connect server
+        if: always()
+        env:
+          SPARK_HOME: ${{ steps.spark-download.outputs.SPARK_HOME }}
+          SPARK_LOG_DIR: /tmp/spark35-server-logs
+        run: |
+          "${SPARK_HOME}/sbin/stop-connect-server.sh" || true
+          for i in $(seq 1 30); do
+            if ! (echo > /dev/tcp/localhost/15002) 2>/dev/null; then break; fi
+            sleep 1
+          done
+
+      - name: Parity (local lane) - JVM-in-process modules through OUR Rust client
+        id: parity-local
+        env:
+          PYTHONUNBUFFERED: "1"
+          TZ: UTC
+          RUST_PYSPARK_SO: ${{ github.workspace }}/python/pyspark/_pyspark.so
+          # The test process starts its own Connect server in its JVM: it needs the distribution
+          # and the spark-connect jar.
+          SPARK_HOME: ${{ steps.spark-download.outputs.SPARK_HOME }}
+          PYSPARK_SUBMIT_ARGS: --jars ${{ steps.spark-download.outputs.SPARK_CONNECT_JAR }} --driver-memory 3g pyspark-shell
+          MIN_PASSED: "190"
+        run: |
+          set -o pipefail
+          python scripts/run_official_tests.py \
+            --spark "${{ steps.spark-source.outputs.SPARK_SOURCE }}" \
+            --local-master "local[4]" \
+            --jobs 1 \
+            --manifest scripts/parity_known_failures_3.5.txt \
+            --only "pyspark.sql.tests.connect.test_connect_basic,pyspark.sql.tests.connect.test_connect_function,pyspark.sql.tests.connect.test_connect_column,pyspark.sql.tests.connect.client.test_artifact" \
+            --min-passed "${MIN_PASSED}" \
+            2>&1 | tee /tmp/parity_local.log
+
+      - name: Clean the Spark sources
+        # The local lane runs in them and leaves tables there, which the cache must not keep.
+        if: always() && steps.spark-source.outputs.SPARK_SOURCE != ''
+        run: git -C "${{ steps.spark-source.outputs.SPARK_SOURCE }}" clean -fdxq
+
+      - name: Upload parity logs + server logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spark35-parity-ours-py3.11
+          path: |
+            /tmp/parity-test-logs/
+            /tmp/parity_remote.log
+            /tmp/parity_local.log
+            /tmp/connect-server.log
+            /tmp/spark35-server-logs/
+          if-no-files-found: warn

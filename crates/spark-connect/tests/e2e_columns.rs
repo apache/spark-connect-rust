@@ -282,6 +282,13 @@ fn a_star_of_col_or_of_a_name_reads_every_column_as_pyspark() {
     assert_eq!(df.alias("t").select(["t.*"]).columns().unwrap(), names);
     // As PySpark's `df["*"]`, the star of the DataFrame, by its plan ID: of each side of a join.
     assert_eq!(df.select(vec![df.col("*")]).columns().unwrap(), names);
+    if !common::spark4(
+        &s,
+        "a_star_of_col",
+        "the plan ID of a star, df[\"*\"] of a join",
+    ) {
+        return;
+    }
     let other = s.range(1).unwrap();
     let joined = df
         .cross_join(&other)

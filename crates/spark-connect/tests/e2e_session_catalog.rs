@@ -158,8 +158,10 @@ fn session_runtime_helpers() {
     // Derived sessions share the transport but are independent handles.
     let ns = spark.new_session();
     let _ = ns.range(1);
-    let cs = spark.clone_session().expect("clone_session");
-    let _ = cs.range(1);
+    if common::spark4(&spark, "session_runtime_helpers", "CloneSession") {
+        let cs = spark.clone_session().expect("clone_session");
+        let _ = cs.range(1);
+    }
 }
 
 /// The plans, the analyses and the configuration requests built outside the core, as PySpark's
@@ -260,6 +262,13 @@ fn clone_session_copies_the_state_of_the_session() {
         return;
     }
     let spark = session();
+    if !common::spark4(
+        &spark,
+        "clone_session_copies_the_state_of_the_session",
+        "CloneSession",
+    ) {
+        return;
+    }
     spark
         .conf()
         .set("spark.sql.shuffle.partitions", "7")
@@ -340,11 +349,18 @@ fn server_errors_carry_their_condition_and_details() {
         Err(err) => err,
     };
     assert_eq!(err.kind, SparkErrorKind::Parse);
+    // The server's message, which names the condition once.
+    assert_eq!(err.to_string().matches("[PARSE_SYNTAX_ERROR]").count(), 1);
+    if !common::spark4(
+        &spark,
+        "server_errors_carry_their_condition",
+        "FetchErrorDetails and the conditions of errors",
+    ) {
+        return;
+    }
     assert_eq!(err.get_condition().as_deref(), Some("PARSE_SYNTAX_ERROR"));
     assert_eq!(err.get_sql_state().as_deref(), Some("42601"));
     assert_eq!(err.params.get("error").map(String::as_str), Some("'SELEC'"));
-    // The server's message, which names the condition once.
-    assert_eq!(err.to_string().matches("[PARSE_SYNTAX_ERROR]").count(), 1);
     assert!(err
         .get_stacktrace()
         .unwrap()
@@ -408,6 +424,13 @@ fn sql_resolves_the_dataframes_that_the_query_names() {
     use std::collections::HashMap;
 
     let spark = session().new_session();
+    if !common::spark4(
+        &spark,
+        "sql_resolves_the_dataframes",
+        "SQL statements that refer to DataFrames",
+    ) {
+        return;
+    }
     let ids = spark.range(3).expect("range");
     let df = spark
         .sql_with_references(
@@ -457,7 +480,14 @@ fn parse_ddl_parses_on_the_server() {
     );
     assert_eq!(spark.parse_ddl("bigint").expect("parse"), DataType::Long);
     let error = spark.parse_ddl("a INT,").expect_err("a syntax error");
-    assert_eq!(error.error_class, "PARSE_SYNTAX_ERROR");
+    assert!(
+        error.to_string().contains("[PARSE_SYNTAX_ERROR]"),
+        "{error}"
+    );
+    let conditions = "the conditions of server errors";
+    if common::spark4(&spark, "parse_ddl_parses_on_the_server", conditions) {
+        assert_eq!(error.error_class, "PARSE_SYNTAX_ERROR");
+    }
     let _ = spark.stop();
 }
 
@@ -470,6 +500,13 @@ fn json_to_ddl_converts_on_the_server() {
     }
     use spark_connect::types::{DataType, StructField};
     let spark = session();
+    if !common::spark4(
+        &spark,
+        "json_to_ddl_converts_on_the_server",
+        "the DDL of a JSON schema",
+    ) {
+        return;
+    }
     let field = |name: &str, data_type: DataType, nullable: bool| StructField {
         name: name.to_string(),
         data_type,
@@ -509,6 +546,13 @@ fn spatial_json_with_an_epsg_crs_is_read_by_the_server() {
     }
     use spark_connect::types::{DataType, StructField};
     let spark = session();
+    if !common::spark4(
+        &spark,
+        "spatial_json_with_an_epsg_crs_is_read_by_the_server",
+        "spatial types",
+    ) {
+        return;
+    }
     let field = |name: &str, data_type: DataType| StructField {
         name: name.to_string(),
         data_type,
@@ -566,6 +610,13 @@ fn spatial_type_strings_are_read_as_the_server_reads_them() {
         }
     }
     let spark = session();
+    if !common::spark4(
+        &spark,
+        "spatial_type_strings_are_read_as_the_server_reads_them",
+        "spatial types",
+    ) {
+        return;
+    }
     for json in [
         "geometry",
         "geography",
