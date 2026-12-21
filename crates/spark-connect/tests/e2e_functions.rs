@@ -162,6 +162,16 @@ fn random_functions_draw_a_seed_for_each_call_as_pyspark() {
             .map(|row| format!("{:?}", (row.get(0), row.get(1))))
             .collect()
     };
+    for row in df.select(vec![f::rand(), f::rand()]).collect().unwrap() {
+        assert_ne!(row.get(0), row.get(1));
+    }
+    let seeded = |seed: i64| df.select(vec![f::rand_with_seed(seed), f::randn_with_seed(seed)]);
+    assert_eq!(values(&seeded(7)), values(&seeded(7)));
+    assert_ne!(values(&seeded(7)), values(&seeded(8)));
+    let seeds = "the seeds of uuid and shuffle";
+    if !common::spark4(&s, "random_functions_draw_a_seed_for_each_call", seeds) {
+        return;
+    }
     let uuids = df.select(vec![f::uuid(), f::uuid()]);
     for row in uuids.collect().unwrap() {
         assert_ne!(row.get(0), row.get(1));
@@ -170,12 +180,6 @@ fn random_functions_draw_a_seed_for_each_call_as_pyspark() {
     let one = df.select(vec![f::uuid(), lit(0)]);
     let other = df.select(vec![f::uuid(), lit(0)]);
     assert_ne!(values(&one), values(&other));
-    for row in df.select(vec![f::rand(), f::rand()]).collect().unwrap() {
-        assert_ne!(row.get(0), row.get(1));
-    }
-    let seeded = |seed: i64| df.select(vec![f::rand_with_seed(seed), f::randn_with_seed(seed)]);
-    assert_eq!(values(&seeded(7)), values(&seeded(7)));
-    assert_ne!(values(&seeded(7)), values(&seeded(8)));
     let shuffled = |seed: i64| {
         s.sql("SELECT sequence(1, 50) AS a")
             .unwrap()

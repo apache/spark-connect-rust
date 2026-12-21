@@ -1250,8 +1250,10 @@ impl SparkSession {
         // Under `useLargeVarTypes`, the strings and binaries of the IPC are cast to the large types
         // of PySpark's table, which then decides between inline and cached by its size.
         let large = options.use_large_var_types() == Some("true") && has_var_types(&schema);
-        let inline =
-            !large && data.len() < INLINE_IPC_BYTES && data.len() < options.cache_threshold();
+        let inline = !large
+            && !options.is_legacy()
+            && data.len() < INLINE_IPC_BYTES
+            && data.len() < options.cache_threshold();
         let plan = if !inline {
             let reader =
                 arrow::ipc::reader::StreamReader::try_new(std::io::Cursor::new(data), None)

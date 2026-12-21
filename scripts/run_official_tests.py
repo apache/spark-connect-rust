@@ -23,6 +23,13 @@ with our own ``pyspark`` classes (DataFrame, Column, functions, readers, ...). T
 manifest is scripts/dropin_known_failures.txt. Discovery covers the Connect suites of sql,
 ml, errors and logger, minus the local-cluster-only files.
 
+Spark 3.5 (transport mode only) needs two lanes. ``--run-compat-tests`` runs the tests that
+``SPARK_SKIP_CONNECT_COMPAT_TESTS`` would silently skip, against ``--remote``. ``--local-master``
+is for the files that compare Connect with the classic session in the same JVM: each test process
+starts its own Connect server there, of the distribution in ``SPARK_HOME`` with the jars of
+``PYSPARK_SUBMIT_ARGS``. ``--min-passed`` fails the run when fewer tests than that passed, so that
+new skips cannot hide a gap.
+
 Usage:
     RUST_PYSPARK_SO=/repo/python/pyspark/_pyspark.so \
     SPARK_CONNECT_TESTING_REMOTE=sc://localhost:15002 \
@@ -31,6 +38,11 @@ Usage:
     RUST_PYSPARK_SO=/repo/python/pyspark/_pyspark.so \
     SPARK_CONNECT_TESTING_REMOTE=sc://localhost:15002 \
     python3 scripts/run_official_tests.py --dropin --spark ~/spark-source
+
+    RUST_PYSPARK_SO=/repo/python/pyspark/_pyspark.so SPARK_HOME=~/spark-3.5.10-bin-hadoop3 \
+    PYSPARK_SUBMIT_ARGS="--jars spark-connect_2.12-3.5.10.jar pyspark-shell" \
+    python3 scripts/run_official_tests.py --spark ~/spark-3.5.10-source \
+        --local-master "local[4]" --only pyspark.sql.tests.connect.test_connect_basic
 """
 
 from __future__ import annotations
@@ -38,6 +50,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import functools
+import json
 import os
 import re
 import shutil
@@ -106,7 +119,84 @@ SLOW_FILE_TIMEOUTS = {
     # 387 tests, most with a Python worker on the server: 145-204 s on CI runners, 466 s on a
     # loaded machine, so the 360 s default leaves little margin.
     "test_parity_udtf.py": 1200,
+    # Spark 3.5.10 pandas-on-Spark (--suite pandas): 345-360 s each on CI runners, at the 360 s
+    # default, where ops_on_diff_frames timed out (whole file p=0).
+    "test_parity_ops_on_diff_frames.py": 1200,
+    "test_parity_ops_on_diff_frames_groupby.py": 1200,
+    "test_parity_pivot.py": 1200,
 }
+
+# The per-file timeout when --timeout is not given, by suite: the pandas files are slower
+# (many take 1-4 min on a CI runner).
+DEFAULT_TIMEOUTS = {"sql": 360, "pandas": 600}
+
+# Measured seconds per file of the Spark 3.5.10 pandas suite on a CI runner (run 50647500739),
+# for the files of 60 s or more, by path under tests/connect/ (basenames repeat across its
+# subdirectories); --shard balances on them, with SHARD_DEFAULT_SECONDS for every
+# other file. Only balance depends on them: a missing or stale entry never drops a file.
+SHARD_FILE_SECONDS = {
+    "test_parity_ops_on_diff_frames.py": 360,
+    "test_parity_ops_on_diff_frames_groupby.py": 351,
+    "computation/test_parity_pivot.py": 345,
+    "indexes/test_parity_datetime.py": 235,
+    "indexes/test_parity_base.py": 209,
+    "test_parity_resample.py": 190,
+    "test_parity_reshape.py": 184,
+    "data_type_ops/test_parity_num_arithmetic.py": 175,
+    "test_parity_stats.py": 116,
+    "test_parity_ewm.py": 115,
+    "test_parity_expanding.py": 102,
+    "groupby/test_parity_describe.py": 100,
+    "diff_frames_ops/test_parity_dot_series.py": 99,
+    "diff_frames_ops/test_parity_dot_frame.py": 99,
+    "frame/test_parity_take.py": 97,
+    "test_parity_rolling.py": 93,
+    "test_parity_ops_on_diff_frames_groupby_expanding.py": 91,
+    "data_type_ops/test_parity_boolean_ops.py": 91,
+    "computation/test_parity_missing_data.py": 86,
+    "groupby/test_parity_stat.py": 77,
+    "frame/test_parity_reshaping.py": 74,
+    "series/test_parity_arg_ops.py": 71,
+    "computation/test_parity_corrwith.py": 70,
+    "groupby/test_parity_head_tail.py": 68,
+    "groupby/test_parity_apply_func.py": 68,
+    "test_parity_namespace.py": 65,
+    "groupby/test_parity_groupby.py": 63,
+    "diff_frames_ops/test_parity_index.py": 60,
+}
+SHARD_DEFAULT_SECONDS = 20
+
+
+def parse_shard(text: str) -> tuple[int, int]:
+    """Parse ``K/N`` (1 <= K <= N) into ``(K, N)``."""
+    m = re.fullmatch(r"(\d+)/(\d+)", text.strip())
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        raise argparse.ArgumentTypeError(f"--shard must be K/N with 1 <= K <= N, not {text!r}")
+    return int(m.group(1)), int(m.group(2))
+
+
+def _shard_seconds(f: Path) -> int:
+    """The measured seconds of a test file, by its path under tests/connect/."""
+    path = f.as_posix()
+    i = path.rfind("/tests/connect/")
+    key = path[i + len("/tests/connect/") :] if i >= 0 else f.name
+    return SHARD_FILE_SECONDS.get(key, SHARD_DEFAULT_SECONDS)
+
+
+def shard_files(files: list[Path], k: int, n: int) -> list[Path]:
+    """The files of shard ``k`` of ``n``: longest first, each to the least-loaded shard.
+
+    Deterministic for the same file list, so the shards of one run never overlap and together
+    hold every file. The result keeps discovery order.
+    """
+    loads = [0] * n
+    owner: dict[Path, int] = {}
+    for f in sorted(files, key=lambda f: (-_shard_seconds(f), str(f))):
+        i = min(range(n), key=lambda j: (loads[j], j))
+        owner[f] = i
+        loads[i] += _shard_seconds(f)
+    return [f for f in files if owner[f] == k - 1]
+
 
 _FAIL_RE = re.compile(r"^(?:FAILED|ERROR)\s+(\S+)")
 # NB: pytest pluralizes "error" -> "errors" in the summary; `error\b` would miss it
@@ -124,12 +214,19 @@ _SUMMARY_RE = re.compile(
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def discover(spark_py: Path):
-    # Scoped to sql/tests/connect (mirrors gen_parity_skiplist and the old gate): the
+# The test files that --suite discovers.
+SUITE_SCOPE = {
+    "sql": "/sql/tests/connect/",
+    "pandas": "/pandas/tests/connect/",
+}
+
+
+def discover(spark_py: Path, suite: str = "sql"):
+    # By default scoped to sql/tests/connect (mirrors gen_parity_skiplist and the old gate): the
     # ml/pandas connect suites need extra deps (torch, sklearn, ...) CI does not install.
     out = []
     for p in sorted(spark_py.rglob("test_*.py")):
-        if "/sql/tests/connect/" in str(p).replace(os.sep, "/"):
+        if SUITE_SCOPE[suite] in str(p).replace(os.sep, "/"):
             out.append(p)
     return out
 
@@ -253,6 +350,8 @@ def run_ours(
     timeout: int,
     select_only=False,
     dropin=False,
+    run_compat_tests=False,
+    local_master=None,
 ):
     env = dict(os.environ)
     # A fixed hash seed, as the default seed of a pyspark.ml estimator is
@@ -261,7 +360,7 @@ def run_ours(
     # test_crossvalidator_with_random_forest_classifier trains a fold on one label and fails,
     # for the reference client as for ours.
     env["PYTHONHASHSEED"] = "0"
-    env["SPARK_CONNECT_TESTING_REMOTE"] = remote
+    env["SPARK_CONNECT_TESTING_REMOTE"] = local_master or remote
     env["SPARK_TESTING"] = "1"
     if dropin:
         # The drop-in itself: no transport. scripts/ is on the path only for the deselect
@@ -277,7 +376,19 @@ def run_ours(
         # classes of the official connect tests (pyspark/testing/connectutils.py, setUpClass)
         # build a classic session unless is_remote_only() is True, which this variable forces;
         # without it they error at setup.
-        env["SPARK_SKIP_CONNECT_COMPAT_TESTS"] = "1"
+        # --run-compat-tests removes it instead, for Spark 3.5: its base classes do not need it,
+        # and hundreds of its tests skip themselves whenever it is set.
+        if run_compat_tests or local_master:
+            env.pop("SPARK_SKIP_CONNECT_COMPAT_TESTS", None)
+        else:
+            env["SPARK_SKIP_CONNECT_COMPAT_TESTS"] = "1"
+        if local_master:
+            # The test process starts a classic session with the Connect plugin, which these
+            # would turn into a client of another server; its workers run this interpreter.
+            env.pop("SPARK_REMOTE", None)
+            env.pop("SPARK_CONNECT_MODE_ENABLED", None)
+            env.setdefault("PYSPARK_PYTHON", sys.executable)
+            env.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
         env["PYTHONPATH"] = os.pathsep.join([str(REPO / "scripts"), str(spark_py)])
         env["RUST_PYSPARK_SO"] = os.environ["RUST_PYSPARK_SO"]
         plugin = "rust_transport_plugin"
@@ -289,7 +400,10 @@ def run_ours(
     # prefix path silently matches nothing and voids the whole manifest. Suffix matching
     # in the plugin is rootdir-independent. Run from spark_py (as Apache's ./python/
     # run-tests does) with the file passed relative to it.
-    rel_file = test_file.relative_to(spark_py).as_posix()
+    # With a local server, run from the root of the Spark tree, as Apache's script does: there
+    # `python/test_support/...`, which the tests give to open() and to the server, exists.
+    cwd = spark_py.parent if local_master else spark_py
+    rel_file = test_file.relative_to(cwd).as_posix()
     # select_only: run ONLY the listed tests (the drift check); otherwise deselect them.
     env["RUST_PARITY_SELECT_ONLY" if select_only else "RUST_PARITY_DESELECT"] = "\n".join(deselect)
     args = [
@@ -307,7 +421,7 @@ def run_ours(
     args.append(rel_file)
     try:
         r = subprocess.run(
-            args, env=env, cwd=str(spark_py), capture_output=True, text=True, timeout=timeout
+            args, env=env, cwd=str(cwd), capture_output=True, text=True, timeout=timeout
         )
         text = r.stdout + "\n" + r.stderr
     except subprocess.TimeoutExpired as exc:
@@ -338,8 +452,38 @@ def run_ours(
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--spark", required=True, help="Spark source tree (has python/)")
-    ap.add_argument(
+    server = ap.add_mutually_exclusive_group()
+    server.add_argument(
         "--remote", default=os.environ.get("SPARK_CONNECT_TESTING_REMOTE", "sc://localhost:15002")
+    )
+    server.add_argument(
+        "--local-master",
+        default=None,
+        metavar="MASTER",
+        help="Run without a server: each test process starts its own Connect server, with this "
+        'Spark master (e.g. "local[4]"), in its own JVM. Takes the distribution from SPARK_HOME '
+        "and the spark-connect jar from PYSPARK_SUBMIT_ARGS. Implies --run-compat-tests.",
+    )
+    ap.add_argument(
+        "--run-compat-tests",
+        action="store_true",
+        help="Do not set SPARK_SKIP_CONNECT_COMPAT_TESTS (and remove it from the environment): "
+        "in Spark 3.5 hundreds of Connect tests skip themselves when it is set.",
+    )
+    ap.add_argument(
+        "--suite",
+        choices=sorted(SUITE_SCOPE),
+        default="sql",
+        help="The official Connect suite to discover: sql/tests/connect (default) or "
+        "pandas/tests/connect.",
+    )
+    ap.add_argument(
+        "--min-passed",
+        type=int,
+        default=0,
+        metavar="N",
+        help="Fail if fewer than N tests passed in total, so that tests that are skipped or no "
+        "longer discovered cannot go unnoticed.",
     )
     ap.add_argument(
         "--dropin",
@@ -351,7 +495,28 @@ def main():
     )
     ap.add_argument("--manifest", default=None)
     ap.add_argument("--jobs", type=int, default=1)
-    ap.add_argument("--timeout", type=int, default=360)
+    ap.add_argument(
+        "--timeout",
+        type=int,
+        default=None,
+        help="Per-file timeout in seconds (default: 360, or 600 with --suite pandas); "
+        "SLOW_FILE_TIMEOUTS raises it for known slow files.",
+    )
+    ap.add_argument(
+        "--shard",
+        type=parse_shard,
+        default=None,
+        metavar="K/N",
+        help="Run only shard K of N of the discovered files (balanced on SHARD_FILE_SECONDS), "
+        "for running the suite on N machines at once. Combine with --summary-json and "
+        "scripts/aggregate_parity_shards.py, which checks the floor over every shard.",
+    )
+    ap.add_argument(
+        "--summary-json",
+        default=None,
+        metavar="PATH",
+        help="Write the run's counts and unexpected failures to PATH as JSON.",
+    )
     ap.add_argument(
         "--retries",
         type=int,
@@ -387,6 +552,16 @@ def main():
         "when --only is set.",
     )
     args = ap.parse_args()
+    if args.timeout is None:
+        args.timeout = DEFAULT_TIMEOUTS[args.suite]
+    if args.dropin and (args.local_master or args.suite != "sql"):
+        ap.error("--dropin cannot be combined with --local-master or --suite")
+    if args.local_master and not os.path.isfile(
+        os.path.join(os.environ.get("SPARK_HOME", ""), "bin", "spark-submit")
+    ):
+        ap.error(
+            "--local-master needs SPARK_HOME to be a Spark distribution (with bin/spark-submit)"
+        )
 
     if not os.environ.get("RUST_PYSPARK_SO"):
         print("!! set RUST_PYSPARK_SO to the built extension")
@@ -428,16 +603,26 @@ def _run(args, spark_py: Path, manifest: Path):
             drop = {x.strip() for x in args.exclude.split(",") if x.strip()}
             files = [f for f in files if f.name not in drop]
     else:
-        files = discover(spark_py)
+        files = discover(spark_py, args.suite)
         if args.exclude:
             drop = {x.strip() for x in args.exclude.split(",") if x.strip()}
             files = [f for f in files if f.name not in drop]
     if not files:
         print("!! no connect test files found under", spark_py)
         return 2
+    discovered = len(files)
+    if args.shard:
+        k, n = args.shard
+        files = shard_files(files, k, n)
+        print(f"Shard {k}/{n}: {len(files)} of {discovered} files.", flush=True)
 
     # Every run (tests, retries, drift check) goes through the same runner, in the mode.
-    run = functools.partial(run_ours, dropin=args.dropin)
+    run = functools.partial(
+        run_ours,
+        dropin=args.dropin,
+        run_compat_tests=args.run_compat_tests,
+        local_master=args.local_master,
+    )
 
     per_file, whole_file = load_manifest(manifest)
     n_skip = sum(len(v) for v in per_file.values())
@@ -465,7 +650,7 @@ def _run(args, spark_py: Path, manifest: Path):
         deselect = per_file.get(rel, [])
         # Slow-but-deterministic files get a larger per-file timeout (see
         # SLOW_FILE_TIMEOUTS); everything else uses the default cap.
-        file_timeout = SLOW_FILE_TIMEOUTS.get(tf.name, args.timeout)
+        file_timeout = max(SLOW_FILE_TIMEOUTS.get(tf.name, 0), args.timeout)
         counts, failed_ids = run(tf, spark_py, args.remote, deselect, file_timeout)
         # Retry ONLY the event-timing-driven files (see FLAKY_FILES): for them a flake
         # clears on a fresh run while a genuine failure persists. Deterministic files
@@ -480,12 +665,15 @@ def _run(args, spark_py: Path, manifest: Path):
 
     failures = []  # (file, [nodeids])
     done = 0
+    total_passed = total_skipped = 0
     ex = concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs))
     for name, counts, failed_ids, skipped_file, attempts in ex.map(work, files):
         done += 1
         if skipped_file:
             print(f"[{done}/{len(files)}] skip(env)  {name}", flush=True)
             continue
+        total_passed += counts["passed"]
+        total_skipped += counts["skipped"]
         bad = is_bad(counts)
         tag = "FAIL" if bad else "ok"
         retry_note = f" (after {attempts} attempts)" if attempts > 1 else ""
@@ -525,22 +713,38 @@ def _run(args, spark_py: Path, manifest: Path):
         if now_passing:
             print(
                 "\nDrift check: skiplisted tests that now PASS (candidates to remove "
-                "from\nscripts/parity_known_failures.txt so the gate exercises them):"
+                f"from\nscripts/{manifest.name} so the gate exercises them):"
             )
             for rel, npass, nskip in now_passing:
                 print(f"  {rel}: {npass} passed, {nskip} skipped")
 
-    print(f"\n{len(failures)} file(s) with unexpected failures out of {len(files)}.")
+    print(f"\nTotal: {total_passed} passed, {total_skipped} skipped.")
+    too_few = total_passed < args.min_passed
+    if too_few:
+        print(
+            f"!! only {total_passed} tests passed, fewer than --min-passed {args.min_passed}: "
+            "tests fail, are skipped, or are no longer discovered."
+        )
+    print(f"{len(failures)} file(s) with unexpected failures out of {len(files)}.")
     if failures:
         print(
             "\nUnexpected failures (a regression, or a new environmental failure to add\n"
-            "to scripts/parity_known_failures.txt via scripts/gen_parity_skiplist.py):"
+            f"to scripts/{manifest.name} via scripts/gen_parity_skiplist.py):"
         )
         for _name, ids in failures:
             for nid in ids:
                 print(f"  {nid}")
-        return 1
-    return 0
+    if args.summary_json:
+        summary = {
+            "shard": list(args.shard) if args.shard else None,
+            "discovered": discovered,
+            "files": len(files),
+            "passed": total_passed,
+            "skipped": total_skipped,
+            "failures": [nid for _name, ids in failures for nid in ids],
+        }
+        Path(args.summary_json).write_text(json.dumps(summary, indent=2) + "\n")
+    return 1 if failures or too_few else 0
 
 
 if __name__ == "__main__":

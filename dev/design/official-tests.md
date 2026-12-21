@@ -148,6 +148,7 @@ usage: run_official_tests.py [-h] --spark SPARK [--remote REMOTE] [--dropin]
                              [--manifest MANIFEST] [--jobs JOBS]
                              [--timeout TIMEOUT] [--retries RETRIES]
                              [--no-drift-check] [--only ONLY] [--exclude EXCLUDE]
+                             [--shard K/N] [--summary-json PATH]
 
 Arguments:
   --spark SPARK
@@ -170,7 +171,15 @@ Arguments:
       Files to run in parallel. Default: 1 (CI runs serially)
 
   --timeout TIMEOUT
-      Per-file timeout in seconds. Default: 360
+      Per-file timeout in seconds. Default: 360, or 600 with --suite pandas
+
+  --shard K/N
+      Run only shard K of N of the discovered files, balanced on the measured times of
+      SHARD_FILE_SECONDS, to run a suite on N machines at once
+
+  --summary-json PATH
+      Write the counts and unexpected failures of the run to PATH, for
+      scripts/aggregate_parity_shards.py to check the shards together
 
   --retries RETRIES
       Extra attempts for the event-timing-driven files only (FLAKY_FILES). Default: 2
@@ -219,12 +228,43 @@ retries and drift-check runs.
   attempts. These are the event-timing-driven streaming files, such as
   `test_parity_streaming.py`, `test_parity_listener.py` and `test_parity_observation.py`.
   All other files run once.
-- **Timeouts**: `--timeout` (360 seconds) applies to each file. `test_parity_arrow_python_udf.py`
-  and `test_parity_udtf.py` get 1200 seconds.
+- **Timeouts**: `--timeout` (360 seconds, 600 with `--suite pandas`) applies to each file. The
+  files of `SLOW_FILE_TIMEOUTS` get 1200 seconds: `test_parity_arrow_python_udf.py`,
+  `test_parity_udtf.py` and the three slowest 3.5.10 pandas files.
 - **Pass or fail per file**: a file fails when pytest exits nonzero, when it times out, or
   when its summary shows failures or errors. Exit code 5 (no tests collected) counts as ok.
 - **Drop-in mode**: the runner removes `SPARK_SKIP_CONNECT_COMPAT_TESTS` from the test
   environment, because the official Arrow UDTF suite skips itself when it is set.
+
+## Spark 3.5.10
+
+The 3.5.10 suite (`spark35-connect-parity.yml`, `spark35-pandas-parity.yml`; see
+[ci.md](ci.md)) is the official suite at tag `v3.5.10` through our transport, against a 3.5.10
+server. It differs from the 4.3.0 runs in these ways:
+
+- **Compat tests run.** `--run-compat-tests` leaves `SPARK_SKIP_CONNECT_COMPAT_TESTS` unset. In
+  3.5.10 that variable skips most of `test_connect_basic`, all of `test_connect_function` and
+  `test_connect_column`, and the artifact and UDTF tests, so setting it would hide them.
+- **Two lanes.** The remote lane (`--remote sc://localhost:15002`) runs every file except
+  `test_connect_basic`, `test_connect_function`, `test_connect_column` and `test_artifact`, which
+  need a server in the test process. The local lane (`--local-master "local[4]"`, with
+  `--only` naming these four modules, and `SPARK_HOME` and `PYSPARK_SUBMIT_ARGS` giving the
+  distribution and the spark-connect jar) runs them.
+- **Manifests.** `scripts/parity_known_failures_3.5.txt` (sql connect, both lanes) and
+  `scripts/parity_known_failures_3.5_pandas.txt` (`--suite pandas`, the files of
+  `pyspark/pandas/tests/connect`) are given with `--manifest`. Their entries are tests that the
+  reference PySpark 3.5.10 client also fails on the same server, with the reason.
+- **Floors.** `--min-passed N` fails the run when fewer than N tests passed in total.
+- **Shards.** The pandas suite runs as `--shard 1/4` to `4/4` on four runners, and
+  `scripts/aggregate_parity_shards.py` checks their `--summary-json` files together, with the
+  floor over all of them.
+- **Pins.** The Python packages are those of Apache's Spark 3.5 client tests (pandas 2.0.3,
+  pyarrow 12.0.1, numpy 1.25.1, grpcio 1.67.0, protobuf 5.29.1, py4j 0.10.9.7).
+- **No pipelines suite.** 3.5.10 has no declarative pipelines.
+
+These gates do not exercise `crates/spark-connect-core/src/legacy.rs`, the rewrites of the
+backport: the official client builds the protobuf messages and our transport sends its bytes as
+they are. The `connect-e2e` job of `spark35-connect-parity.yml` runs the Rust live tests that do.
 
 ## Environment Variables
 

@@ -3,6 +3,8 @@
 //! so they run everywhere and pin the large `to_proto`/`from_proto`/`json`/`from_json`
 //! match arms.
 
+mod common;
+
 use std::collections::BTreeMap;
 
 use spark_connect::types::{DataType, Metadata, StructField};
@@ -769,6 +771,9 @@ fn from_ddl_not_null_and_comment_agree_with_the_server_parser() {
         .remote(&url)
         .get_or_create()
         .expect("session");
+    // Forms that the grammar of Spark 3.5 does not have: `TIME`, and a comment of several strings.
+    let spark4 = common::spark4(&session, "from_ddl_not_null_and_comment", "TIME and 'x' ''");
+    let of_spark4 = ["a INT COMMENT 'x' ''", "struct<`a b`: TIME(3) NOT NULL>"];
     for ddl in [
         "x INT NOT NULL",
         "`이름` INT NOT NULL, `café` STRING COMMENT 'c'",
@@ -790,6 +795,9 @@ fn from_ddl_not_null_and_comment_agree_with_the_server_parser() {
         "a decimal(10, 2) NOT NULL",
         "a interval day to second NOT NULL",
     ] {
+        if !spark4 && of_spark4.contains(&ddl) {
+            continue;
+        }
         let server = session
             .parse_ddl(ddl)
             .unwrap_or_else(|e| panic!("{ddl}: {e:?}"));
@@ -1023,6 +1031,19 @@ fn from_ddl_interval_colon_and_spellings_agree_with_the_server_parser() {
         .remote(&url)
         .get_or_create()
         .expect("session");
+    // The type spellings that the grammar of Spark 3.5 does not have.
+    let spellings = "time, timestamp(n) and time zone spellings of types";
+    let spark4 = common::spark4(&session, "from_ddl_interval_colon_and_spellings", spellings);
+    let of_spark4 = [
+        "timestamp without time zone",
+        "timestamp with local time zone",
+        "timestamp(6) with local time zone",
+        "timestamp(9)",
+        "timestamp(9) without time zone",
+        "time without time zone",
+        "a timestamp without time zone",
+        "a: timestamp with local time zone",
+    ];
     for ddl in [
         "interval",
         "interval year",
@@ -1058,6 +1079,9 @@ fn from_ddl_interval_colon_and_spellings_agree_with_the_server_parser() {
         "a timestamp without time zone",
         "a: timestamp with local time zone",
     ] {
+        if !spark4 && of_spark4.contains(&ddl) {
+            continue;
+        }
         let server = session
             .parse_ddl(ddl)
             .unwrap_or_else(|e| panic!("{ddl}: {e:?}"));
@@ -1093,6 +1117,9 @@ fn ddl_collations_and_trailing_whitespace_agree_with_the_server_parser() {
         .remote(&url)
         .get_or_create()
         .expect("session");
+    if !common::spark4(&session, "ddl_collations", "collations and TIME") {
+        return;
+    }
     for ddl in [
         "string collate `UTF8_LCASE`",
         "string collate `system`.`builtin`.`utf8_lcase`",

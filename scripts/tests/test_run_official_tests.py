@@ -16,7 +16,9 @@
 
 """Preserve actionable pytest diagnostics without changing parity gate results."""
 
+import contextlib
 import importlib.util
+import io
 import os
 import subprocess
 import tempfile
@@ -242,6 +244,207 @@ class DropinTests(unittest.TestCase):
                     self.assertEqual(tests, by_design.get(path, []), path)
         listed = list(per_file) + list(whole_file)
         self.assertTrue(all(p.startswith(runner.DROPIN_SCOPE) for p in listed))
+
+
+class Spark35LaneTests(unittest.TestCase):
+    REL = "pyspark/sql/tests/connect/test_example.py"
+
+    def _env(self, environ=None, **kwargs):
+        """The environment that run_ours gives to pytest."""
+        result = subprocess.CompletedProcess([], 0, "1 passed in 0.1s", "")
+        with tempfile.TemporaryDirectory() as td:
+            spark_py = Path(td) / "python"
+            test_file = spark_py / self.REL
+            environ = {"RUST_PYSPARK_SO": "test.so", **(environ or {})}
+            with (
+                patch.dict(os.environ, environ, clear=True),
+                patch.object(runner.subprocess, "run", return_value=result) as run,
+            ):
+                runner.run_ours(test_file, spark_py, "sc://localhost:1", [], 10, **kwargs)
+        self.assertIn(run.call_args.args[0][-1], (self.REL, f"python/{self.REL}"))
+        self.assertEqual(
+            Path(run.call_args.kwargs["cwd"], run.call_args.args[0][-1]).resolve(),
+            test_file.resolve(),
+        )
+        return run.call_args.kwargs["env"]
+
+    def test_compat_tests_are_skipped_by_default(self):
+        env = self._env({"SPARK_REMOTE": "sc://other"})
+        self.assertEqual(env["SPARK_SKIP_CONNECT_COMPAT_TESTS"], "1")
+        self.assertEqual(env["SPARK_CONNECT_TESTING_REMOTE"], "sc://localhost:1")
+        self.assertEqual(env["SPARK_REMOTE"], "sc://other")
+        self.assertNotIn("PYSPARK_PYTHON", env)
+
+    def test_run_compat_tests_removes_the_variable(self):
+        env = self._env({"SPARK_SKIP_CONNECT_COMPAT_TESTS": "1"}, run_compat_tests=True)
+        self.assertNotIn("SPARK_SKIP_CONNECT_COMPAT_TESTS", env)
+        self.assertEqual(env["SPARK_CONNECT_TESTING_REMOTE"], "sc://localhost:1")
+
+    def test_local_master_runs_a_server_in_the_test_process(self):
+        environ = {
+            "SPARK_SKIP_CONNECT_COMPAT_TESTS": "1",
+            "SPARK_REMOTE": "sc://other",
+            "SPARK_HOME": "/dist",
+            "PYSPARK_SUBMIT_ARGS": "--jars x.jar pyspark-shell",
+        }
+        env = self._env(environ, local_master="local[4]")
+        self.assertEqual(env["SPARK_CONNECT_TESTING_REMOTE"], "local[4]")
+        self.assertNotIn("SPARK_SKIP_CONNECT_COMPAT_TESTS", env)
+        self.assertNotIn("SPARK_REMOTE", env)
+        self.assertEqual(env["SPARK_HOME"], "/dist")
+        self.assertEqual(env["PYSPARK_SUBMIT_ARGS"], "--jars x.jar pyspark-shell")
+        self.assertEqual(env["PYSPARK_PYTHON"], runner.sys.executable)
+
+    def _main(self, *argv, counts=None, environ=None):
+        """The exit code and output of main(), each file of the suite giving `counts`."""
+        counts = counts or {"passed": 3, "failed": 0, "error": 0, "skipped": 1, "rc": 0}
+        out = io.StringIO()
+        with tempfile.TemporaryDirectory() as td:
+            for suite in ("sql", "pandas"):
+                path = Path(td) / f"python/pyspark/{suite}/tests/connect/test_{suite}.py"
+                path.parent.mkdir(parents=True)
+                path.touch()
+            with (
+                patch.dict(os.environ, {"RUST_PYSPARK_SO": "x", **(environ or {})}, clear=True),
+                patch.object(runner, "run_ours", return_value=(counts, [])),
+                patch.object(runner.sys, "argv", ["runner", "--spark", td, *argv]),
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(out),
+            ):
+                try:
+                    code = runner.main()
+                except SystemExit as e:
+                    code = e.code
+        return code, out.getvalue()
+
+    def test_min_passed_fails_a_run_with_too_few_passed_tests(self):
+        code, out = self._main("--min-passed", "3")
+        self.assertEqual(code, 0)
+        self.assertIn("Total: 3 passed, 1 skipped.", out)
+        code, out = self._main("--min-passed", "4")
+        self.assertEqual(code, 1)
+        self.assertIn("fewer than --min-passed 4", out)
+
+    def test_shard_and_summary_json(self):
+        with tempfile.TemporaryDirectory() as out_dir:
+            path = Path(out_dir) / "summary.json"
+            code, out = self._main(
+                "--suite", "pandas", "--shard", "1/1", "--summary-json", str(path)
+            )
+            self.assertEqual(code, 0)
+            self.assertIn("Shard 1/1: 1 of 1 files.", out)
+            summary = runner.json.loads(path.read_text())
+        self.assertEqual(
+            summary,
+            {
+                "shard": [1, 1],
+                "discovered": 1,
+                "files": 1,
+                "passed": 3,
+                "skipped": 1,
+                "failures": [],
+            },
+        )
+
+    def test_suite_selects_the_files(self):
+        self.assertIn("test_sql.py", self._main()[1])
+        out = self._main("--suite", "pandas")[1]
+        self.assertIn("test_pandas.py", out)
+        self.assertNotIn("test_sql.py", out)
+
+    def test_local_master_needs_a_spark_home_and_no_remote(self):
+        code, out = self._main("--local-master", "local[4]")
+        self.assertEqual(code, 2)
+        self.assertIn("SPARK_HOME", out)
+        code, out = self._main("--local-master", "local[4]", "--remote", "sc://localhost")
+        self.assertEqual(code, 2)
+        self.assertIn("not allowed with", out)
+
+
+AGG_SPEC = importlib.util.spec_from_file_location(
+    "aggregate_parity_shards",
+    Path(__file__).resolve().parents[1] / "aggregate_parity_shards.py",
+)
+aggregator = importlib.util.module_from_spec(AGG_SPEC)
+AGG_SPEC.loader.exec_module(aggregator)
+
+
+class ShardTests(unittest.TestCase):
+    FILES = [
+        Path(f"python/pyspark/pandas/tests/connect/{n}")
+        for n in (*runner.SHARD_FILE_SECONDS, "test_a.py", "frame/test_a.py")
+    ]
+
+    def test_shards_do_not_overlap_and_cover_every_file(self):
+        for n in (1, 2, 3, 4, 7):
+            shards = [runner.shard_files(self.FILES, k, n) for k in range(1, n + 1)]
+            ran = [f for shard in shards for f in shard]
+            self.assertEqual(sorted(ran), sorted(self.FILES))
+            self.assertEqual(len(ran), len(set(ran)))
+            for shard in shards:
+                self.assertEqual(shard, [f for f in self.FILES if f in shard])
+
+    def test_shards_are_balanced_on_the_measured_times(self):
+        cost = runner._shard_seconds
+        self.assertEqual(cost(self.FILES[0]), max(runner.SHARD_FILE_SECONDS.values()))
+        self.assertEqual(cost(self.FILES[-1]), runner.SHARD_DEFAULT_SECONDS)
+        loads = [sum(map(cost, runner.shard_files(self.FILES, k, 4))) for k in range(1, 5)]
+        self.assertLessEqual(max(loads) - min(loads), max(map(cost, self.FILES)))
+
+    def test_parse_shard(self):
+        self.assertEqual(runner.parse_shard("2/4"), (2, 4))
+        for bad in ("0/4", "5/4", "1", "a/b"):
+            with self.assertRaises(runner.argparse.ArgumentTypeError):
+                runner.parse_shard(bad)
+
+    def test_slow_pandas_files_get_a_larger_timeout(self):
+        self.assertEqual(runner.DEFAULT_TIMEOUTS["pandas"], 600)
+        for name in ("test_parity_ops_on_diff_frames.py", "test_parity_pivot.py"):
+            self.assertGreater(runner.SLOW_FILE_TIMEOUTS[name], runner.DEFAULT_TIMEOUTS["pandas"])
+
+
+class AggregateTests(unittest.TestCase):
+    def summary(self, k, n=2, files=1, passed=3, failures=()):
+        return {
+            "shard": [k, n],
+            "discovered": 2,
+            "files": files,
+            "passed": passed,
+            "skipped": 1,
+            "failures": list(failures),
+        }
+
+    def test_passing_shards(self):
+        problems, totals = aggregator.aggregate([self.summary(1), self.summary(2)], 2, 6)
+        self.assertEqual(problems, [])
+        self.assertEqual(totals, {"files": 2, "passed": 6, "skipped": 2})
+
+    def test_floor_is_over_all_shards(self):
+        problems, _ = aggregator.aggregate([self.summary(1), self.summary(2)], 2, 7)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("fewer than --min-passed 7", problems[0])
+
+    def test_missing_shard_and_lost_files_fail(self):
+        problems, _ = aggregator.aggregate([self.summary(1)], 2, 0)
+        self.assertTrue(any("each shard 1..2" in p for p in problems))
+        self.assertTrue(any("ran 1 files, but 2" in p for p in problems))
+
+    def test_unexpected_failures_fail(self):
+        summaries = [self.summary(1), self.summary(2, failures=["x.py::T::test"])]
+        problems, _ = aggregator.aggregate(summaries, 2, 0)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("x.py::T::test", problems[0])
+
+    def test_main_reads_the_summaries(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = []
+            for k in (1, 2):
+                paths.append(Path(td) / f"{k}.json")
+                paths[-1].write_text(runner.json.dumps(self.summary(k)))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = aggregator.main(["--shards", "2", "--min-passed", "6", *map(str, paths)])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn("2 files, 6 passed, 2 skipped", out.getvalue())
 
 
 def _load_deselect_plugin():

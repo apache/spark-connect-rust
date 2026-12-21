@@ -1,0 +1,8 @@
+# Known environmental failures in the official Spark 3.5.10 pandas-on-Spark Connect suite
+# (python/pyspark/pandas/tests/connect, 117 files) - tests that fail with the STOCK 3.5.10
+# client as well as through our Rust transport, for reasons OUTSIDE our client, deselected
+# so the gate tracks genuine client regressions only. Each line is
+# `<relpath>::Class::method  # <reason>` (relpath relative to <spark>/python).
+# Measured on macOS arm64, Python 3.11, pandas 2.0.3, Spark 3.5.10 Connect server, UTC:
+# No entry: 1091 passed and 189 skipped (upstream TODO(SPARK-...) skips) with either client, and
+# test_style, which needs jinja2, passes with it installed, as the workflow does.

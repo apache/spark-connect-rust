@@ -722,6 +722,13 @@ fn test_a_panicking_progress_handler_reaches_the_caller_of_a_local_iterator() {
         .remote(&remote_url())
         .get_or_create()
         .expect("session");
+    if !common::spark4(
+        &spark,
+        "test_a_panicking_progress_handler",
+        "the progress of a running execution",
+    ) {
+        return;
+    }
     // Updates every 10 ms (2 s by default), so the tasks below report progress.
     spark
         .conf()
@@ -877,10 +884,18 @@ fn test_the_server_runs_the_compressed_plans_of_a_session_as_pyspark_sends_them(
     assert_eq!(view.count().expect("Failed to count the view"), 1);
 
     let kinds = compressed.lock().unwrap().clone();
-    assert!(
-        kinds.contains(&(OpType::Command as i32)) && kinds.contains(&(OpType::Relation as i32)),
-        "the commands and the query over the threshold are sent compressed: {kinds:?}"
-    );
+    if common::spark4(
+        &session,
+        "test_the_server_runs_the_compressed_plans",
+        "compressed plans",
+    ) {
+        assert!(
+            kinds.contains(&(OpType::Command as i32)) && kinds.contains(&(OpType::Relation as i32)),
+            "the commands and the query over the threshold are sent compressed: {kinds:?}"
+        );
+    } else {
+        assert!(kinds.is_empty(), "compressed plans: {kinds:?}");
+    }
     session.set_execute_plan_hook(None);
     session.stop().expect("stop");
 }

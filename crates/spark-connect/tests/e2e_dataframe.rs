@@ -176,14 +176,17 @@ fn group_numeric_aggregates_follow_pyspark() {
         named_rows(&df.cube(vec![col("k")]).sum(Vec::<&str>::new()).unwrap()),
         named_rows(&df.rollup(vec![col("k")]).sum(Vec::<&str>::new()).unwrap())
     );
-    let grouping_sets = df
-        .grouping_sets(vec![vec![col("k")], vec![]])
-        .sum(Vec::<&str>::new())
-        .unwrap();
-    assert_eq!(
-        named_rows(&grouping_sets).1,
-        named_rows(&df.rollup(vec![col("k")]).sum(Vec::<&str>::new()).unwrap()).1
-    );
+    let grouping_sets = "grouping sets of the DataFrame API";
+    if common::spark4(&s, "group_numeric_aggregates", grouping_sets) {
+        let grouping_sets = df
+            .grouping_sets(vec![vec![col("k")], vec![]])
+            .sum(Vec::<&str>::new())
+            .unwrap();
+        assert_eq!(
+            named_rows(&grouping_sets).1,
+            named_rows(&df.rollup(vec![col("k")]).sum(Vec::<&str>::new()).unwrap()).1
+        );
+    }
 
     // Pivot: the numeric columns of each pivot value, or the given one.
     let pivot = |grouped: spark_connect::group::GroupedData| {
@@ -328,17 +331,21 @@ fn an_empty_sort_keeps_the_cached_schema_and_fails_when_it_runs() {
         ("order_by", df.order_by(empty())),
         ("sort_within_partitions", df.sort_within_partitions(empty())),
     ];
+    let conditions = common::spark4(&s, "an_empty_sort", "the conditions of server errors");
     for (name, sorted) in sorts {
         assert_eq!(sorted.schema().unwrap(), schema, "{name} of no columns");
         let err = sorted
             .collect()
             .err()
             .unwrap_or_else(|| panic!("{name} of no columns runs"));
-        assert_eq!(
-            err.get_condition().as_deref(),
-            Some("CONNECT_INVALID_PLAN.ASSERTION_FAILURE"),
-            "{name}: {err}"
-        );
+        assert!(err.to_string().contains("'order' must be present"), "{err}");
+        if conditions {
+            assert_eq!(
+                err.get_condition().as_deref(),
+                Some("CONNECT_INVALID_PLAN.ASSERTION_FAILURE"),
+                "{name}: {err}"
+            );
+        }
     }
 
     let sorted = df.sort(["id"]);
@@ -428,15 +435,18 @@ fn dataframe_metadata_json_semantics() {
         .iter()
         .all(|j| j.starts_with('{') && j.contains("id") && j.contains("name")));
     // exists / scalar: the EXISTS and scalar subqueries of a DataFrame, as PySpark's.
-    let one = s.sql("SELECT 42 AS v").unwrap();
-    let row = &s
-        .range(1)
-        .unwrap()
-        .select(vec![df.exists(), one.scalar()])
-        .collect()
-        .unwrap()[0];
-    assert_eq!(row.get(0), Some(&spark_connect::row::Value::Bool(true)));
-    assert_eq!(row.get(1), Some(&spark_connect::row::Value::Integer(42)));
+    let subqueries = "subqueries of the DataFrame API";
+    if common::spark4(&s, "dataframe_metadata_json_semantics", subqueries) {
+        let one = s.sql("SELECT 42 AS v").unwrap();
+        let row = &s
+            .range(1)
+            .unwrap()
+            .select(vec![df.exists(), one.scalar()])
+            .collect()
+            .unwrap()[0];
+        assert_eq!(row.get(0), Some(&spark_connect::row::Value::Bool(true)));
+        assert_eq!(row.get(1), Some(&spark_connect::row::Value::Integer(42)));
+    }
     // semantics (server-backed AnalyzePlan): two identical plans are equal
     assert!(df.same_semantics(&df4(&s)).unwrap());
     let _ = df.semantic_hash().unwrap();
@@ -472,7 +482,8 @@ fn observe_with_takes_columns_and_expressions_alike() {
     use spark_connect::observation::Observation;
     use spark_connect_proto::expression::literal::LiteralType;
 
-    let df = df4(&session());
+    let s = session();
+    let df = df4(&s);
     let of_columns = Observation::new("of_columns");
     let of_expressions = Observation::new("of_expressions");
     df.observe_with(
@@ -503,9 +514,15 @@ fn observe_with_takes_columns_and_expressions_alike() {
             .map(|(key, value)| (key, value.literal_type))
             .collect()
     };
+    // A 3.5 server sends the metrics without their names, which are then those of PySpark's client.
+    let names = if common::spark4(&s, "observe_with", "the names of observed metrics") {
+        ["rows", "top"]
+    } else {
+        ["observed_metric_0", "observed_metric_1"]
+    };
     let expected = vec![
-        ("rows".to_string(), Some(LiteralType::Long(4))),
-        ("top".to_string(), Some(LiteralType::Integer(3))),
+        (names[0].to_string(), Some(LiteralType::Long(4))),
+        (names[1].to_string(), Some(LiteralType::Integer(3))),
     ];
     assert_eq!(metrics(&of_columns), expected);
     assert_eq!(metrics(&of_expressions), expected);
@@ -750,11 +767,14 @@ fn create_dataframe_uploads_small_data_at_the_cache_threshold() {
     s.conf()
         .unset("spark.sql.session.localRelationCacheThreshold")
         .unwrap();
+    let chunked = common::spark4(&s, "create_dataframe_uploads", "chunked local relations");
     for df in [&frame, &from_columns] {
-        assert!(matches!(
-            df.to_relation().unwrap().rel_type,
-            Some(RelType::ChunkedCachedLocalRelation(_))
-        ));
+        // A 3.5 server has one cached blob for the relation, not chunks.
+        match df.to_relation().unwrap().rel_type {
+            Some(RelType::ChunkedCachedLocalRelation(_)) => assert!(chunked),
+            Some(RelType::CachedLocalRelation(_)) => assert!(!chunked),
+            other => panic!("not a cached relation: {other:?}"),
+        }
     }
     assert_eq!(frame.collect().unwrap(), rows);
     let values: Vec<Value> = from_columns
@@ -839,7 +859,15 @@ fn calendar_intervals_are_collected_as_the_text_of_their_parts() {
     if !should_run() {
         return;
     }
-    let rows = session()
+    let s = session();
+    if !common::spark4(
+        &s,
+        "calendar_intervals_are_collected",
+        "calendar intervals in Arrow",
+    ) {
+        return;
+    }
+    let rows = s
         .sql("SELECT make_interval(1, 2, 3, 4, 5, 6, 7.5) AS c")
         .unwrap()
         .collect()
@@ -946,7 +974,10 @@ fn progress_handlers_run_on_the_calling_thread_inside_a_tokio_runtime() {
     assert_eq!(counts, (4, 4));
     s.remove_progress_handler(id);
     let calls = calls.lock().unwrap();
-    assert!(calls.iter().any(|(done, _)| !done), "{calls:?}");
+    let progress = "the progress of a running execution";
+    if common::spark4(&s, "progress_handlers_run_on_the_calling_thread", progress) {
+        assert!(calls.iter().any(|(done, _)| !done), "{calls:?}");
+    }
     assert!(
         calls.iter().filter(|(done, _)| *done).count() >= 4,
         "{calls:?}"
@@ -1107,6 +1138,13 @@ fn a_dropped_checkpoint_releases_its_relation_on_the_server() {
         return;
     }
     let s = session();
+    if !common::spark4(
+        &s,
+        "a_dropped_checkpoint_releases_its_relation_on_the_server",
+        "DataFrame checkpoints",
+    ) {
+        return;
+    }
     // checkpoint() needs a checkpoint directory, which the test server does not set.
     let checkpoint = s.range(5).unwrap().local_checkpoint().unwrap();
     let relation = checkpoint.to_relation().unwrap();
@@ -1123,6 +1161,13 @@ fn a_checkpoint_stays_while_a_dataframe_derived_from_it_is_alive() {
         return;
     }
     let s = session();
+    if !common::spark4(
+        &s,
+        "a_checkpoint_stays_while_a_dataframe_derived_from_it_is_alive",
+        "DataFrame checkpoints",
+    ) {
+        return;
+    }
     let checkpoint = s.range(5).unwrap().local_checkpoint().unwrap();
     let relation = checkpoint.to_relation().unwrap();
     let derived = checkpoint.filter(col("id").gt(lit(1)));
@@ -1147,6 +1192,13 @@ fn subqueries_return_the_rows_of_pyspark() {
         return;
     }
     let s = session();
+    if !common::spark4(
+        &s,
+        "subqueries_return_the_rows_of_pyspark",
+        "subqueries of the DataFrame API",
+    ) {
+        return;
+    }
     let t1 = s
         .sql("SELECT * FROM VALUES (1, 2), (3, 4) AS t1(a, b)")
         .unwrap()
@@ -1203,6 +1255,13 @@ fn subqueries_of_a_dataframe_of_another_session_return_the_rows_of_pyspark() {
         return;
     }
     let s = session();
+    if !common::spark4(
+        &s,
+        "subqueries_of_a_dataframe_of_another_session_return_the_rows_of_pyspark",
+        "subqueries of the DataFrame API",
+    ) {
+        return;
+    }
     let other = s.new_session();
     let ids = |df: &DataFrame| -> Vec<i64> {
         df.collect()
@@ -1250,6 +1309,13 @@ fn collect_joins_the_chunks_of_a_value_over_the_message_limit() {
         return;
     }
     let s = session();
+    if !common::spark4(
+        &s,
+        "collect_joins_the_chunks_of_a_value_over_the_message_limit",
+        "results in chunks of a record batch",
+    ) {
+        return;
+    }
     let len: i64 = 129 * 1024 * 1024;
     let df = s.range(1).expect("range").select(vec![f::repeat(
         spark_connect::column::lit_string("x"),

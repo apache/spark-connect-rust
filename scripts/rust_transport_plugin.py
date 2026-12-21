@@ -16,7 +16,11 @@ Usage (see scripts/run_rust_official_tests.sh):
 """
 
 import importlib.util
+import logging
 import os
+import socket
+import sys
+import types
 
 # Load our compiled extension directly by file so it works even though the reference
 # pyspark (which has no _pyspark) is the one on the path.
@@ -77,6 +81,8 @@ def _rust_rpc_to_exception(e):
 class _RustStub:
     """A grpcio-compatible SparkConnectServiceStub backed by our Rust transport."""
 
+    _to_grpc_error = staticmethod(_rust_rpc_to_exception)
+
     def __init__(self, url):
         self._c = _rust.RustConnectStub(url)
 
@@ -98,14 +104,14 @@ class _RustStub:
             except StopIteration:
                 return
             except _rust.RustRpcError as e:
-                raise _rust_rpc_to_exception(e) from None
+                raise self._to_grpc_error(e) from None
             yield pb.ExecutePlanResponse.FromString(b)
 
     def ExecutePlan(self, request, metadata=None, **kw):
         try:
             rust_stream = self._c.execute_plan(request.SerializeToString())
         except _rust.RustRpcError as e:
-            raise _rust_rpc_to_exception(e) from None
+            raise self._to_grpc_error(e) from None
         return self._stream(rust_stream)
 
     def AnalyzePlan(self, request, metadata=None, **kw):
@@ -113,7 +119,7 @@ class _RustStub:
         try:
             raw = self._c.analyze_plan(request.SerializeToString())
         except _rust.RustRpcError as e:
-            raise _rust_rpc_to_exception(e) from None
+            raise self._to_grpc_error(e) from None
         return pb.AnalyzePlanResponse.FromString(raw)
 
     def Config(self, request, metadata=None, **kw):
@@ -121,7 +127,7 @@ class _RustStub:
         try:
             raw = self._c.config(request.SerializeToString())
         except _rust.RustRpcError as e:
-            raise _rust_rpc_to_exception(e) from None
+            raise self._to_grpc_error(e) from None
         return pb.ConfigResponse.FromString(raw)
 
     def Interrupt(self, request, metadata=None, **kw):
@@ -129,7 +135,7 @@ class _RustStub:
         try:
             raw = self._c.interrupt(request.SerializeToString())
         except _rust.RustRpcError as e:
-            raise _rust_rpc_to_exception(e) from None
+            raise self._to_grpc_error(e) from None
         return pb.InterruptResponse.FromString(raw)
 
     def FetchErrorDetails(self, request, metadata=None, **kw):
@@ -143,14 +149,14 @@ class _RustStub:
         try:
             raw = self._c.fetch_error_details(request.SerializeToString())
         except _rust.RustRpcError as e:
-            raise _rust_rpc_to_exception(e) from None
+            raise self._to_grpc_error(e) from None
         return pb.FetchErrorDetailsResponse.FromString(raw)
 
     def ReattachExecute(self, request, metadata=None, **kw):
         try:
             rust_stream = self._c.reattach_execute(request.SerializeToString())
         except _rust.RustRpcError as e:
-            raise _rust_rpc_to_exception(e) from None
+            raise self._to_grpc_error(e) from None
         return self._stream(rust_stream)
 
     def ReleaseExecute(self, request, metadata=None, **kw):
@@ -167,6 +173,87 @@ class _RustStub:
         # Cancel in-flight Rust streams (mirrors grpcio channel.close()) so a reader
         # blocked on a long-lived stream (e.g. the streaming-query listener bus) unblocks.
         self._c.close()
+
+
+def _describe_like_grpcio(error):
+    return (
+        "<RustRpcError of RPC that terminated with:\n"
+        f"\tstatus = {error.code()}\n"
+        f'\tdetails = "{error.details()}"\n'
+        ">"
+    )
+
+
+class _Spark35RustStub(_RustStub):
+    """The stub for the client of Spark 3.5, which leaves more to grpcio than the one of 4.x.
+
+    The 4.x client checks itself whether it is closed (its ``_stub`` is a property over
+    ``_internal_stub``). The 3.5 client holds a plain ``_stub`` and relies on these behaviors of
+    grpcio's:
+
+    - a call on a closed channel raises the ``ValueError`` that ``_handle_error`` turns into
+      ``NO_ACTIVE_SESSION``;
+    - a streaming call never raises itself, only its iterator does, as
+      ``ExecutePlanResponseReattachableIterator.__init__`` makes the call outside its retries;
+    - ``str(error)`` has the status and the message, where ``retry_exception`` looks for
+      ``INVALID_CURSOR.DISCONNECTED``, and which is the message of an error without details.
+    """
+
+    def __init__(self, url):
+        super().__init__(url)
+        self._closed = False
+
+    @staticmethod
+    def _to_grpc_error(e):
+        error = _rust_rpc_to_exception(e)
+        # The class of the error is made per error, so this describes no other one.
+        type(error).__str__ = type(error).__repr__ = _describe_like_grpcio
+        return error
+
+    def _check_open(self):
+        if self._closed:
+            raise ValueError("Cannot invoke RPC on closed channel!")
+
+    def _deferred(self, call, request):
+        self._check_open()
+        try:
+            return self._stream(call(request.SerializeToString()))
+        except _rust.RustRpcError as e:
+            return self._failed_stream(self._to_grpc_error(e))
+
+    @staticmethod
+    def _failed_stream(error):
+        raise error
+        yield  # makes this a generator, which raises at the first next()
+
+    def ExecutePlan(self, request, metadata=None, **kw):
+        return self._deferred(self._c.execute_plan, request)
+
+    def ReattachExecute(self, request, metadata=None, **kw):
+        return self._deferred(self._c.reattach_execute, request)
+
+    def AnalyzePlan(self, request, metadata=None, **kw):
+        self._check_open()
+        return super().AnalyzePlan(request, metadata=metadata, **kw)
+
+    def Config(self, request, metadata=None, **kw):
+        self._check_open()
+        return super().Config(request, metadata=metadata, **kw)
+
+    def Interrupt(self, request, metadata=None, **kw):
+        self._check_open()
+        return super().Interrupt(request, metadata=metadata, **kw)
+
+    def ReleaseExecute(self, request, metadata=None, **kw):
+        self._check_open()
+        try:
+            return super().ReleaseExecute(request, metadata=metadata, **kw)
+        except _rust.RustRpcError as e:
+            raise self._to_grpc_error(e) from None
+
+    def close(self):
+        self._closed = True
+        super().close()
 
 
 def pytest_collection_modifyitems(config, items):
@@ -209,11 +296,40 @@ def pytest_collection_modifyitems(config, items):
         items[:] = keep
 
 
+def _resolves(host):
+    try:
+        socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    return True
+
+
+def _provide_connect_logging():
+    """Give the extension a disabled logger where pyspark has no ``sql.connect.logging`` (3.5).
+
+    The Rust client logs a failed unary RPC there, and an ImportError of it would take the place
+    of the error of the RPC. The reference client still logs its errors to its own logger.
+    """
+    name = "pyspark.sql.connect.logging"
+    if importlib.util.find_spec(name) is None:
+        module = types.ModuleType(name)
+        module.logger = logging.Logger("rust_transport")
+        module.logger.disabled = True
+        module.getLogLevel = lambda: None
+        sys.modules[name] = module
+
+
 def pytest_configure(config):
     import pyspark.sql.connect.client.core as core
 
     url = os.environ.get("SPARK_CONNECT_TESTING_REMOTE", "sc://localhost:15002")
     orig_init = core.SparkConnectClient.__init__
+    # The client of Spark 3.5 holds its stub as a plain attribute; in 4.3 `_stub` is a
+    # property over `_internal_stub` that checks that the client is open.
+    plain_stub = not isinstance(getattr(core.SparkConnectClient, "_stub", None), property)
+    stub_class = _Spark35RustStub if plain_stub else _RustStub
+    if plain_stub:
+        _provide_connect_logging()
 
     def patched_init(self, connection, *args, **kwargs):
         orig_init(self, connection, *args, **kwargs)
@@ -225,7 +341,17 @@ def pytest_configure(config):
         # Route transport through Rust. Reattachable execute stays enabled (upstream
         # default) so operations are registered/interruptible and streaming works like
         # upstream; ReattachExecute/ReleaseExecute are implemented on the Rust stub.
-        self._stub = _RustStub(client_url)
+        self._stub = stub_class(client_url)
+        if plain_stub and not _resolves(self._builder.host):
+            # test_session.py and test_connect_basic.py make sessions of hosts that do not exist,
+            # such as sc://other, to check the state of the client. The 3.5 client sends a Config
+            # RPC for each option of the builder even so, and retries it for 10 minutes, which
+            # takes these tests more than an hour. It still makes all its retries here, but with a
+            # short backoff; its policy, which test_client.py checks, is as it was.
+            self._retrying = lambda: core.Retrying(
+                can_retry=core.SparkConnectClient.retry_exception,
+                **{**self._retry_policy, "max_backoff": self._retry_policy["initial_backoff"]},
+            )
 
     core.SparkConnectClient.__init__ = patched_init
 
@@ -244,4 +370,14 @@ def pytest_configure(config):
             pass
         return orig_close(self)
 
-    core.SparkConnectClient.close = patched_close
+    def patched_close_35(self):
+        # As the 3.5 client closes its channel: after it has waited for the pending
+        # ReleaseExecute calls, which a closed stub would refuse.
+        try:
+            return orig_close(self)
+        finally:
+            stub = getattr(self, "_stub", None)
+            if isinstance(stub, _RustStub):
+                stub.close()
+
+    core.SparkConnectClient.close = patched_close_35 if plain_stub else patched_close

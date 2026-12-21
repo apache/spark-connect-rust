@@ -245,6 +245,77 @@ Each failing test is a **gap in parity**. The fix process:
    [official-tests.md](official-tests.md))
 6. **Push & verify CI**: The workflow will show the test passing on the next run
 
+## Spark 3.5.10 parity (`spark35-connect-parity.yml`, `spark35-pandas-parity.yml`)
+
+These workflows check the Spark 3.5 backport of the Rust client against a Spark 3.5.10 Connect
+server. They have the triggers, concurrency group and caching of the 4.3.0 workflows, which they
+leave unchanged, and they block from the start. Spark 3.5.10 has no declarative pipelines, so there
+is no pipelines workflow.
+
+**Server.** There is no `-connect` package of 3.5.10. The jobs download
+`spark-3.5.10-bin-hadoop3` with `scripts/download_spark_dist.sh` and the
+`spark-connect_2.12-3.5.10.jar` of Maven (checked against the `.sha1` beside it), and
+`scripts/start_spark35_connect_server.sh` starts the server with `--jars`. The script waits up to
+90 seconds for the port, probing `localhost`, `127.0.0.1` and `::1` (a server on macOS can listen
+on IPv6 only), and prints the logs and exits 1 when the server does not come up. The caches have
+their own keys (`spark35-dist-...`, `spark35-connect-jar-...`, `spark35-source-...`).
+
+**Python environment.** Python 3.11 and JDK 17, with the pins of Apache's own Spark 3.5 client
+tests: numpy 1.25.1, pyarrow 12.0.1, pandas 2.0.3, grpcio and grpcio-status 1.67.0, protobuf
+5.29.1, googleapis-common-protos 1.65.0, py4j 0.10.9.7, matplotlib 3.7.2, graphviz 0.20.3, plotly
+below 6, scipy and openpyxl. The server's UDF workers use the same environment.
+`SPARK_SKIP_CONNECT_COMPAT_TESTS` is not set anywhere: in 3.5.10 it silently skips hundreds of
+tests (most of `test_connect_basic`, all of `test_connect_function` and `test_connect_column`, the
+artifact and UDTF tests). The runner is given `--run-compat-tests` instead.
+
+**Jobs of `spark35-connect-parity.yml`.**
+
+- **connect-e2e**: starts the server with the same extra confs as the 4.3.0 `connect-e2e` job
+  (a small `senderMaxStreamSize`, `localRelationSizeLimit`), then runs `cargo test -p
+  apache-spark-connect` on `e2e_columns`, `e2e_coverage`, `e2e_dataframe`, `e2e_functions`,
+  `e2e_integration`, `e2e_new_methods`, `e2e_ops_breadth`, `e2e_session_catalog`, `e2e_streaming`,
+  `e2e_reattach_drop`, `e2e_spark35`, `raw_relation`, `types_roundtrip`, `array_literal`,
+  `arrow_map_input` and `execute_plan_hook` with `--test-threads=1 --nocapture` (so that a test that
+  skips itself on a server version prints why), and the ignored live tests of
+  `apache-spark-connect-core`. This is the only gate of the rewrites in
+  `crates/spark-connect-core/src/legacy.rs`: the official-suite gates send the raw bytes that the
+  official client built, which the rewrites never see.
+- **connect-parity**: builds the extension and runs the official 3.5.10 `sql/tests/connect` suite
+  through our transport in two lanes, with one manifest (`scripts/parity_known_failures_3.5.txt`).
+  The remote lane runs against the server of the job over `sc://`. `test_connect_basic`,
+  `test_connect_function`, `test_connect_column` and `test_artifact` need a Spark server inside the
+  test process, so the local lane stops the server and runs them with `--local-master "local[4]"`,
+  where the test process starts its own JVM (`SPARK_HOME` and
+  `PYSPARK_SUBMIT_ARGS="--jars <connect jar> --driver-memory 3g pyspark-shell"`).
+  Three settings matter to the results: `SPARK_HOME` is the short link `/tmp/s35`, as a 3.5 server
+  cuts an error at 2048 characters and worker tracebacks repeat that path; the server has
+  `--master "local[4]"`, as some tests depend on the number of cores; and it runs in a directory with
+  a link to the `python` directory of the Spark sources, where the tests read `python/test_support`.
+  Artifact uploads go over the official client's own grpcio channel, not through our transport.
+
+**`spark35-pandas-parity.yml`** runs the pandas-on-Spark tests of `pyspark/pandas/tests/connect`
+(`--suite pandas`, manifest `scripts/parity_known_failures_3.5_pandas.txt`), with UTC on the server
+(`spark.sql.session.timeZone` and the JVM `user.timezone`) and on the client (`TZ=UTC`), as
+`pandas-parity.yml` does. Its 117 files take about 86 minutes one after another, so they run as
+4 shards at once (`--shard K/4`), each job on its own runner with its own 3.5.10 server, so no
+state is shared between them. `--shard` balances the files on the times that a CI run measured
+(`SHARD_FILE_SECONDS` in `scripts/run_official_tests.py`), about 22 minutes of tests a shard. Each
+shard writes `--summary-json`, and the job "Pandas parity (official 3.5.10 suite via our client)"
+checks them together with `scripts/aggregate_parity_shards.py`: every shard reported, the shards
+ran every discovered file, none had an unexpected failure, and the floor holds over all of them.
+The pandas suite's per-file timeout is 600 seconds, and its three slowest files (about 6 minutes
+each on CI) get 1200.
+
+**Floors.** Each run passes `--min-passed` with the `MIN_PASSED` of its step (for the pandas
+shards, the aggregate job does), which fails the run
+when fewer tests passed in total, so that tests that skip cannot hide a gap. The floors are the
+numbers measured at the time they were set; raise them with the suite, and do not lower them to
+make a run pass.
+
+The official-suite gates prove the transport. Only `connect-e2e` reaches `legacy.rs`, so keep a
+live test in `e2e_spark35.rs` for each rewrite. The Python drop-in, Rust UDFs, streaming listeners
+and the ML suites are not run on 3.5.10 (the backport does not support them).
+
 ## Release wheel build checks (`wheel-build-checks.yml`)
 
 These checks use the same reusable `build-wheel.yml` recipe as `release.yml`.

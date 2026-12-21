@@ -33,6 +33,8 @@ pub struct ArrowInputOptions {
     /// The JSON text that a relation of local data sends as its schema, if any, in place of the
     /// JSON of its type: that of the Python client, PySpark's `json()` of the schema object.
     schema_json: Option<String>,
+    /// The server is Spark 3.x, which has one cached blob for a large relation, not chunks.
+    legacy: bool,
 }
 
 impl ArrowInputOptions {
@@ -54,13 +56,53 @@ impl ArrowInputOptions {
         "spark.sql.execution.arrow.useLargeVarTypes",
     ];
     pub(crate) fn from_client(client: &SparkConnectClient) -> Result<Self> {
-        let values = block_on(client.get_configs(&Self::KEYS))?;
+        let values = match block_on(client.get_configs(&Self::KEYS)) {
+            Ok(values) => values,
+            Err(error) => {
+                if !block_on(client.probe_legacy_server()) {
+                    return Err(error);
+                }
+                // A 3.5 server fails the read of a key that it does not have: read them one by
+                // one, and give the missing ones the defaults of 4.x.
+                return Self::legacy_from_client(client);
+            }
+        };
         let values = Self::KEYS
             .into_iter()
             .zip(values)
             .filter_map(|(key, value)| value.map(|value| (key, value)))
             .collect();
         Self::from_values(values)
+    }
+
+    /// The settings of a 3.5 server, of the keys that it has and the defaults of the others.
+    fn legacy_from_client(client: &SparkConnectClient) -> Result<Self> {
+        const DEFAULTS: [(&str, &str); 7] = [
+            ("spark.sql.timestampType", "TIMESTAMP_LTZ"),
+            ("spark.sql.session.localRelationCacheThreshold", "67108864"),
+            ("spark.sql.session.localRelationSizeLimit", "2147483648"),
+            ("spark.sql.session.localRelationChunkSizeRows", "4096"),
+            ("spark.sql.session.localRelationChunkSizeBytes", "16777216"),
+            (
+                "spark.sql.session.localRelationBatchOfChunksSizeBytes",
+                "16777216",
+            ),
+            ("spark.sql.execution.arrow.useLargeVarTypes", "false"),
+        ];
+        let mut values: HashMap<&str, String> = DEFAULTS
+            .into_iter()
+            .map(|(key, value)| (key, value.to_owned()))
+            .collect();
+        for key in Self::KEYS {
+            if let Ok(read) = block_on(client.get_configs(&[key])) {
+                if let Some(Some(value)) = read.into_iter().next() {
+                    values.insert(key, value);
+                }
+            }
+        }
+        let mut options = Self::from_values(values)?;
+        options.legacy = true;
+        Ok(options)
     }
 
     fn from_values(values: HashMap<&str, String>) -> Result<Self> {
@@ -109,6 +151,7 @@ impl ArrowInputOptions {
                 upload_batch_bytes,
             },
             schema_json: None,
+            legacy: false,
         })
     }
 
@@ -182,6 +225,11 @@ impl ArrowInputOptions {
     /// `spark.sql.session.localRelationCacheThreshold`.
     pub(crate) fn cache_threshold(&self) -> usize {
         self.cache_threshold
+    }
+
+    /// Whether the server is Spark 3.x, which reads only the first record batch of a relation.
+    pub(crate) fn is_legacy(&self) -> bool {
+        self.legacy
     }
 }
 
@@ -483,16 +531,20 @@ pub(crate) fn inline_relation(
 }
 
 fn write_inline_relation(batches: &[RecordBatch], schema: Option<DataType>) -> Result<LogicalPlan> {
-    let data = if let Some(first) = batches.first() {
-        let mut writer = StreamWriter::try_new(Vec::new(), &first.schema()).map_err(arrow_error)?;
-        for batch in batches {
-            writer.write(batch).map_err(arrow_error)?;
-        }
-        Some(writer.into_inner().map_err(arrow_error)?)
-    } else {
-        None
-    };
+    let data = write_stream(batches)?;
     Ok(LogicalPlan::LocalRelation { schema, data })
+}
+
+/// The Arrow IPC stream of `batches`; None without any.
+fn write_stream(batches: &[RecordBatch]) -> Result<Option<Vec<u8>>> {
+    let Some(first) = batches.first() else {
+        return Ok(None);
+    };
+    let mut writer = StreamWriter::try_new(Vec::new(), &first.schema()).map_err(arrow_error)?;
+    for batch in batches {
+        writer.write(batch).map_err(arrow_error)?;
+    }
+    writer.into_inner().map(Some).map_err(arrow_error)
 }
 
 pub(crate) fn create_relation(
@@ -517,6 +569,16 @@ pub(crate) fn create_relation(
     };
     // Count the logical slices rather than their potentially much larger backing buffers.
     let bytes: usize = batches.iter().map(batch_data_size).sum();
+    if options.legacy {
+        // A 3.5 server reads only the first record batch of a local relation, and drops the rows
+        // of the others without an error.
+        let batch = arrow::compute::concat_batches(&batches[0].schema(), batches.iter())
+            .map_err(arrow_error)?;
+        if bytes < options.cache_threshold {
+            return write_inline_relation(&[batch], schema);
+        }
+        return cached_local_relation(client, &[batch], schema);
+    }
     if bytes < options.cache_threshold {
         return write_inline_relation(&batches, schema);
     }
@@ -559,6 +621,35 @@ pub(crate) fn create_relation(
     Ok(LogicalPlan::ChunkedCachedLocalRelation {
         data_hashes: hashes,
         schema_hash,
+    })
+}
+
+/// A 3.5 server caches a large local relation as one blob, the `LocalRelation` message itself,
+/// and is given its hash in a `CachedLocalRelation`.
+fn cached_local_relation(
+    client: &SparkConnectClient,
+    batches: &[RecordBatch],
+    schema: Option<DataType>,
+) -> Result<LogicalPlan> {
+    use prost::Message;
+    let blob = spark_connect_proto::LocalRelation {
+        data: write_stream(batches)?.map(Into::into),
+        schema: schema.map(|schema| schema.json_as_pyspark()),
+    }
+    .encode_to_vec();
+    let hash = block_on(client.cache_artifacts(vec![blob]))?
+        .into_iter()
+        .next()
+        .ok_or_else(|| {
+            SparkError::connect_msg("the server returned no hash of the cached relation")
+        })?;
+    Ok(LogicalPlan::CachedRelation {
+        relation: Box::new(spark_connect_proto::Relation {
+            common: None,
+            rel_type: Some(spark_connect_proto::relation::RelType::CachedLocalRelation(
+                spark_connect_proto::CachedLocalRelation { hash },
+            )),
+        }),
     })
 }
 
@@ -622,10 +713,8 @@ mod tests {
     use std::ops::Range;
     use std::sync::Arc;
 
-    #[test]
-    fn a_schema_json_of_the_settings_is_the_schema_that_a_relation_sends() {
-        // The text of the Python client, PySpark's `json()` of its schema object, in place of the
-        // JSON of the core type, whose sort of the strs of the keys `"10"` and `"9"` it keeps.
+    /// The settings of a server, of small sizes.
+    fn settings() -> ArrowInputOptions {
         let values: HashMap<&str, String> = ArrowInputOptions::KEYS
             .into_iter()
             .map(|key| {
@@ -641,7 +730,47 @@ mod tests {
                 (key, value.to_string())
             })
             .collect();
-        let options = ArrowInputOptions::from_values(values).unwrap();
+        ArrowInputOptions::from_values(values).unwrap()
+    }
+
+    /// A 3.5 server reads only the first record batch of a local relation: the batches are one.
+    /// For a 4.x server they are sent as they are given.
+    #[test]
+    fn the_batches_of_a_relation_are_one_for_a_spark_3_5_server() {
+        let session = crate::SparkSession::builder()
+            .remote("sc://127.0.0.1:1")
+            .get_or_create()
+            .unwrap();
+        let batches = [0..0, 0..3, 3..4].map(|range: Range<i32>| {
+            let column = Arc::new(Int32Array::from_iter_values(range)) as ArrayRef;
+            RecordBatch::try_from_iter([("a", column)]).unwrap()
+        });
+        let sent = |legacy: bool| -> Vec<RecordBatch> {
+            let mut options = settings();
+            options.legacy = legacy;
+            let plan =
+                create_relation(session.client(), batches.to_vec(), None, Some(&options)).unwrap();
+            let LogicalPlan::LocalRelation { data, .. } = &plan else {
+                panic!("expected a local relation");
+            };
+            StreamReader::try_new(Cursor::new(data.clone().unwrap()), None)
+                .unwrap()
+                .collect::<std::result::Result<_, _>>()
+                .unwrap()
+        };
+        assert_eq!(sent(false), batches);
+        let column = Arc::new(Int32Array::from_iter_values(0..4)) as ArrayRef;
+        assert_eq!(
+            sent(true),
+            [RecordBatch::try_from_iter([("a", column)]).unwrap()]
+        );
+    }
+
+    #[test]
+    fn a_schema_json_of_the_settings_is_the_schema_that_a_relation_sends() {
+        // The text of the Python client, PySpark's `json()` of its schema object, in place of the
+        // JSON of the core type, whose sort of the strs of the keys `"10"` and `"9"` it keeps.
+        let options = settings();
         let schema = DataType::from_ddl("a INT").unwrap();
         assert_eq!(options.sent_schema(schema.clone()), schema);
         let json = r#"{"fields":[{"metadata":{"9":"b","10":"a"},"name":"a","nullable":true,"type":"integer"}],"type":"struct"}"#;
