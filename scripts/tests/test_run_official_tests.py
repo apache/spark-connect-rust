@@ -325,6 +325,27 @@ class Spark35LaneTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("fewer than --min-passed 4", out)
 
+    def test_shard_and_summary_json(self):
+        with tempfile.TemporaryDirectory() as out_dir:
+            path = Path(out_dir) / "summary.json"
+            code, out = self._main(
+                "--suite", "pandas", "--shard", "1/1", "--summary-json", str(path)
+            )
+            self.assertEqual(code, 0)
+            self.assertIn("Shard 1/1: 1 of 1 files.", out)
+            summary = runner.json.loads(path.read_text())
+        self.assertEqual(
+            summary,
+            {
+                "shard": [1, 1],
+                "discovered": 1,
+                "files": 1,
+                "passed": 3,
+                "skipped": 1,
+                "failures": [],
+            },
+        )
+
     def test_suite_selects_the_files(self):
         self.assertIn("test_sql.py", self._main()[1])
         out = self._main("--suite", "pandas")[1]
@@ -338,6 +359,92 @@ class Spark35LaneTests(unittest.TestCase):
         code, out = self._main("--local-master", "local[4]", "--remote", "sc://localhost")
         self.assertEqual(code, 2)
         self.assertIn("not allowed with", out)
+
+
+AGG_SPEC = importlib.util.spec_from_file_location(
+    "aggregate_parity_shards",
+    Path(__file__).resolve().parents[1] / "aggregate_parity_shards.py",
+)
+aggregator = importlib.util.module_from_spec(AGG_SPEC)
+AGG_SPEC.loader.exec_module(aggregator)
+
+
+class ShardTests(unittest.TestCase):
+    FILES = [
+        Path(f"python/pyspark/pandas/tests/connect/{n}")
+        for n in (*runner.SHARD_FILE_SECONDS, "test_a.py", "frame/test_a.py")
+    ]
+
+    def test_shards_do_not_overlap_and_cover_every_file(self):
+        for n in (1, 2, 3, 4, 7):
+            shards = [runner.shard_files(self.FILES, k, n) for k in range(1, n + 1)]
+            ran = [f for shard in shards for f in shard]
+            self.assertEqual(sorted(ran), sorted(self.FILES))
+            self.assertEqual(len(ran), len(set(ran)))
+            for shard in shards:
+                self.assertEqual(shard, [f for f in self.FILES if f in shard])
+
+    def test_shards_are_balanced_on_the_measured_times(self):
+        cost = runner._shard_seconds
+        self.assertEqual(cost(self.FILES[0]), max(runner.SHARD_FILE_SECONDS.values()))
+        self.assertEqual(cost(self.FILES[-1]), runner.SHARD_DEFAULT_SECONDS)
+        loads = [sum(map(cost, runner.shard_files(self.FILES, k, 4))) for k in range(1, 5)]
+        self.assertLessEqual(max(loads) - min(loads), max(map(cost, self.FILES)))
+
+    def test_parse_shard(self):
+        self.assertEqual(runner.parse_shard("2/4"), (2, 4))
+        for bad in ("0/4", "5/4", "1", "a/b"):
+            with self.assertRaises(runner.argparse.ArgumentTypeError):
+                runner.parse_shard(bad)
+
+    def test_slow_pandas_files_get_a_larger_timeout(self):
+        self.assertEqual(runner.DEFAULT_TIMEOUTS["pandas"], 600)
+        for name in ("test_parity_ops_on_diff_frames.py", "test_parity_pivot.py"):
+            self.assertGreater(runner.SLOW_FILE_TIMEOUTS[name], runner.DEFAULT_TIMEOUTS["pandas"])
+
+
+class AggregateTests(unittest.TestCase):
+    def summary(self, k, n=2, files=1, passed=3, failures=()):
+        return {
+            "shard": [k, n],
+            "discovered": 2,
+            "files": files,
+            "passed": passed,
+            "skipped": 1,
+            "failures": list(failures),
+        }
+
+    def test_passing_shards(self):
+        problems, totals = aggregator.aggregate([self.summary(1), self.summary(2)], 2, 6)
+        self.assertEqual(problems, [])
+        self.assertEqual(totals, {"files": 2, "passed": 6, "skipped": 2})
+
+    def test_floor_is_over_all_shards(self):
+        problems, _ = aggregator.aggregate([self.summary(1), self.summary(2)], 2, 7)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("fewer than --min-passed 7", problems[0])
+
+    def test_missing_shard_and_lost_files_fail(self):
+        problems, _ = aggregator.aggregate([self.summary(1)], 2, 0)
+        self.assertTrue(any("each shard 1..2" in p for p in problems))
+        self.assertTrue(any("ran 1 files, but 2" in p for p in problems))
+
+    def test_unexpected_failures_fail(self):
+        summaries = [self.summary(1), self.summary(2, failures=["x.py::T::test"])]
+        problems, _ = aggregator.aggregate(summaries, 2, 0)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("x.py::T::test", problems[0])
+
+    def test_main_reads_the_summaries(self):
+        with tempfile.TemporaryDirectory() as td:
+            paths = []
+            for k in (1, 2):
+                paths.append(Path(td) / f"{k}.json")
+                paths[-1].write_text(runner.json.dumps(self.summary(k)))
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = aggregator.main(["--shards", "2", "--min-passed", "6", *map(str, paths)])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn("2 files, 6 passed, 2 skipped", out.getvalue())
 
 
 def _load_deselect_plugin():

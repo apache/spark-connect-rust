@@ -21,6 +21,12 @@
 # spark35-connect-parity.yml for how the 3.5.10 server is made: no "-connect" package, the
 # spark-connect jar of Maven with --jars. SPARK_SKIP_CONNECT_COMPAT_TESTS is deliberately NOT set:
 # in 3.5.10 it silently skips tests.
+#
+# The 117 files run as PANDAS_SHARDS shards at once, each on its own runner with its own server
+# (run_official_tests.py --shard, balanced on measured file times), so no state is shared between
+# them. The "Pandas parity (official 3.5.10 suite via our client)" job checks the shards together
+# (scripts/aggregate_parity_shards.py): every shard reported, every file ran, no unexpected
+# failure, and the floor of passed tests.
 
 name: Pandas Connect Parity (Spark 3.5.10)
 
@@ -42,13 +48,20 @@ env:
   SPARK_CONNECT_JAR_URL: https://repo1.maven.org/maven2/org/apache/spark/spark-connect_2.12/3.5.10/spark-connect_2.12-3.5.10.jar
   SPARK_CONNECT_TESTING_REMOTE: sc://localhost:15002
   SPARK_TESTING: "1"
+  # Keep in step with the shard matrix below.
+  PANDAS_SHARDS: "4"
 
 jobs:
-  pandas-parity:
-    name: Pandas parity (official 3.5.10 suite via our client)
+  pandas-parity-shard:
+    name: Pandas parity 3.5.10 (shard ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
     # Bound the job so a genuinely hung test fails it instead of running to GitHub's 6-hour default.
-    timeout-minutes: 150
+    timeout-minutes: 75
+    strategy:
+      # Run every shard to the end, so one failure does not hide the others.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -169,28 +182,55 @@ jobs:
           PYTHONUNBUFFERED: "1"
           TZ: UTC
           RUST_PYSPARK_SO: ${{ github.workspace }}/python/pyspark/_pyspark.so
-          # Floor of the number of tests that pass: fewer fails the run. 1091 passed when it was
-          # set, without Jinja2.
-          MIN_PASSED: "1080"
+        # The floor of passed tests is checked over all shards by the job below.
         run: |
           set -o pipefail
           python scripts/run_official_tests.py \
             --suite pandas \
+            --shard "${{ matrix.shard }}/${PANDAS_SHARDS}" \
+            --summary-json /tmp/pandas_parity_summary.json \
             --spark "${{ steps.spark-source.outputs.SPARK_SOURCE }}" \
             --remote "${SPARK_CONNECT_TESTING_REMOTE}" \
             --jobs 1 \
             --run-compat-tests \
             --manifest scripts/parity_known_failures_3.5_pandas.txt \
-            --min-passed "${MIN_PASSED}" \
             2>&1 | tee /tmp/pandas_parity.log
 
       - name: Upload pandas parity log + server logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: spark35-pandas-parity-py3.11
+          name: spark35-pandas-parity-py3.11-shard${{ matrix.shard }}
           path: |
             /tmp/pandas_parity.log
+            /tmp/pandas_parity_summary.json
             /tmp/connect-server.log
             /tmp/spark35-server-logs/
           if-no-files-found: warn
+
+  pandas-parity:
+    name: Pandas parity (official 3.5.10 suite via our client)
+    needs: pandas-parity-shard
+    # Run even when a shard failed, so the check reports the totals and every problem.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the shard summaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: spark35-pandas-parity-py3.11-shard*
+          path: /tmp/shards
+
+      - name: Check the shards together
+        env:
+          # Floor of the number of tests that pass, over all shards: fewer fails the run.
+          # 1091 passed when it was set, without Jinja2.
+          MIN_PASSED: "1080"
+        run: |
+          python3 scripts/aggregate_parity_shards.py \
+            --shards "${PANDAS_SHARDS}" \
+            --min-passed "${MIN_PASSED}" \
+            $(find /tmp/shards -name pandas_parity_summary.json | sort)

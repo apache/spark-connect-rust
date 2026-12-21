@@ -296,9 +296,18 @@ artifact and UDTF tests). The runner is given `--run-compat-tests` instead.
 **`spark35-pandas-parity.yml`** runs the pandas-on-Spark tests of `pyspark/pandas/tests/connect`
 (`--suite pandas`, manifest `scripts/parity_known_failures_3.5_pandas.txt`), with UTC on the server
 (`spark.sql.session.timeZone` and the JVM `user.timezone`) and on the client (`TZ=UTC`), as
-`pandas-parity.yml` does.
+`pandas-parity.yml` does. Its 117 files take about 86 minutes one after another, so they run as
+4 shards at once (`--shard K/4`), each job on its own runner with its own 3.5.10 server, so no
+state is shared between them. `--shard` balances the files on the times that a CI run measured
+(`SHARD_FILE_SECONDS` in `scripts/run_official_tests.py`), about 22 minutes of tests a shard. Each
+shard writes `--summary-json`, and the job "Pandas parity (official 3.5.10 suite via our client)"
+checks them together with `scripts/aggregate_parity_shards.py`: every shard reported, the shards
+ran every discovered file, none had an unexpected failure, and the floor holds over all of them.
+The pandas suite's per-file timeout is 600 seconds, and its three slowest files (about 6 minutes
+each on CI) get 1200.
 
-**Floors.** Each run passes `--min-passed` with the `MIN_PASSED` of its step, which fails the run
+**Floors.** Each run passes `--min-passed` with the `MIN_PASSED` of its step (for the pandas
+shards, the aggregate job does), which fails the run
 when fewer tests passed in total, so that tests that skip cannot hide a gap. The floors are the
 numbers measured at the time they were set; raise them with the suite, and do not lower them to
 make a run pass.

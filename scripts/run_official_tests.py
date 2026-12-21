@@ -50,6 +50,7 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import functools
+import json
 import os
 import re
 import shutil
@@ -118,7 +119,84 @@ SLOW_FILE_TIMEOUTS = {
     # 387 tests, most with a Python worker on the server: 145-204 s on CI runners, 466 s on a
     # loaded machine, so the 360 s default leaves little margin.
     "test_parity_udtf.py": 1200,
+    # Spark 3.5.10 pandas-on-Spark (--suite pandas): 345-360 s each on CI runners, at the 360 s
+    # default, where ops_on_diff_frames timed out (whole file p=0).
+    "test_parity_ops_on_diff_frames.py": 1200,
+    "test_parity_ops_on_diff_frames_groupby.py": 1200,
+    "test_parity_pivot.py": 1200,
 }
+
+# The per-file timeout when --timeout is not given, by suite: the pandas files are slower
+# (many take 1-4 min on a CI runner).
+DEFAULT_TIMEOUTS = {"sql": 360, "pandas": 600}
+
+# Measured seconds per file of the Spark 3.5.10 pandas suite on a CI runner (run 50647500739),
+# for the files of 60 s or more, by path under tests/connect/ (basenames repeat across its
+# subdirectories); --shard balances on them, with SHARD_DEFAULT_SECONDS for every
+# other file. Only balance depends on them: a missing or stale entry never drops a file.
+SHARD_FILE_SECONDS = {
+    "test_parity_ops_on_diff_frames.py": 360,
+    "test_parity_ops_on_diff_frames_groupby.py": 351,
+    "computation/test_parity_pivot.py": 345,
+    "indexes/test_parity_datetime.py": 235,
+    "indexes/test_parity_base.py": 209,
+    "test_parity_resample.py": 190,
+    "test_parity_reshape.py": 184,
+    "data_type_ops/test_parity_num_arithmetic.py": 175,
+    "test_parity_stats.py": 116,
+    "test_parity_ewm.py": 115,
+    "test_parity_expanding.py": 102,
+    "groupby/test_parity_describe.py": 100,
+    "diff_frames_ops/test_parity_dot_series.py": 99,
+    "diff_frames_ops/test_parity_dot_frame.py": 99,
+    "frame/test_parity_take.py": 97,
+    "test_parity_rolling.py": 93,
+    "test_parity_ops_on_diff_frames_groupby_expanding.py": 91,
+    "data_type_ops/test_parity_boolean_ops.py": 91,
+    "computation/test_parity_missing_data.py": 86,
+    "groupby/test_parity_stat.py": 77,
+    "frame/test_parity_reshaping.py": 74,
+    "series/test_parity_arg_ops.py": 71,
+    "computation/test_parity_corrwith.py": 70,
+    "groupby/test_parity_head_tail.py": 68,
+    "groupby/test_parity_apply_func.py": 68,
+    "test_parity_namespace.py": 65,
+    "groupby/test_parity_groupby.py": 63,
+    "diff_frames_ops/test_parity_index.py": 60,
+}
+SHARD_DEFAULT_SECONDS = 20
+
+
+def parse_shard(text: str) -> tuple[int, int]:
+    """Parse ``K/N`` (1 <= K <= N) into ``(K, N)``."""
+    m = re.fullmatch(r"(\d+)/(\d+)", text.strip())
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        raise argparse.ArgumentTypeError(f"--shard must be K/N with 1 <= K <= N, not {text!r}")
+    return int(m.group(1)), int(m.group(2))
+
+
+def _shard_seconds(f: Path) -> int:
+    """The measured seconds of a test file, by its path under tests/connect/."""
+    path = f.as_posix()
+    i = path.rfind("/tests/connect/")
+    key = path[i + len("/tests/connect/") :] if i >= 0 else f.name
+    return SHARD_FILE_SECONDS.get(key, SHARD_DEFAULT_SECONDS)
+
+
+def shard_files(files: list[Path], k: int, n: int) -> list[Path]:
+    """The files of shard ``k`` of ``n``: longest first, each to the least-loaded shard.
+
+    Deterministic for the same file list, so the shards of one run never overlap and together
+    hold every file. The result keeps discovery order.
+    """
+    loads = [0] * n
+    owner: dict[Path, int] = {}
+    for f in sorted(files, key=lambda f: (-_shard_seconds(f), str(f))):
+        i = min(range(n), key=lambda j: (loads[j], j))
+        owner[f] = i
+        loads[i] += _shard_seconds(f)
+    return [f for f in files if owner[f] == k - 1]
+
 
 _FAIL_RE = re.compile(r"^(?:FAILED|ERROR)\s+(\S+)")
 # NB: pytest pluralizes "error" -> "errors" in the summary; `error\b` would miss it
@@ -417,7 +495,28 @@ def main():
     )
     ap.add_argument("--manifest", default=None)
     ap.add_argument("--jobs", type=int, default=1)
-    ap.add_argument("--timeout", type=int, default=360)
+    ap.add_argument(
+        "--timeout",
+        type=int,
+        default=None,
+        help="Per-file timeout in seconds (default: 360, or 600 with --suite pandas); "
+        "SLOW_FILE_TIMEOUTS raises it for known slow files.",
+    )
+    ap.add_argument(
+        "--shard",
+        type=parse_shard,
+        default=None,
+        metavar="K/N",
+        help="Run only shard K of N of the discovered files (balanced on SHARD_FILE_SECONDS), "
+        "for running the suite on N machines at once. Combine with --summary-json and "
+        "scripts/aggregate_parity_shards.py, which checks the floor over every shard.",
+    )
+    ap.add_argument(
+        "--summary-json",
+        default=None,
+        metavar="PATH",
+        help="Write the run's counts and unexpected failures to PATH as JSON.",
+    )
     ap.add_argument(
         "--retries",
         type=int,
@@ -453,6 +552,8 @@ def main():
         "when --only is set.",
     )
     args = ap.parse_args()
+    if args.timeout is None:
+        args.timeout = DEFAULT_TIMEOUTS[args.suite]
     if args.dropin and (args.local_master or args.suite != "sql"):
         ap.error("--dropin cannot be combined with --local-master or --suite")
     if args.local_master and not os.path.isfile(
@@ -509,6 +610,11 @@ def _run(args, spark_py: Path, manifest: Path):
     if not files:
         print("!! no connect test files found under", spark_py)
         return 2
+    discovered = len(files)
+    if args.shard:
+        k, n = args.shard
+        files = shard_files(files, k, n)
+        print(f"Shard {k}/{n}: {len(files)} of {discovered} files.", flush=True)
 
     # Every run (tests, retries, drift check) goes through the same runner, in the mode.
     run = functools.partial(
@@ -544,7 +650,7 @@ def _run(args, spark_py: Path, manifest: Path):
         deselect = per_file.get(rel, [])
         # Slow-but-deterministic files get a larger per-file timeout (see
         # SLOW_FILE_TIMEOUTS); everything else uses the default cap.
-        file_timeout = SLOW_FILE_TIMEOUTS.get(tf.name, args.timeout)
+        file_timeout = max(SLOW_FILE_TIMEOUTS.get(tf.name, 0), args.timeout)
         counts, failed_ids = run(tf, spark_py, args.remote, deselect, file_timeout)
         # Retry ONLY the event-timing-driven files (see FLAKY_FILES): for them a flake
         # clears on a fresh run while a genuine failure persists. Deterministic files
@@ -628,6 +734,16 @@ def _run(args, spark_py: Path, manifest: Path):
         for _name, ids in failures:
             for nid in ids:
                 print(f"  {nid}")
+    if args.summary_json:
+        summary = {
+            "shard": list(args.shard) if args.shard else None,
+            "discovered": discovered,
+            "files": len(files),
+            "passed": total_passed,
+            "skipped": total_skipped,
+            "failures": [nid for _name, ids in failures for nid in ids],
+        }
+        Path(args.summary_json).write_text(json.dumps(summary, indent=2) + "\n")
     return 1 if failures or too_few else 0
 
 
